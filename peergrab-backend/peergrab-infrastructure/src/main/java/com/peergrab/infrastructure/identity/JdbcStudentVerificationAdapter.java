@@ -1,9 +1,12 @@
 package com.peergrab.infrastructure.identity;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.peergrab.domain.identity.model.StudentVerification;
 import com.peergrab.domain.identity.ports.StudentVerificationPort;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -11,6 +14,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -41,9 +45,16 @@ public class JdbcStudentVerificationAdapter implements StudentVerificationPort {
             rs.getTimestamp("created_at") == null ? null : rs.getTimestamp("created_at").toInstant());
 
     private final JdbcTemplate jdbc;
+    private final Cache<Long, Boolean> approvedCache;
 
-    public JdbcStudentVerificationAdapter(JdbcTemplate jdbc) {
+    public JdbcStudentVerificationAdapter(JdbcTemplate jdbc,
+                                          @Value("${peergrab.identity.verification-cache-ms:1000}") long cacheMillis) {
         this.jdbc = jdbc;
+        long ttl = Math.max(0, cacheMillis);
+        this.approvedCache = ttl == 0 ? null : Caffeine.newBuilder()
+                .maximumSize(10_000)
+                .expireAfterWrite(Duration.ofMillis(ttl))
+                .build();
     }
 
     @Override
@@ -68,6 +79,11 @@ public class JdbcStudentVerificationAdapter implements StudentVerificationPort {
 
     @Override
     public boolean isApproved(long userId) {
+        if (approvedCache == null) return loadApproved(userId);
+        return approvedCache.get(userId, this::loadApproved);
+    }
+
+    private boolean loadApproved(long userId) {
         Integer count = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM student_verification
                  WHERE user_id = ? AND status = 'APPROVED'
@@ -115,6 +131,7 @@ public class JdbcStudentVerificationAdapter implements StudentVerificationPort {
             // 并发插入：唯一索引兜底，视为已有待审核记录。
             throw new BizException(ErrorCode.VERIFICATION_ALREADY_PENDING, "userId=" + submission.userId());
         }
+        if (approvedCache != null) approvedCache.invalidate(submission.userId());
         Long id = jdbc.queryForObject(
                 "SELECT id FROM student_verification WHERE user_id = ?", Long.class, submission.userId());
         return id == null ? submission.id() : id;
