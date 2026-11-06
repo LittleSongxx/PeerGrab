@@ -134,12 +134,14 @@ docker compose -f docker/docker-compose.yaml --env-file docker/.env exec -T mysq
 | 场景 | 当前 HEAD 结果 | 口径与边界 |
 |---|---|---|
 | S2 读容量 | **2,600 RPS×60s×3 轮 0 错误**；P50 7.9–9.5ms、P95 74.7–137.4ms、P99 173.5–248.9ms | 同 VPC 跨机内网（发压机 4C / 目标 8C）、10k 热页、Vegeta；发压端 CPU 32–52%；2,800 RPS 60s 仍 100% 但 P99 405ms，为极限探针 |
-| S4 结算 | **200/32：257.9 TPS、P99 193.7ms、0 错误** | 同机 loopback 短批次、32 个独立跑腿钱包；准备 22.0s/结算 0.776s；非稳态 |
+| S2 多用户 | **100 个不同 JWT：2,600 RPS×60s 0 错误，P99 296.2ms；2,400 P99 103.2ms** | 同 VPC 跨机、100 token；不是单 token 全缓存命中 |
+| S4 结算 | **500/64：304.2 TPS、P99 328.6ms、0 错误**；200/32 同机 257.9 TPS、P99 193.7ms | 500/64 走 VPC、64 个独立钱包；准备 57.4s/结算 1.644s；隔离压测配置关闭认证门槛/放宽在途与限流 |
+| S5 自动结算 | **1,000 单：P50 10.33s / P95 11.0s / P99 11.06s；1,000/1,000 SETTLED** | Worker 1s 扫描 + 500/批；两批 24.1s 排空 |
+| S6 Redis/Broker | Redis 暂停 20s：314 次读 0 错误、P95 13.48ms、P99 512.75ms；Broker 暂停 8s：结算 65.8ms SETTLED、outbox 恢复 SENT | 单节点暂停冒烟；不是 HA |
 | S1 同单 | **2,000 线程 1 成功、0 系统错误；DB 名额一致** | 只证明正确性，不是 TPS |
 | 旧基线 | 2450 / 218.6 / 387.7 等为 2026-11-04 改造前 | 旧 `/bench` 不可复现为 API；历史参考，不作当前或提升 |
-| 自动结算/故障 | 旧 1s+500/批 P99 11.3s、Redis P95 107.5ms、Broker 180ms/3s | 本轮未重做 S5/S6 |
 
 - Hikari/Tomcat 调大在当前企业化代码上没有更好表现，保持默认 Hikari 20 / Tomcat 200；读路径优化方向是查询/缓存（楼栋列表与认证已加短 TTL 缓存）。
 - 生产已应用 `SPRING_DATA_REDIS_TIMEOUT=100ms`、`SETTLE_SCAN_INTERVAL_MS=1000`、`SETTLE_SCAN_BATCH_SIZE=500`；其余生产配置未改。
-- 边界：S2 是跨 VPC 单接口读热页，不是全站混合负载；S4 是同机短批次；S1/S5/S6 见旧基线或测试；均不是稳态 QPS、HA 或全站 SLA。
+- 边界：S2 是跨 VPC 单接口读热页；S4 是短批次且部分使用隔离压测配置；S5 是单轮到期实验；S6 是单节点暂停冒烟；均不是稳态全站 QPS、HA 或 SLA。
 - 复测须按[压测运行手册](bench/README.md)使用独立环境；`bench/runs/20261104-final/` 只保留本轮私有证据。
