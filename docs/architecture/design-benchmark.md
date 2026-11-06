@@ -3,6 +3,8 @@
 > 本文是 PeerGrab 的**设计基准（design benchmark）**：把"为什么这样做、落在哪段代码、代价是什么、什么不做"写成可被复核的条目。
 > 口径纪律：只写当前代码能核对到的事实；数字必须带工具、环境与统计窗口；没测过的写 `[待补充]`，不写计划态结论。
 > 对应代码：`peergrab-backend/` 工作区（10 个 Maven 模块，其中 `peergrab-bench`、`peergrab-sharding-lab`、`peergrab-txmsg-lab` 为不进入运行包的离线模块；事务消息协议仿真见 [messaging-consistency.md](messaging-consistency.md)）。
+> **2026-11-06 当前 HEAD 性能复测**：8C ECS 同机 loopback、S2 2,500 RPS×60s×3 零错误（P99 229–303ms）、S4 257.9 TPS（P99 193.7ms）、S1 2,000 线程零超卖；旧 2026-11-04 数字为改造前历史基线。
+>
 > 2026-11 企业化增强已合入本文：schema 由 Flyway V1–V9 管理（23 张基线 + 17 张增量 = 40 张表），新增身份/RBAC/学生认证、争议证据与 SPLIT 分账、双向评价、楼栋计价、模拟支付、DB 候选队列、账户归档、链路追踪；README 配置的 `docker-compose.tune.yaml` / `docker-compose.scan-only.yaml` 是性能口径覆盖层。组件分级与对外表述边界见 [decision-register.md](decision-register.md)，schema 版本化见 [database-migrations.md](database-migrations.md)。
 
 ## 0. 文档定位与阅读约定
@@ -345,7 +347,7 @@ v2 只是把“请求生命周期”持久化。接口并存：v1 `/grab`、v2 `
 3. **`DEAD` 之后没有自动处置**：`local_message` 重试 1000 次后转 `DEAD`，只暴露指标 `peergrab.delay.outbox.dead`，需要人工介入。当前没有死信重放工具。
 4. **`worker_scan_retry` 无终态**：失败项无限重试（退避），避免误丢可恢复项；代价是长期失败项会一直占扫描名额。
 5. **扫描分片后是全片广播**：扫描按 `status + deadline` 查，没有 `campus_id`，分片后必然广播所有分片；属于低频后台任务，当前接受。
-6. **批量结算的取舍**：离线自动结算仍把一页 100 单合进一个事务（`settleAutoBatch`），但锁的对象已从两个全局系统户变成**本页每单自己的 ESCROW/COMMISSION 账户 + 收款跑腿的 USER 账户**，按账户 ID 升序一次锁齐；同页重复出现同一跑腿钱包、或与在线确认结算/退款撞上同一用户钱包时仍会等待。冲突时整页回滚（`BatchConflictException`），再由单笔幂等路径重放；在线确认结算（`settle`）与离线批量是两条独立路径，批量不改变单笔的三道闸门。批量结算尚无独立压测；2026-11-04 最终评测的 S4（HTTP 单笔 `settle` 路径）在 200/32 与 500/64 档为 **218.6 / 387.7 TPS**（同机短批次、多跑腿钱包、生产同款 Hikari50/Tomcat400），不是 `settleAutoBatch`，两者不能混算。旧 32–39 TPS 与旧 118–119 TPS 已退役，见 §9。
+6. **批量结算的取舍**：离线自动结算仍把一页 100 单合进一个事务（`settleAutoBatch`），但锁的对象已从两个全局系统户变成**本页每单自己的 ESCROW/COMMISSION 账户 + 收款跑腿的 USER 账户**，按账户 ID 升序一次锁齐；同页重复出现同一跑腿钱包、或与在线确认结算/退款撞上同一用户钱包时仍会等待。冲突时整页回滚（`BatchConflictException`），再由单笔幂等路径重放；在线确认结算（`settle`）与离线批量是两条独立路径，批量不改变单笔的三道闸门。批量结算尚无独立压测；2026-11-06 企业化后复测的 S4（HTTP 单笔 `settle` 路径、200 任务/32 线程、32 个独立跑腿钱包）为 **257.9 TPS、P99 193.7ms**（同机短批次）；2026-11-04 的 218.6/387.7 TPS 是改造前历史基线，不得算作当前提升。旧 32–39 TPS 与旧 118–119 TPS 已退役，见 §9。
 
 ## 5. 链路 L3：资金托管、结算与对账
 
@@ -421,7 +423,7 @@ v2 只是把“请求生命周期”持久化。接口并存：v1 `/grab`、v2 `
 
 ### 5.6 边界与已知代价
 
-1. **每单账户消除了系统户热点，但没有消除全部钱包竞争**：结算/退款/仲裁不再锁全局 `ESCROW`/`COMMISSION`，系统户串行点消失；剩余竞争来自 ① 同一跑腿/发单人的 `USER` 账户（一个跑腿多单、在线结算与退款并发、`shared` 压测模式）② 批量页内重复出现的用户钱包（按账户 ID 升序一次锁齐，冲突整页回滚）③ 发布时发单人钱包。2026-11-04 最终评测的 S4（多跑腿钱包、HTTP 单笔 `settle`）在 200/32 与 500/64 档为 **218.6 / 387.7 TPS**（同机短批次，不是稳态）；旧 32.04–39.52 TPS 与 118–119 TPS 已退役。
+1. **每单账户消除了系统户热点，但没有消除全部钱包竞争**：结算/退款/仲裁不再锁全局 `ESCROW`/`COMMISSION`，系统户串行点消失；剩余竞争来自 ① 同一跑腿/发单人的 `USER` 账户（一个跑腿多单、在线结算与退款并发、`shared` 压测模式）② 批量页内重复出现的用户钱包（按账户 ID 升序一次锁齐，冲突整页回滚）③ 发布时发单人钱包。2026-11-06 企业化后复测的 S4（32 个独立跑腿钱包、HTTP 单笔 `settle`、200/32）为 **257.9 TPS、P99 193.7ms**（同机短批次，不是稳态）；2026-11-04 的 218.6/387.7 与更旧 32.04–39.52、118–119 TPS 均为历史基线，不与当前混算。
 2. **账户行随任务数增长，已用归档控制**：每任务新增 2 行 `wallet_account`。`AccountArchiveJob`（V8）在任务终态超过 `retention.account-archive-days=90` 后，把零余额且无 HELD 托管单的 ESCROW/COMMISSION 搬迁到 `wallet_account_archive` 并删源行（`FOR UPDATE SKIP LOCKED`、单事务、可审计）；流水、托管单等账务事实不归档。大账户量下的对账耗时实测仍 `[待补充]`。
 3. **对账按账户**：L2 从"两个系统户"变成"逐个每单系统账户校验快照 == 流水净额"，账户越多扫描越大；语义不变——系统账户初始为 0，结算/退款后必须回到 0（见 [不变式文档](invariants-and-control-experiments.md) §1.6）。`verify_fund.sql` 口径不变。
 4. **迁移要求**：新代码不再读写 `-1`/`-2`。旧库升级必须把在途 HELD 任务的托管余额迁到 `(errandId, ESCROW)` 账户并为 `(errandId, COMMISSION)` 建户，否则结算/退款会因查不到本任务账户而失败；迁移脚本、执行顺序（停写→备份→迁移→发布新版本）与回滚方式见 [单机部署说明](../../peergrab-backend/docker/ECS_DEPLOY.md) 与 [账户拓扑 ADR](wallet-account-topology.md)。旧行保留作历史，不做反向脚本。
@@ -614,8 +616,8 @@ CHECK 约束是"代码写错时数据库也拒绝"的底线，现有：`errand.c
 | 指标 | 口径定义 | 数据来源 | 当前值 |
 | --- | --- | --- | --- |
 | 零超卖（同单尖峰） | 单任务 `slot_total=1`，2,000 个客户端同刻抢；成功数 = 1，且 SQL 复核 `slot_taken=1`、当前轮 `grab_record` 恰好 1 行 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md)、[后端 README](../../peergrab-backend/README.md#实验记录与边界) | 1 成功、1,996 名额满、3 冲突、0 系统错误；DB `slot_taken=1`；同机 P99 2.702s（只证明正确性，不是稳态容量） |
-| 读容量（HTTP 热页） | 异机固定到达率，10k PUBLISHED、`campus=1`、`size=20` 首屏、200 workers；60s × 3 轮；客户端 P99 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **2450 RPS 三轮 0 错误**，P99 典型 12.8–14.4ms、最差轮 122ms；2500 RPS 起每轮 2 次超时；Hikari 50 |
-| 结算短批次吞吐（每单账户 + 多跑腿） | 200/32 与 500/64，HTTP 履约准备不计时；分子是数据库持久 `SETTLED` 数，分母是批次耗时 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **200/32：218.6 TPS、P99 247.8ms；500/64：387.7 TPS、P99 254.7ms**；同机短批次，不是稳态 QPS |
+| 读容量（HTTP 热页） | 异机固定到达率，10k PUBLISHED、`campus=1`、`size=20` 首屏、200 workers；60s × 3 轮；客户端 P99 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **2,500 RPS × 60s × 3 轮 0 错误**，P50 9.0–24.8ms、P99 229–303ms；同机 loopback、发压端 2 vCPU；旧 2450 RPS 为改造前历史基线 |
+| 结算短批次吞吐（每单账户 + 多跑腿） | 200/32 与 500/64，HTTP 履约准备不计时；分子是数据库持久 `SETTLED` 数，分母是批次耗时 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **200/32：257.9 TPS、P99 193.7ms、0 错误**；同机短批次、32 个独立跑腿钱包；旧 218.6/387.7 为改造前历史基线 |
 | 自动结算 | 1,000 单同刻到期；1s 扫描、500/批；到期 → 事务内状态日志 P99 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **P50 3.2s / P95 11.3s / P99 11.3s**；1000/1000、0 重复、资金差 0 |
 | Redis 故障读降级 | 暂停 Redis 25s，Python 10 RPS 详情读；100ms 超时 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | 250 次读 0 错误、**P95 107.5ms**；抢单由 DB CAS 裁决，资金差 0 |
 | Broker 故障下资金正确性 | 暂停 Broker 30s 时发起单笔结算，比对 HTTP、DB、outbox 与通知 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | 结算 **180ms** 返回、DB 已 SETTLED；恢复后 outbox 约 **3s** 投递、2 条通知、3 条流水、资金差 0 |

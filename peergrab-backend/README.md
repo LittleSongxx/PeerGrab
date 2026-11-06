@@ -129,18 +129,17 @@ docker compose -f docker/docker-compose.yaml --env-file docker/.env exec -T mysq
 
 ## 实验记录与边界
 
-2026-11-04 最终评测（当前 HEAD `5c1ecec`）是当前唯一基线，完整报告见[最终评测](bench/reports/peergrab-current/report-20261104-final.md)，脱敏摘要见[证据 JSON](bench/reports/peergrab-current/final-2026-11-04-evidence.json)。2026-08/09/10 的旧报告、旧镜像证据和旧工具口径已清理。
+2026-11-06 企业化增强后，在 8 vCPU / 14 GiB 单 ECS 上复测当前 HEAD（同机 loopback）。旧 2026-11-04 最终评测是改造前基线，旧 `/bench` 路径当前不可复现为 API，旧数字仅作历史参考。跨机复测受国内公网流量 0/20G 限制，不能作为应用容量。
 
-| 场景 | 最终结果 | 口径 |
+| 场景 | 当前 HEAD 结果 | 口径与边界 |
 |---|---|---|
-| 读容量 | **2450 RPS×60s×3 轮 0 错误**；P99 典型 12.8–14.4ms、最差轮 122ms；2500 RPS 起每轮 2 次超时 | 隔离 bench、8C ECS、HTTP、10k 热页、Hikari 50 |
-| S4 结算 | **200/32：218.6 TPS、P99 247.8ms；500/64：387.7 TPS、P99 254.7ms** | 隔离 bench、同机、短批次、生产同款池、多跑腿 |
-| 自动结算 | **1s 扫描 + 500/批：P50 3.2s / P95 11.3s / P99 11.3s** | 隔离 bench、scan-only；生产已应用 |
-| Redis 故障 | **暂停 25s，250 次详情读 0 错误、P95 107.5ms（100ms 超时）** | 隔离 bench、Python 10 RPS、单次故障；生产已应用 |
-| Broker 故障 | **暂停 30s，结算 180ms 返回、DB SETTLED；恢复后 outbox 约 3s 投递、资金差 0** | 隔离 bench、单笔结算 |
-| 2,000 线程 | **1 成功、1,996 名额满、3 冲突、0 系统错误；DB slot_taken=1** | 隔离 bench、同机、限流关闭；只证明正确性 |
+| S2 读容量 | **2,500 RPS×60s×3 轮 0 错误**；P50 9.0–24.8ms、P95 136.7–204.6ms、P99 229.1–302.9ms | 同机 loopback、8C ECS、10k 热页、Vegeta；发压端钉 2 vCPU、CPU 中位 87.6% |
+| S4 结算 | **200/32：257.9 TPS、P99 193.7ms、0 错误** | 同机短批次、32 个独立跑腿钱包；准备 22.0s/结算 0.776s；非稳态 |
+| S1 同单 | **2,000 线程 1 成功、0 系统错误；DB 名额一致** | 只证明正确性，不是 TPS |
+| 旧基线 | 2450 / 218.6 / 387.7 等为 2026-11-04 改造前 | 旧 `/bench` 不可复现为 API；历史参考，不作当前或提升 |
+| 自动结算/故障 | 旧 1s+500/批 P99 11.3s、Redis P95 107.5ms、Broker 180ms/3s | 本轮未重做 S5/S6 |
 
-- Hikari 100 在读容量中反而更差（2450/2500 P99 约 242ms），保持 Hikari 50；读路径优化方向是查询/缓存，不是扩池。
+- Hikari/Tomcat 调大在当前企业化代码上没有更好表现，保持默认 Hikari 20 / Tomcat 200；读路径优化方向是查询/缓存（楼栋列表与认证已加短 TTL 缓存）。
 - 生产已应用 `SPRING_DATA_REDIS_TIMEOUT=100ms`、`SETTLE_SCAN_INTERVAL_MS=1000`、`SETTLE_SCAN_BATCH_SIZE=500`；其余生产配置未改。
-- 边界：读容量是单接口热页/HTTP 上限；S4 是同机短批次；S6 是单节点单次故障；2,000 线程 P99 含同机发压端开销；均不是稳态 QPS、HA 或全站 SLA。
+- 边界：S2 是同机 loopback 单接口热页、发压端接近 CPU 上限；S4 是同机短批次；S1/S5/S6 见旧基线或测试；均不是稳态 QPS、HA 或全站 SLA。
 - 复测须按[压测运行手册](bench/README.md)使用独立环境；`bench/runs/20261104-final/` 只保留本轮私有证据。

@@ -190,21 +190,20 @@ python3 peergrab-backend/bench/scripts/verify_grab_v2_live.py --base http://127.
 
 ## 实测与边界
 
-2026-11-04 最终评测（代码基线 `5c1ecec`，隔离 bench / 生产停机窗口）是当前唯一性能基线。数字只代表注明的工具、窗口和隔离栈，不是生产容量或 SLA；完整报告见[最终评测](peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md)与[脱敏证据摘要](peergrab-backend/bench/reports/peergrab-current/final-2026-11-04-evidence.json)。**本期身份/计价/支付/追踪等改造未在 ECS 复测，上表数字仍是改造前链路的基线，不声明新功能性能不变。**
+2026-11-06 企业化增强后，在 8 vCPU / 14 GiB 单 ECS 上做了一轮当前 HEAD 复测（同机 loopback；发压进程钉 2 vCPU，应用/MySQL/Redis 钉 6 vCPU）。**旧 2026-11-04 最终评测是改造前基线，旧 `/bench` 路径在当前 Nginx/前端镜像中不可复现为 API，不能与新数字混算或算提升。** 本轮不是全站 SLA，也不是跨机带宽结论。
 
-| 场景 | 最终结果 | 口径 |
+| 场景 | 当前 HEAD 结果 | 口径与边界 |
 |---|---|---|
-| 读接口容量 | **2450 RPS × 60s × 3 轮，0 错误**；P99 典型 12.8–14.4ms，最差轮 122ms；**2500 RPS 起每轮 2 次超时** | 隔离 bench、8C ECS、HTTP、10k 热页、Hikari 50 |
-| S4 HTTP 结算 | **200/32：218.6 TPS、P99 247.8ms；500/64：387.7 TPS、P99 254.7ms** | 隔离 bench、同机、短批次、生产同款池、多跑腿 |
-| 自动结算 | **1,000 单，1s 扫描 + 500/批：P50 3.2s / P95 11.3s / P99 11.3s** | 隔离 bench、scan-only；生产已应用该配置 |
-| Redis 故障 | **暂停 25s：250 次详情读 0 错误、P95 107.5ms（100ms 超时）** | 隔离 bench、Python 10 RPS、单次故障；生产已应用 100ms |
-| Broker 故障 | **暂停 30s：结算 180ms 返回、DB 已 SETTLED；恢复后 outbox 约 3s 投递、资金差 0** | 隔离 bench、单笔结算 |
-| 同单抢名额 | **2,000 线程：1 成功、1,996 名额满、3 冲突、0 系统错误；DB slot_taken=1** | 隔离 bench、同机、限流关闭；只证明正确性 |
+| S2 读容量 | **2,500 RPS × 60s × 3 轮，三轮 0 错误**；P50 9.0–24.8ms、P95 136.7–204.6ms、P99 229.1–302.9ms | 同机 loopback、8C ECS、10k PUBLISHED 热页（campus=1、size=20）、Vegeta 固定到达率；发压端钉 2 vCPU、CPU 中位 87.6% |
+| S4 HTTP 结算 | **200 任务 / 32 线程：257.9 TPS、P50 110.0ms、P95 170.7ms、P99 193.7ms、0 错误** | 同机短批次、32 个独立跑腿钱包；准备 22.0s、结算窗口 0.776s；非稳态 QPS |
+| S1 同单尖峰 | **2,000 虚拟线程同抢 1 名额：1 成功、0 系统错误；DB 名额/记录一致** | 只证明零超卖与状态机正确性；不是 TPS |
+| 旧基线 | 2,450 RPS / 218.6 / 387.7 TPS 等为 **2026-11-04 改造前** | 旧 `/bench` 路径当前不可复现为 API；仅历史参考，不得声明为当前 HEAD 或算提升 |
+| 自动结算/故障 | 1,000 单 1s+500/批 P99 11.3s、Redis pause 25s P95 107.5ms、Broker pause 30s 180ms/outbox 3s | **仍为改造前隔离栈基线**；本轮未重做 S5/S6 |
 
-- **Hikari 池**：Hikari 100 在隔离读容量中反而更差（2450/2500 P99 约 242ms），保持 Hikari 50；读容量优化方向是 DB 查询/缓存，不是扩池。
+- **Hikari/Tomcat 调参**：本轮企业化代码默认 Hikari 20 / Tomcat 200 下 S2 反而优于 Hikari 50 / Tomcat 400 的试验；当前瓶颈不是连接数，保持默认。楼栋列表与`学生认证`查询已加短 TTL 缓存。
 - **旧口径已退役**：500 RPS / 269,608 请求、100–120 TPS、45.7→17.3s、18,000 发布/30min、单跑腿 90.2/77.4 TPS 等，不再作为当前数字。
 - **旧正确性指标当前 HEAD 复验**：`PublishIdempotencyIT` 1/1、`SettleConcurrencyIT` 2/2 通过；12 并发、200 线程同单、500 任务三层对账仍成立。
-- **边界**：读容量是单接口热页/HTTP 上限；S4 是同机短批次；S6 是单节点单次故障；2,000 线程 P99 含同机发压端开销；均不是稳态 QPS、HA 或全站 SLA。
+- **边界**：S2 是同机 loopback 单接口热页，发压端已接近 CPU 上限；S4 是同机短批次；S1/S5/S6 见旧基线或测试；均不是稳态 QPS、HA 或全站 SLA。国内公网流量耗尽，跨机复测需恢复流量或走 VPC 内网。
 
 ## 这个仓库里没有什么
 
