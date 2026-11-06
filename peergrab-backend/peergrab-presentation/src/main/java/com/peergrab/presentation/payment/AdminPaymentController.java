@@ -1,5 +1,6 @@
 package com.peergrab.presentation.payment;
 
+import com.peergrab.application.usecase.admin.AdminAuditUseCase;
 import com.peergrab.application.usecase.ApproveWithdrawUseCase;
 import com.peergrab.application.usecase.query.QueryPaymentsUseCase;
 import com.peergrab.application.usecase.security.ActorRolePolicy;
@@ -32,17 +33,20 @@ public class AdminPaymentController {
     private final QueryPaymentsUseCase queryPaymentsUseCase;
     private final ActorRolePolicy rolePolicy;
     private final UserDirectoryPort userDirectory;
+    private final AdminAuditUseCase audit;
 
     public AdminPaymentController(ApproveWithdrawUseCase approveWithdrawUseCase,
                                   RejectWithdrawUseCase rejectWithdrawUseCase,
                                   QueryPaymentsUseCase queryPaymentsUseCase,
                                   ActorRolePolicy rolePolicy,
-                                  UserDirectoryPort userDirectory) {
+                                  UserDirectoryPort userDirectory,
+                                  AdminAuditUseCase audit) {
         this.approveWithdrawUseCase = approveWithdrawUseCase;
         this.rejectWithdrawUseCase = rejectWithdrawUseCase;
         this.queryPaymentsUseCase = queryPaymentsUseCase;
         this.rolePolicy = rolePolicy;
         this.userDirectory = userDirectory;
+        this.audit = audit;
     }
 
     public record ReviewRequest(String comment) {}
@@ -76,6 +80,8 @@ public class AdminPaymentController {
         rolePolicy.requireAdmin(adminId);
         ApproveWithdrawUseCase.Result result = approveWithdrawUseCase.approve(
                 adminId, id, body == null ? null : body.comment());
+        audit.record(adminId, "WITHDRAW_APPROVE", "WITHDRAW_REQUEST", id,
+                Map.of("status", result.status(), "comment", body == null || body.comment() == null ? "" : body.comment()));
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("withdrawId", String.valueOf(result.withdrawId()));
         data.put("status", result.status());
@@ -89,6 +95,8 @@ public class AdminPaymentController {
         rolePolicy.requireAdmin(adminId);
         RejectWithdrawUseCase.Result result = rejectWithdrawUseCase.reject(
                 adminId, id, body == null ? null : body.comment());
+        audit.record(adminId, "WITHDRAW_REJECT", "WITHDRAW_REQUEST", id,
+                Map.of("status", result.status(), "comment", body == null || body.comment() == null ? "" : body.comment()));
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("withdrawId", String.valueOf(result.withdrawId()));
         data.put("status", result.status());

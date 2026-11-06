@@ -184,7 +184,9 @@ export default function Publish() {
               </div>
               {rewardError
                 ? <span className="publish-field-hint is-error" role="alert">{rewardError}</span>
-                : <span className="publish-field-hint">发布时从可用余额托管，完成后结算给跑腿</span>}
+                : <span className="publish-field-hint">{quote
+                    ? `有楼栋时以服务端报价为准，实际托管 ${formatCents(effectiveCents)}`
+                    : '发布时从可用余额托管，完成后结算给跑腿'}</span>}
             </div>
 
             <div className="publish-field">

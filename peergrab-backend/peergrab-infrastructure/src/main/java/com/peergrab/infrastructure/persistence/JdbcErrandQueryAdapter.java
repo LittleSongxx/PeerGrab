@@ -124,4 +124,13 @@ public class JdbcErrandQueryAdapter implements ErrandQueryPort {
                 """, Integer.class, runnerId);
         return n == null ? 0 : n;
     }
+
+    @Override
+    public long countCompletedByRunner(long runnerId) {
+        Long n = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM errand
+                 WHERE grabber_id = ? AND status = 'SETTLED'
+                """, Long.class, runnerId);
+        return n == null ? 0L : n;
+    }
 }

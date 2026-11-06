@@ -211,6 +211,35 @@ public class GrabRequestUseCase {
         if (request.errandId() != errandId || !request.payloadHash().equals(expectedHash)) {
             return response(ErrorCode.REQUEST_CONFLICT, request.requestId(), 409);
         }
+        // 查询/replay 时若数据库已经明确别的跑腿抢中，当前请求不可能成功；
+        // 立即收敛为 SLOT_FULL，而不是让客户端等 30s 租约过期。并发落败方
+        // 的 POST 可能先返回 202，但后续轮询应快速得到确定失败。
+        if (!request.status().terminal() && request.status() == GrabRequestStatus.PROCESSING) {
+            Errand latest = errands.findById(errandId).orElse(null);
+            if (latest != null) {
+                if (latest.grabberId() != null && latest.grabberId() != request.runnerId()) {
+                    try {
+                        GrabRequest done = step.finish(request, ErrorCode.SLOT_FULL, 409, false);
+                        return toResult(done, false);
+                    } catch (RuntimeException e) {
+                        log.warn("并发落败请求收敛竞态，重读 requestId={}", request.requestId(), e);
+                        GrabRequest reread = requests.findById(request.campusId(), request.id()).orElse(null);
+                        if (reread != null) return toResult(reread, true);
+                    }
+                } else if (latest.status() != ErrandStatus.PUBLISHED
+                        && latest.status() != ErrandStatus.LOCKED) {
+                    try {
+                        GrabRequest done = step.finish(request, ErrorCode.ERRAND_NOT_GRABBABLE,
+                                httpStatus(ErrorCode.ERRAND_NOT_GRABBABLE), false);
+                        return toResult(done, false);
+                    } catch (RuntimeException e) {
+                        log.warn("不可抢任务请求收敛竞态，重读 requestId={}", request.requestId(), e);
+                        GrabRequest reread = requests.findById(request.campusId(), request.id()).orElse(null);
+                        if (reread != null) return toResult(reread, true);
+                    }
+                }
+            }
+        }
         if (!request.status().terminal() && !request.leaseUntil().isAfter(requests.databaseNow())) {
             try {
                 var reconciled = step.reconcile(request);

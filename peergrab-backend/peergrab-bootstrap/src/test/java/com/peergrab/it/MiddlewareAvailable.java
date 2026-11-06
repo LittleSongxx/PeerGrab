@@ -25,6 +25,8 @@ final class MiddlewareAvailable {
             throw new IllegalStateException("peergrab.it=true 但独立 MySQL/Redis 不可用；"
                     + "请先启动隔离中间件（见 CI 或 bench 运行手册）");
         }
+        // 让单个 IT 类也能独立运行：全量套件依赖执行顺序时，schema 可能尚未创建。
+        ItDatabase.ensureSchema();
     }
 
     static boolean check() {

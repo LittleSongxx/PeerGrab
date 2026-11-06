@@ -179,7 +179,7 @@ flowchart LR
 上下文之间**不做同步 RPC**，只有两种通信方式：
 
 1. **同库事务**：发布时 errand + 每单 ESCROW/COMMISSION 开户 + wallet + escrow 在一个事务里；结算时 errand CAS + escrow CAS + 本任务账户过账 + outbox 在一个事务里。
-2. **异步事件**：资金事件 outbox → 普通 Topic → worker 落库通知 → Redis Pub/Sub → API 推 WebSocket。
+2. **异步事件**：资金事件 outbox → 普通 Topic → worker 落库通知 → Redis Pub/Sub → API 推 WebSocket；`peergrab.mq.enabled=false` 时由 `FundEventOutboxFallbackJob` 直接消费 outbox 落通知（scan-only 也保留通知能力）。
 
 这是"不拆微服务"的直接技术后果：只要上下文之间允许同库事务，就不需要分布式事务；一旦拆开，发布链路立刻变成 TCC/Saga 问题（见 §10）。
 

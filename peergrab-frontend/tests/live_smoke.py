@@ -176,6 +176,8 @@ def main():
             login(page, args.base, 1001)
             page.wait_for_selector('[data-testid="square-page"]', timeout=12000)
             expect(page.locator('[data-testid="square-page"]').count() == 1, "登录后应进入广场")
+            # 钱包是并行查询，登录后立即断言会偶发早于 /api/wallet 返回；等金额渲染。
+            page.wait_for_function("() => document.body.innerText.includes('¥')", timeout=12000)
             expect("¥" in page.locator("body").inner_text(), "页面应显示金额")
             errand_id, title = publish_via_ui(page, args.base)
             state["errand_id"] = errand_id

@@ -161,7 +161,7 @@ API 健康检查：<http://127.0.0.1:28080/api/health>。
 
 数据库 schema 由 **Flyway** 管理：新库由 `init.sql` 建 V1 基线后自动执行 V2–V9；已有旧卷启动时会 baseline 到 V1 再执行增量迁移。不要手改 `init.sql`（它由 V1 生成），升级/回滚步骤见[数据库迁移](docs/architecture/database-migrations.md)。
 
-性能口径可用覆盖层显式启用：`docker-compose.tune.yaml`（生产 tune：Hikari 50 / Tomcat 400 / Redis 100ms / settle 1s+500）与 `docker-compose.scan-only.yaml`（关闭 MQ、验证扫描兜底）。
+性能口径可用覆盖层显式启用：`docker-compose.tune.yaml`（生产 tune：Hikari 50 / Tomcat 400 / Redis 100ms / settle 1s+500）与 `docker-compose.scan-only.yaml`（关闭 MQ、验证扫描兜底；资金事件通知由 outbox fallback 直接落库）。
 
 ## 怎么验证它真的能跑
 

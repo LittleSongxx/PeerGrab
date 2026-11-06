@@ -88,7 +88,7 @@ public class UserController {
         data.put("roles", userDirectory.rolesOf(id).stream().map(Role::name).sorted().toList());
         data.put("verifiedStudent", studentVerifications.isApproved(id));
         data.put("creditScore", credits.scoreOf(id));
-        data.put("completedCount", 0);
+        data.put("completedCount", queryUseCase.completedCount(id));
         data.put("joinedAt", profile.createdAt() == null ? null : profile.createdAt().toString());
         return Result.ok(data);
     }

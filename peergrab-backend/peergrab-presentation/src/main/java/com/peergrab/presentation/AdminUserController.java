@@ -1,5 +1,6 @@
 package com.peergrab.presentation;
 
+import com.peergrab.application.usecase.admin.AdminAuditUseCase;
 import com.peergrab.application.usecase.identity.StudentVerificationUseCase;
 import com.peergrab.application.usecase.security.ActorRolePolicy;
 import com.peergrab.domain.identity.model.StudentVerification;
@@ -31,12 +32,14 @@ public class AdminUserController {
     private final StudentVerificationUseCase useCase;
     private final ActorRolePolicy rolePolicy;
     private final UserDirectoryPort userDirectory;
+    private final AdminAuditUseCase audit;
 
     public AdminUserController(StudentVerificationUseCase useCase, ActorRolePolicy rolePolicy,
-                               UserDirectoryPort userDirectory) {
+                               UserDirectoryPort userDirectory, AdminAuditUseCase audit) {
         this.useCase = useCase;
         this.rolePolicy = rolePolicy;
         this.userDirectory = userDirectory;
+        this.audit = audit;
     }
 
     public record ReviewRequest(String comment) {
@@ -79,6 +82,7 @@ public class AdminUserController {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "decision 必填（APPROVE/REJECT）");
         }
         StudentVerification updated = useCase.review(reviewer, id, req.decision(), req.reason());
+        auditRecord(reviewer, updated, req.reason());
         return Result.ok(toView(updated));
     }
 
@@ -89,6 +93,7 @@ public class AdminUserController {
         rolePolicy.requireAdmin(reviewer);
         StudentVerification updated = useCase.review(reviewer, id, "APPROVE",
                 req == null ? null : req.comment());
+        auditRecord(reviewer, updated, req == null ? null : req.comment());
         return Result.ok(toView(updated));
     }
 
@@ -99,7 +104,16 @@ public class AdminUserController {
         rolePolicy.requireAdmin(reviewer);
         StudentVerification updated = useCase.review(reviewer, id, "REJECT",
                 req == null ? null : req.comment());
+        auditRecord(reviewer, updated, req == null ? null : req.comment());
         return Result.ok(toView(updated));
+    }
+
+    private void auditRecord(long reviewer, StudentVerification verification, String reason) {
+        audit.record(reviewer,
+                "STUDENT_VERIFICATION_" + verification.status().name(),
+                "STUDENT_VERIFICATION", verification.id(),
+                Map.of("userId", verification.userId(), "status", verification.status().name(),
+                        "reason", reason == null ? "" : reason));
     }
 
     private static Map<String, Object> toView(StudentVerification verification) {

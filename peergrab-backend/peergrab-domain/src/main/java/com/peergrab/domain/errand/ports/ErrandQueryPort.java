@@ -48,6 +48,11 @@ public interface ErrandQueryPort {
     /** 跑腿占用额度数（已抢中或接单、尚未送达）：前置资格检查用，事务内以 RunnerQuotaPort 为准。 */
     int countOngoingByRunner(long runnerId);
 
+    /** 跑腿已完成（SETTLED）的任务数，用于公开主页展示。默认 0 兼容测试替身。 */
+    default long countCompletedByRunner(long runnerId) {
+        return 0L;
+    }
+
     record StatusChange(Instant time, String from, String to, int round, long operatorId) {}
 
     record CursorItem(Errand errand, Instant createdAt) {}

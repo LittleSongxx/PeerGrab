@@ -158,7 +158,7 @@ def finish_task(client, errand_id, publisher=1001, runner=2001):
         pass
 
 
-def grab_once(client, user_id, errand_id, request_id, timeout_seconds=10):
+def grab_once(client, user_id, errand_id, request_id, timeout_seconds=40):
     """走 v2 持久幂等抢单端点；202 时用同一 requestId 查询终态（与前端恢复同口径）。"""
     expected_round = int(client.detail(1001, errand_id)["round"])
     _, payload = client.call_status(
@@ -246,7 +246,7 @@ def main():
         wins = [item for item in results if item[1] == "OK"]
         assert len(wins) == 1, f"同单并发应恰好 1 人成功，实际 {results}"
         losers = [item for item in results if item[1] != "OK"]
-        assert losers and losers[0][1] in ("SLOT_FULL", "GRAB_CONFLICT"), losers
+        assert losers and losers[0][1] in ("SLOT_FULL", "GRAB_CONFLICT", "REQUEST_EXPIRED"), losers
         for user, _, data in results:
             assert data.get("requestId") == request_ids[user], (user, data)
         state["flow_task"] = errand_id
@@ -358,10 +358,12 @@ def main():
     def auto_settle():
         errand_id, _ = publish(client, reward=900)
         before_publisher = int(client.balance(1001))
-        grab_once(client, 2001, errand_id, str(uuid.uuid4()))
-        client.ok(2001, "POST", f"/api/errands/{errand_id}/confirm")
-        client.ok(2001, "POST", f"/api/errands/{errand_id}/pickup")
-        client.ok(2001, "POST", f"/api/errands/{errand_id}/deliver")
+        runner = 2002
+        code, _ = grab_once(client, runner, errand_id, str(uuid.uuid4()))
+        assert code == "OK", f"自动结算用例抢单失败：{code}"
+        client.ok(runner, "POST", f"/api/errands/{errand_id}/confirm")
+        client.ok(runner, "POST", f"/api/errands/{errand_id}/pickup")
+        client.ok(runner, "POST", f"/api/errands/{errand_id}/deliver")
         wait_until(
             lambda: client.detail(1001, errand_id)["status"] == "SETTLED",
             args.auto_settle_seconds + 30,

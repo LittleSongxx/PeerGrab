@@ -1,10 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.domain.notify.ports.NotificationRepository;
-import com.peergrab.domain.notify.ports.RealtimeNotifier;
 import com.peergrab.infrastructure.tracing.TraceMessaging;
-import com.peergrab.shared.FundEventTexts;
-import com.peergrab.shared.SnowflakeIdGenerator;
 import com.peergrab.shared.MessagePayloadCodec;
 import jakarta.annotation.PreDestroy;
 import org.apache.rocketmq.client.apis.ClientConfiguration;
@@ -41,9 +37,7 @@ public class FundEventConsumer {
 
     private final ClientServiceProvider provider;
     private final ClientConfiguration configuration;
-    private final NotificationRepository notificationRepository;
-    private final RealtimeNotifier notifier;
-    private final SnowflakeIdGenerator idGenerator;
+    private final FundEventNotificationHandler notificationHandler;
     private final String topic;
     private final String group;
 
@@ -59,16 +53,12 @@ public class FundEventConsumer {
 
     public FundEventConsumer(ClientServiceProvider provider,
                              ClientConfiguration configuration,
-                             NotificationRepository notificationRepository,
-                             RealtimeNotifier notifier,
-                             SnowflakeIdGenerator idGenerator,
+                             FundEventNotificationHandler notificationHandler,
                              @Value("${peergrab.mq.topic.fund-event:errand-fund-event-v2}") String topic,
                              @Value("${peergrab.mq.group.fund-event:peergrab-fund-event-consumer}") String group) {
         this.provider = provider;
         this.configuration = configuration;
-        this.notificationRepository = notificationRepository;
-        this.notifier = notifier;
-        this.idGenerator = idGenerator;
+        this.notificationHandler = notificationHandler;
         this.topic = topic;
         this.group = group;
     }
@@ -113,31 +103,8 @@ public class FundEventConsumer {
         }
         String msgKey = event.bizNo();
         try {
-            long errandId = event.errandId();
-            long publisherId = event.publisherId();
-            long runnerId = event.runnerId();
-            long amount = event.amountCents();
-            long commission = event.commissionCents();
-
-            // 发单人视角与跑腿视角的文案不同——同一事件对双方语义不一样，
-            // 不能共用一句话（P4 浏览器验证时发现"你获得"出现在发单人侧）
-            String pubContent = FundEventTexts.publisherContent(tag, amount, commission);
-            boolean publisherFresh = notificationRepository.insertIfAbsent(idGenerator.nextId(),
-                    msgKey + ":pub", publisherId, errandId, tag, pubContent);
-            if (publisherFresh) {
-                notifier.notificationArrived(publisherId, errandId, tag, pubContent);
-            }
-
-            // 结算类事件同时通知跑腿
-            if (runnerId > 0 && ("SETTLED".equals(tag) || "ARBITRATED".equals(tag))) {
-                String runnerContent = FundEventTexts.runnerContent(tag, amount);
-                boolean runnerFresh = notificationRepository.insertIfAbsent(idGenerator.nextId(),
-                        msgKey + ":runner", runnerId, errandId, tag, runnerContent);
-                if (runnerFresh) {
-                    notifier.notificationArrived(runnerId, errandId, tag, runnerContent);
-                }
-            }
-            log.info("资金事件已消费 msgKey={} tag={} errandId={}", msgKey, tag, errandId);
+            notificationHandler.onEvent(msgKey, tag, event.errandId(), event.publisherId(),
+                    event.runnerId(), event.amountCents(), event.commissionCents());
             return ConsumeResult.SUCCESS;
         } catch (RuntimeException e) {
             log.error("资金事件消费失败，交由 MQ 重试 msgKey={} body={}", msgKey, body, e);

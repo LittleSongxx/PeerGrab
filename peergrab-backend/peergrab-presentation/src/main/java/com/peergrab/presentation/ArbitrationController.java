@@ -1,6 +1,7 @@
 package com.peergrab.presentation;
 
 import com.peergrab.application.usecase.ArbitrateErrandUseCase;
+import com.peergrab.application.usecase.admin.AdminAuditUseCase;
 import com.peergrab.application.usecase.dispute.DisputeQueryUseCase;
 import com.peergrab.application.usecase.security.ActorRolePolicy;
 import com.peergrab.domain.errand.model.ArbitrationFavor;
@@ -33,13 +34,16 @@ public class ArbitrationController {
     private final DisputeQueryUseCase queryUseCase;
     private final ArbitrateErrandUseCase arbitrateUseCase;
     private final ActorRolePolicy rolePolicy;
+    private final AdminAuditUseCase audit;
 
     public ArbitrationController(DisputeQueryUseCase queryUseCase,
                                  ArbitrateErrandUseCase arbitrateUseCase,
-                                 ActorRolePolicy rolePolicy) {
+                                 ActorRolePolicy rolePolicy,
+                                 AdminAuditUseCase audit) {
         this.queryUseCase = queryUseCase;
         this.arbitrateUseCase = arbitrateUseCase;
         this.rolePolicy = rolePolicy;
+        this.audit = audit;
     }
 
     @GetMapping("/disputes")
@@ -74,6 +78,12 @@ public class ArbitrationController {
         Long runnerAmountCents = toCents(req.runnerAmountCents());
         var result = arbitrateUseCase.decideByDisputeId(
                 disputeId, favor, runnerAmountCents, req.reason(), actor);
+        if (result != ArbitrateErrandUseCase.Result.ALREADY_DONE) {
+            audit.record(actor, "ARBITRATION_DECIDE", "DISPUTE", disputeId,
+                    Map.of("favor", favor.name(), "result", result.name(),
+                            "runnerAmountCents", runnerAmountCents == null ? "" : runnerAmountCents,
+                            "reason", req.reason() == null ? "" : req.reason()));
+        }
         if (result == ArbitrateErrandUseCase.Result.CONFLICT) {
             return Result.fail(ErrorCode.SETTLE_CONFLICT, Map.of("result", result.name()));
         }

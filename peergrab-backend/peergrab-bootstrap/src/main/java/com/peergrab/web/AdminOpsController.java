@@ -1,6 +1,7 @@
 package com.peergrab.web;
 
 import com.peergrab.application.usecase.security.ActorRolePolicy;
+import com.peergrab.domain.ops.ports.AdminAuditPort;
 import com.peergrab.presentation.auth.CurrentUser;
 import com.peergrab.shared.Result;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,10 +27,12 @@ public class AdminOpsController {
 
     private final JdbcTemplate jdbc;
     private final ActorRolePolicy rolePolicy;
+    private final AdminAuditPort adminAudit;
 
-    public AdminOpsController(JdbcTemplate jdbc, ActorRolePolicy rolePolicy) {
+    public AdminOpsController(JdbcTemplate jdbc, ActorRolePolicy rolePolicy, AdminAuditPort adminAudit) {
         this.jdbc = jdbc;
         this.rolePolicy = rolePolicy;
+        this.adminAudit = adminAudit;
     }
 
     @GetMapping("/recon-diffs")
@@ -89,6 +92,28 @@ public class AdminOpsController {
         fundTopic.put("pending", fundTopicPending);
         byTopic.add(fundTopic);
         data.put("byTopic", byTopic);
+        return Result.ok(data);
+    }
+
+    @GetMapping("/audit")
+    public Result<Map<String, Object>> audit(@RequestParam(defaultValue = "50") int size) {
+        rolePolicy.requireAdmin(CurrentUser.get());
+        List<Map<String, Object>> items = adminAudit.recent(size).stream()
+                .map(entry -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", String.valueOf(entry.id()));
+                    row.put("adminId", String.valueOf(entry.adminId()));
+                    row.put("action", entry.action());
+                    row.put("targetType", entry.targetType());
+                    row.put("targetId", String.valueOf(entry.targetId()));
+                    row.put("detail", entry.detailJson());
+                    row.put("createdAt", entry.createdAt() == null ? null : entry.createdAt().toString());
+                    return row;
+                })
+                .toList();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("items", items);
+        data.put("nextCursor", "");
         return Result.ok(data);
     }
 

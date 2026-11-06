@@ -4,6 +4,7 @@ import com.peergrab.domain.identity.model.Role;
 import com.peergrab.domain.identity.model.StudentVerification;
 import com.peergrab.domain.identity.model.UserProfile;
 import com.peergrab.domain.identity.ports.StudentVerificationPort;
+import com.peergrab.domain.errand.ports.ErrandQueryPort;
 import com.peergrab.domain.identity.ports.UserDirectoryPort;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
@@ -17,10 +18,17 @@ public class UserQueryUseCase {
 
     private final UserDirectoryPort directory;
     private final StudentVerificationPort verifications;
+    private final ErrandQueryPort errands;
 
-    public UserQueryUseCase(UserDirectoryPort directory, StudentVerificationPort verifications) {
+    public UserQueryUseCase(UserDirectoryPort directory, StudentVerificationPort verifications,
+                            ErrandQueryPort errands) {
         this.directory = directory;
         this.verifications = verifications;
+        this.errands = errands;
+    }
+
+    public long completedCount(long userId) {
+        return errands.countCompletedByRunner(userId);
     }
 
     public record View(UserProfile profile, Set<Role> roles, StudentVerification verification) {
