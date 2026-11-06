@@ -37,6 +37,14 @@ spring:
           max-idle: 32
           min-idle: 8
       timeout: 2000ms
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    # 旧卷已有 23 张表但没有 flyway history：baseline 到 V1，再执行 V2+。
+    baseline-on-migrate: true
+    baseline-version: 1
+    validate-on-migrate: true
+    clean-disabled: true
 
 peergrab:
   worker-id: 1
@@ -49,7 +57,9 @@ peergrab:
       password-2001: integration-runner-2001-password
       password-2002: integration-runner-2002-password
       password-9001: integration-arbitrator-password
+      password-9002: integration-admin-password
     jwt-secret: integration-only-jwt-secret-longer-than-thirty-two-bytes
+    actor-cache-ms: 1000
     session-ttl-minutes: 120
     refresh-ttl-minutes: 10080
   settle:
@@ -65,7 +75,8 @@ peergrab:
     limit:
       # 并发正确性集成测试要压 Lua + DB CAS 本体，不让 P7 治理层提前拦流
       enabled: false
-      per-second: 500
+      rate: 500
+      burst: 1000
     # P13：集成测试默认放宽跑腿双桶；限流专项 IT 用 @SpringBootTest(properties=...) 收紧。
     runner-limit:
       rate: 1000
@@ -91,6 +102,32 @@ peergrab:
     double-delete-enabled: true
     bloom-enabled: true
     redisson-pool-size: 16    # 与 Lettuce 池分开，避免叠加打满 Redis
+  identity:
+    verification:
+      require-approved-runner: true
+      gps-radius-m: 3000
+  files:
+    storage-dir: ${PEERGRAB_TEST_FILE_DIR:./target/test-files}
+    max-size-bytes: 5242880
+    allowed-content-types: image/jpeg,image/png,application/pdf
+  review:
+    good-threshold: 4
+    bad-threshold: 2
+    credit-good: 1
+    credit-bad: -2
+  pricing:
+    cache-ttl-seconds: 60
+  payment:
+    mock-enabled: true
+    recharge-min-cents: 100
+    recharge-max-cents: 100000
+    withdraw-min-cents: 100
+  candidate:
+    store: db
+    lease-seconds: 30
+    cleanup-days: 7
+  tracing:
+    enabled: false
   web:
     cors-origins: http://localhost:5173,http://127.0.0.1:5173
 

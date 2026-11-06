@@ -24,7 +24,7 @@ import static com.peergrab.application.usecase.GrabPhaseMetrics.Stage.*;
  * 抢单用例——整个项目的心脏。
  *
  * 四层防护（架构文档 6.3）：
- *   L1 限流         —— Sentinel 热点参数限流，P7 引入
+ *   L1 限流         —— Redis 单任务令牌桶（跨实例共享），P7 引入
  *   L2 资格前置     —— 信用分门槛与在途任务数，P5 引入完整规则
  *   L3 Redis Lua    —— 原子判定：状态校验 + 名额扣减 + 抢中者写入 + 幂等去重
  *   L4 MySQL CAS    —— 最终裁决：状态与版本号双条件 + grab_record 双唯一索引

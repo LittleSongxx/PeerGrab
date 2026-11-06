@@ -4,7 +4,7 @@ package com.peergrab.domain.grab.ports;
  * 抢单热点限流端口（P7）。
  *
  * 业务层只关心"这个任务的抢单请求是否允许继续"，不绑定具体治理组件。
- * 生产可以接 Sentinel 热点参数限流；本地和测试可用固定窗口实现。
+ * 主实现是 Redis 令牌桶（跨实例共享）；本机固定窗口只作为 Redis 故障时的降级。
  */
 public interface GrabRateLimiterPort {
 

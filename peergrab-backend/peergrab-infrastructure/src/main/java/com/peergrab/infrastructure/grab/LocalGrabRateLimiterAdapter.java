@@ -13,8 +13,8 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * P7 本地热点限流实现。
  *
- * 口径是"单实例、按 errandId、每秒最多 N 个抢单请求"。它不替代生产级 Sentinel，
- * 但能先把 L1 限流语义接进业务链路，并为后续替换 Sentinel 热点参数限流保留端口。
+ * 口径是"单实例、按 errandId、每秒最多 N 个抢单请求"。正常情况下由
+ * RedisGrabRateLimiterAdapter 做跨实例共享限流；本类只作为 Redis 故障时的本机降级实现。
  */
 @Component
 public class LocalGrabRateLimiterAdapter implements GrabRateLimiterPort {
@@ -26,7 +26,7 @@ public class LocalGrabRateLimiterAdapter implements GrabRateLimiterPort {
 
     public LocalGrabRateLimiterAdapter(
             @Value("${peergrab.grab.limit.enabled:true}") boolean enabled,
-            @Value("${peergrab.grab.limit.per-second:500}") int permitsPerSecond) {
+            @Value("${peergrab.grab.limit.rate:500}") int permitsPerSecond) {
         this.enabled = enabled;
         this.permitsPerSecond = Math.max(1, permitsPerSecond);
     }

@@ -29,6 +29,14 @@ spring:
           max-idle: 32
           min-idle: 8
       timeout: 500ms      # Redis 单节点故障时快速回源；ECS 隔离对照已验证 100 RPS 读负载
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    # 旧卷已有 23 张表但没有 flyway history：baseline 到 V1，再执行 V2+。
+    baseline-on-migrate: true
+    baseline-version: 1
+    validate-on-migrate: true
+    clean-disabled: true
 
 peergrab:
   ws:
@@ -49,6 +57,7 @@ peergrab:
       lock-seconds: 300
     # JWT 每请求校验会话的本地正结果缓存；0=关闭。跨实例登出最坏延迟该值。
     resolve-cache-ms: 1000
+    actor-cache-ms: 1000
     arbitrator-id: 9001
     demo:
       enabled: ${PEERGRAB_AUTH_DEMO_ENABLED:false}
@@ -56,6 +65,7 @@ peergrab:
       password-2001: ${PEERGRAB_AUTH_DEMO_PASSWORD_2001:}
       password-2002: ${PEERGRAB_AUTH_DEMO_PASSWORD_2002:}
       password-9001: ${PEERGRAB_AUTH_DEMO_PASSWORD_9001:}
+      password-9002: ${PEERGRAB_AUTH_DEMO_PASSWORD_9002:}
     jwt-secret: ${PEERGRAB_AUTH_JWT_SECRET:}
     # P13：内部端点第二凭证；空值表示不启用（本地/CI 兼容），生产必须配置 ≥32 字节。
     internal-token: ${PEERGRAB_INTERNAL_TOKEN:}
@@ -83,10 +93,9 @@ peergrab:
 
   grab:
     limit:
-      type: sentinel            # P7：生产默认使用 Sentinel 热点参数限流；local 可切回单机固定窗口
-      enabled: true             # P7：抢单 L1 热点限流
-      per-second: 500           # 单实例、单任务每秒放行数，S2 阶梯加压后定参
-      resource: peer_grab_grab
+      enabled: true             # 抢单 L1 热点限流（跨实例共享 Redis 令牌桶）
+      rate: 500                 # 单任务每秒补充令牌数
+      burst: 1000               # 桶容量，吸收短突发
     # P13：可信跑腿双桶限流（跨任务 + 单任务）；Redis 不可用时返回 503。
     runner-limit:
       rate: 2                 # 每秒补充令牌（跨任务）
@@ -124,6 +133,32 @@ peergrab:
     redisson-pool-size: 16    # 与 Lettuce 池分开，避免叠加打满 Redis
     local-fallback-ttl-millis: 1000 # Redis 故障时仅短暂复用本进程已验证详情
     local-fallback-max-entries: 10000
+  identity:
+    verification:
+      require-approved-runner: true
+      gps-radius-m: 3000
+  files:
+    storage-dir: ${PEERGRAB_FILE_STORAGE_DIR:./data/files}
+    max-size-bytes: 5242880
+    allowed-content-types: image/jpeg,image/png,application/pdf
+  review:
+    good-threshold: 4
+    bad-threshold: 2
+    credit-good: 1
+    credit-bad: -2
+  pricing:
+    cache-ttl-seconds: 60
+  payment:
+    mock-enabled: true
+    recharge-min-cents: 100
+    recharge-max-cents: 100000
+    withdraw-min-cents: 100
+  candidate:
+    store: db
+    lease-seconds: 30
+    cleanup-days: 7
+  tracing:
+    enabled: false
   web:
     cors-origins: http://localhost:5173,http://127.0.0.1:5173
 

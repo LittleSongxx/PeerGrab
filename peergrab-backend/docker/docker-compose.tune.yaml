@@ -1,0 +1,20 @@
+# 生产口径压测覆盖层：与 docker-compose.yaml + docker-compose.full.yaml 叠加使用。
+#   docker compose -p peergrab-tune --env-file .env \
+#     -f docker-compose.yaml -f docker-compose.full.yaml -f docker-compose.tune.yaml up -d --build
+#
+# 这些值对应 2026-11-04 最终评测的服务器侧口径；仓库默认值保持开发友好（20/200），
+# 两套口径必须显式区分，报告里的性能数字才能复现。
+services:
+  app:
+    environment:
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "50"
+      SERVER_TOMCAT_THREADS_MAX: "400"
+      SPRING_DATA_REDIS_TIMEOUT: 100ms
+      PEERGRAB_SETTLE_SCAN_INTERVAL_MS: "1000"
+      PEERGRAB_SETTLE_SCAN_BATCH_SIZE: "500"
+  worker:
+    environment:
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "20"
+      SPRING_DATA_REDIS_TIMEOUT: 100ms
+      PEERGRAB_SETTLE_SCAN_INTERVAL_MS: "1000"
+      PEERGRAB_SETTLE_SCAN_BATCH_SIZE: "500"
