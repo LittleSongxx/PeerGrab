@@ -166,6 +166,8 @@ services:
         condition: service_healthy
       mq-init:
         condition: service_completed_successfully
+      app:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8082/actuator/health/readiness"]
       interval: 10s

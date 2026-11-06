@@ -60,7 +60,10 @@ class SharedConfigConsistencyTest {
             "spring.datasource.hikari.minimum-idle",
             // 连接串参数不同：bootstrap 显式开启 rewriteBatchedStatements=true 支撑批量写入，
             // worker 沿用默认；这是部署参数差异，不改变分账/结算口径，故放行。
-            "spring.datasource.url"
+            "spring.datasource.url",
+            // 迁移 owner 只允许 API：worker 禁用 Flyway，避免两者在空库上并发建
+            // schema history / 交错执行 V1-V9；compose 让 worker 等 app healthy。
+            "spring.flyway.enabled"
     );
 
     /**

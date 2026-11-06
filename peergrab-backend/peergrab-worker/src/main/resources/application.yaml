@@ -15,7 +15,10 @@ spring:
       database: ${PEERGRAB_REDIS_DATABASE:0}
       timeout: 500ms
   flyway:
-    enabled: true
+    # 只允许 API 进程做迁移 owner：app 与 worker 同时启动时，两个 Flyway 在
+    # 空库上并发建 history/执行 V1-V9 会产生版本交错；worker 等 app healthy 后
+    # 再启动（compose depends_on），迁移由 app 单独完成。
+    enabled: false
     locations: classpath:db/migration
     # 旧卷已有 23 张表但没有 flyway history：baseline 到 V1，再执行 V2+。
     baseline-on-migrate: true

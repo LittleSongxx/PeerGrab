@@ -204,7 +204,7 @@ flowchart LR
 | 调度池 | 无 Spring 调度池 | `fast`/`maintenance`/`mqConsumer`/`mqSend` 四池 |
 | readiness | `readinessState,db,redis,snowflakeLease` | 追加 `workerScheduler` |
 | 连接池 | Hikari 20 | Hikari 10 |
-| 数据库迁移 | Flyway 自动执行 V1–V9 | 同左（两进程都开，靠数据库锁串行） |
+| 数据库迁移 | Flyway 自动执行 V1–V9 | worker 禁用 Flyway，只由 API 执行，避免空库并发交错 |
 | 链路追踪 | 默认关闭；observability overlay 打开 `PEERGRAB_TRACING_ENABLED` + Zipkin | 同左（MQ 消费侧需要同开关才能串成一条链） |
 
 两个进程复用同一套 application/domain，只换适配器与调度器。这带来一个必须守住的纪律：**共享键必须两边一致**，例如 `settle.commission-rate`、`timeout.confirm-seconds`、`mq.topic.*`。门禁是 `SharedConfigConsistencyTest`（解析两份 yaml、对交集键做值相等断言），说明见 [config-reference.md](config-reference.md)。

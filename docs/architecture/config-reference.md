@@ -286,7 +286,7 @@
 
 | 键 | 默认值 | 作用 | 生效进程 |
 | --- | --- | --- | --- |
-| `spring.flyway.enabled` | `true` | Flyway 增量迁移开关（V1 baseline + V2+） | 两者 |
-| `spring.flyway.baseline-on-migrate` | `true` | 旧卷无 history 时 baseline 到 V1 | 两者 |
+| `spring.flyway.enabled` | API `true` / worker `false` | Flyway 只由 API 执行（V1 baseline + V2+）；worker 等 schema ready 后启动 | API |
+| `spring.flyway.baseline-on-migrate` | `true` | 旧卷无 history 时 baseline 到 V1 | API |
 | `management.tracing.enabled` | `false`（env `PEERGRAB_TRACING_ENABLED`） | 关闭时无导出开销；observability overlay 打开 | 两者 |
 | `management.zipkin.tracing.endpoint` | 空（env `PEERGRAB_ZIPKIN_ENDPOINT`） | Zipkin v2 span 接收地址 | 两者 |
