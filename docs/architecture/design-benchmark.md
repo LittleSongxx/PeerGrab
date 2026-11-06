@@ -3,7 +3,7 @@
 > 本文是 PeerGrab 的**设计基准（design benchmark）**：把"为什么这样做、落在哪段代码、代价是什么、什么不做"写成可被复核的条目。
 > 口径纪律：只写当前代码能核对到的事实；数字必须带工具、环境与统计窗口；没测过的写 `[待补充]`，不写计划态结论。
 > 对应代码：`peergrab-backend/` 工作区（10 个 Maven 模块，其中 `peergrab-bench`、`peergrab-sharding-lab`、`peergrab-txmsg-lab` 为不进入运行包的离线模块；事务消息协议仿真见 [messaging-consistency.md](messaging-consistency.md)）。
-> **2026-11-06 当前 HEAD 性能复测**：8C ECS 同机 loopback、S2 2,500 RPS×60s×3 零错误（P99 229–303ms）、S4 257.9 TPS（P99 193.7ms）、S1 2,000 线程零超卖；旧 2026-11-04 数字为改造前历史基线。
+> **2026-11-06 当前 HEAD 性能复测**：同 VPC 跨机内网 S2 2,600 RPS×60s×3 零错误（P50 7.9–9.5ms、P99 173–249ms；2,800 RPS 60s 仍 100% 但 P99 405ms）、S4 同机 257.9 TPS（P99 193.7ms）、S1 2,000 线程零超卖；旧 2026-11-04 数字为改造前历史基线。
 >
 > 2026-11 企业化增强已合入本文：schema 由 Flyway V1–V9 管理（23 张基线 + 17 张增量 = 40 张表），新增身份/RBAC/学生认证、争议证据与 SPLIT 分账、双向评价、楼栋计价、模拟支付、DB 候选队列、账户归档、链路追踪；README 配置的 `docker-compose.tune.yaml` / `docker-compose.scan-only.yaml` 是性能口径覆盖层。组件分级与对外表述边界见 [decision-register.md](decision-register.md)，schema 版本化见 [database-migrations.md](database-migrations.md)。
 
@@ -616,7 +616,7 @@ CHECK 约束是"代码写错时数据库也拒绝"的底线，现有：`errand.c
 | 指标 | 口径定义 | 数据来源 | 当前值 |
 | --- | --- | --- | --- |
 | 零超卖（同单尖峰） | 单任务 `slot_total=1`，2,000 个客户端同刻抢；成功数 = 1，且 SQL 复核 `slot_taken=1`、当前轮 `grab_record` 恰好 1 行 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md)、[后端 README](../../peergrab-backend/README.md#实验记录与边界) | 1 成功、1,996 名额满、3 冲突、0 系统错误；DB `slot_taken=1`；同机 P99 2.702s（只证明正确性，不是稳态容量） |
-| 读容量（HTTP 热页） | 异机固定到达率，10k PUBLISHED、`campus=1`、`size=20` 首屏、200 workers；60s × 3 轮；客户端 P99 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **2,500 RPS × 60s × 3 轮 0 错误**，P50 9.0–24.8ms、P99 229–303ms；同机 loopback、发压端 2 vCPU；旧 2450 RPS 为改造前历史基线 |
+| 读容量（HTTP 热页） | 异机固定到达率，10k PUBLISHED、`campus=1`、`size=20` 首屏、200 workers；60s × 3 轮；客户端 P99 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **2,600 RPS × 60s × 3 轮 0 错误**，P50 7.9–9.5ms、P99 173–249ms；同 VPC 跨机内网、发压机 4C；2,800 RPS 60s 极限探针 P99 405ms；旧 2450 RPS 为改造前历史基线 |
 | 结算短批次吞吐（每单账户 + 多跑腿） | 200/32 与 500/64，HTTP 履约准备不计时；分子是数据库持久 `SETTLED` 数，分母是批次耗时 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **200/32：257.9 TPS、P99 193.7ms、0 错误**；同机短批次、32 个独立跑腿钱包；旧 218.6/387.7 为改造前历史基线 |
 | 自动结算 | 1,000 单同刻到期；1s 扫描、500/批；到期 → 事务内状态日志 P99 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **P50 3.2s / P95 11.3s / P99 11.3s**；1000/1000、0 重复、资金差 0 |
 | Redis 故障读降级 | 暂停 Redis 25s，Python 10 RPS 详情读；100ms 超时 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | 250 次读 0 错误、**P95 107.5ms**；抢单由 DB CAS 裁决，资金差 0 |
