@@ -110,12 +110,16 @@ public class AdminUserController {
         view.put("realName", verification.realName());
         view.put("studentNo", verification.studentNo());
         view.put("school", verification.school());
+        view.put("college", verification.school());
         view.put("evidenceFileId", verification.evidenceFileId());
+        view.put("evidenceUrl", verification.evidenceFileId() == null
+                ? null : "/api/files/" + verification.evidenceFileId());
         view.put("status", verification.status().name());
         view.put("reviewerId", verification.reviewerId());
         view.put("reviewComment", verification.reviewComment());
         view.put("reviewedAt", verification.reviewedAt() == null ? null : verification.reviewedAt().toString());
         view.put("createdAt", verification.createdAt() == null ? null : verification.createdAt().toString());
+        view.put("submittedAt", verification.createdAt() == null ? null : verification.createdAt().toString());
         return view;
     }
 }

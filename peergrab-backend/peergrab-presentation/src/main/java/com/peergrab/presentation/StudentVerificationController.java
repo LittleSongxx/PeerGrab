@@ -28,17 +28,27 @@ public class StudentVerificationController {
         this.useCase = useCase;
     }
 
+    /**
+     * 兼容两套前端字段：school/evidenceFileId（后端契约）与
+     * college/evidenceUrl（Phase 9 前端契约）；campusId 由服务端从当前用户读取。
+     */
     public record SubmitRequest(String realName, String studentNo, String school,
-                                Long evidenceFileId, BigDecimal gpsLat, BigDecimal gpsLng) {
+                                Long evidenceFileId, BigDecimal gpsLat, BigDecimal gpsLng,
+                                String college, String evidenceUrl, Long campusId) {
     }
 
     @PostMapping
     public Result<Map<String, Object>> submit(@RequestBody SubmitRequest req) {
+        String school = req == null ? null : (req.school() != null ? req.school() : req.college());
+        Long evidenceFileId = req == null ? null : req.evidenceFileId();
+        if (evidenceFileId == null && req != null && req.evidenceUrl() != null) {
+            evidenceFileId = parseFileId(req.evidenceUrl());
+        }
         long id = useCase.submit(CurrentUser.get(), new StudentVerificationUseCase.SubmitCommand(
                 req == null ? null : req.realName(),
                 req == null ? null : req.studentNo(),
-                req == null ? null : req.school(),
-                req == null ? null : req.evidenceFileId(),
+                school,
+                evidenceFileId,
                 req == null ? null : req.gpsLat(),
                 req == null ? null : req.gpsLng()));
         Map<String, Object> data = new LinkedHashMap<>();
@@ -46,6 +56,20 @@ public class StudentVerificationController {
         data.put("fileId", id);
         data.put("status", StudentVerification.Status.PENDING.name());
         return Result.ok(data);
+    }
+
+    private static Long parseFileId(String url) {
+        if (url == null || url.isBlank()) return null;
+        String text = url.trim();
+        int query = text.indexOf('?');
+        if (query >= 0) text = text.substring(0, query);
+        int slash = text.lastIndexOf('/');
+        if (slash < 0 || slash == text.length() - 1) return null;
+        try {
+            return Long.parseLong(text.substring(slash + 1));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     @GetMapping

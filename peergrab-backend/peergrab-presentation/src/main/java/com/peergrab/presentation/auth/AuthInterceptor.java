@@ -66,6 +66,7 @@ public class AuthInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest req, HttpServletResponse resp, Object handler) {
         Long userId = null;
+        boolean headerIdentity = false;
 
         // 后门：测试与压测直传 X-User-Id
         if (allowHeaderIdentity) {
@@ -73,6 +74,7 @@ public class AuthInterceptor implements HandlerInterceptor {
             if (header != null && !header.isBlank()) {
                 try {
                     userId = Long.parseLong(header);
+                    headerIdentity = true;
                 } catch (NumberFormatException ignored) {
                     // 无效头忽略，继续走 token 路径
                 }
@@ -101,6 +103,12 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
 
         UserProfile profile = directory == null ? null : directory.findById(userId).orElse(null);
+        // 目录里不存在的 Bearer 用户（例如账号删除后会话仍存活）必须拒绝；
+        // X-User-Id 测试后门沿用历史行为，允许合成身份。
+        if (directory != null && profile == null && !headerIdentity) {
+            resp.setStatus(401);
+            return false;
+        }
         if (profile != null && !profile.active()) {
             rejectDisabled(resp);
             return false;

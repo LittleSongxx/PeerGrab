@@ -51,9 +51,9 @@
 | `peergrab.grab.runner-limit.burst` | `4` | 跨任务桶容量 |
 | `peergrab.grab.runner-limit.errand-rate` | `0.5` | 单任务桶每秒补充令牌 |
 | `peergrab.grab.runner-limit.errand-burst` | `2` | 单任务桶容量 |
-| `peergrab.grab.runner-limit.query-rate` | `5` | 查询桶每秒补充令牌 |
-| `peergrab.grab.runner-limit.query-burst` | `10` | 查询桶容量 |
-| `peergrab.grab.runner-limit.recovery-query-per-second` | `10` | Redis 故障时本机查询恢复预算 |
+| `peergrab.grab.runner-limit.query-rate` | `10` | 查询桶每秒补充令牌 |
+| `peergrab.grab.runner-limit.query-burst` | `20` | 查询桶容量 |
+| `peergrab.grab.runner-limit.recovery-query-per-second` | `20` | Redis 故障时本机查询恢复预算 |
 | `peergrab.auth.internal-token` | 空 | 内部端点第二凭证（≥32 字节；空=不启用） |
 
 ## 4. 失败语义与客户端契约

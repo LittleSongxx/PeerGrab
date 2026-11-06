@@ -28,7 +28,7 @@ export default function QuotePanel({ quote, loading, compact }: Props) {
           <span>悬赏金额</span>
           <span>{formatCents(quote.rewardCents as Cents)}</span>
         </div>
-        {quote.lines.map((line) => (
+        {(quote.lines ?? []).map((line) => (
           <div className="quote-row" key={line.label}>
             <span>{line.label}</span>
             <span>{formatCents(line.amountCents as Cents)}</span>
@@ -36,7 +36,7 @@ export default function QuotePanel({ quote, loading, compact }: Props) {
         ))}
         <div className="quote-row">
           <span>平台服务费</span>
-          <span>{formatCents(quote.feeCents as Cents)}</span>
+          <span>{formatCents((quote.platformFeeCents ?? 0) as Cents)}</span>
         </div>
         <div className="quote-row quote-row--total">
           <span>合计</span>

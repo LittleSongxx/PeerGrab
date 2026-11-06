@@ -49,16 +49,21 @@ public class DisputeController {
         }
     }
 
-    /** fileId 用 Object 接收：前端可能按雪花 ID 传字符串，也可能传数字。 */
-    public record EvidenceRequest(Object fileId, String content) {
+    /** 兼容前端契约：description/fileUrl/fileName；后端仍支持 fileId/content。 */
+    public record EvidenceRequest(Object fileId, String content,
+                                  String description, String fileUrl, String fileName) {
     }
 
     @PostMapping("/{errandId}/dispute/evidence")
     public Result<Map<String, Object>> submitEvidence(@PathVariable long errandId,
                                                       @RequestBody(required = false) EvidenceRequest req) {
         Long fileId = toFileId(req == null ? null : req.fileId());
+        if (fileId == null && req != null && req.fileUrl() != null) {
+            fileId = parseFileId(req.fileUrl());
+        }
+        String content = req == null ? null : (req.content() != null ? req.content() : req.description());
         DisputeEvidence evidence = evidenceUseCase.submit(
-                errandId, CurrentUser.get(), fileId, req == null ? null : req.content());
+                errandId, CurrentUser.get(), fileId, content);
         return Result.ok(DisputeViewMapper.evidenceView(evidence));
     }
 
@@ -68,6 +73,20 @@ public class DisputeController {
         var view = queryUseCase.byErrand(errandId, CurrentUser.get());
         return Result.ok(view.evidence().stream().map(DisputeViewMapper::evidenceView).toList());
     }
+    private static Long parseFileId(String url) {
+        if (url == null || url.isBlank()) return null;
+        String text = url.trim();
+        int query = text.indexOf('?');
+        if (query >= 0) text = text.substring(0, query);
+        int slash = text.lastIndexOf('/');
+        if (slash < 0 || slash == text.length() - 1) return null;
+        try {
+            return Long.parseLong(text.substring(slash + 1));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     private static Long toFileId(Object raw) {
         if (raw == null) {
             return null;

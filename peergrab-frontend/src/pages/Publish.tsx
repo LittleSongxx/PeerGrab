@@ -77,6 +77,8 @@ export default function Publish() {
   }, [rewardCents, pickupBuildingId, deliveryBuildingId, pickupFloor, deliveryFloor, type]);
   const quoteQuery = useQuoteQuery(quoteDraft);
   const quote = quoteQuery.data ?? null;
+  // 有楼栋时服务端报价是权威金额；输入框仅作为无楼栋 legacy 路径的兜底。
+  const effectiveCents = quote?.totalCents ?? rewardCents;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -110,7 +112,7 @@ export default function Publish() {
       }
       setResult({
         kind: 'success',
-        text: `发布成功，${formatCents(rewardCents)} 已托管，等待跑腿接单。`,
+        text: `发布成功，${formatCents(effectiveCents)} 已托管，等待跑腿接单。`,
         id: String(response.errandId),
       });
       showToast('success', '任务已发布并完成资金托管');
@@ -239,7 +241,7 @@ export default function Publish() {
           <div className="section-card publish-summary">
             <span className="section-kicker">发布预览</span>
             <h2>本次悬赏</h2>
-            <strong className="publish-summary-amount">{formatCents(rewardCents)}</strong>
+            <strong className="publish-summary-amount">{formatCents(effectiveCents)}</strong>
             <div className="publish-summary-row"><span>任务类型</span><strong>{TYPE_TEXT[type]}</strong></div>
             <div className="publish-summary-row"><span>接单名额</span><strong>1 人</strong></div>
             <QuotePanel quote={quote} loading={quoteQuery.isFetching} />

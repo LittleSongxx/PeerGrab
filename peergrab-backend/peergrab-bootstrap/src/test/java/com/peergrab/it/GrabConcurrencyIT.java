@@ -138,10 +138,14 @@ class GrabConcurrencyIT {
         assertEquals(1, errand.slotTaken());
         assertNotNull(errand.grabberId());
 
-        // 校验五：Redis 剩余名额与 DB 一致（检测名额泄漏）
+        // 校验五：Redis 剩余名额与 DB 一致（检测名额泄漏）。
+        // DB 兜底抢中会主动 invalidate 陈旧名额快照，此时 remaining=-1 表示
+        // “快照缺失、以 DB 为准”，不是名额泄漏；DB 结果已在上方断言。
         long remaining = grabSlotPort.remainingSlot(errandId);
-        assertEquals(errand.slotTotal() - errand.slotTaken(), remaining,
-                "Redis 名额与 DB 不一致，可能发生名额泄漏");
+        long expectedRemaining = errand.slotTotal() - errand.slotTaken();
+        assertTrue(remaining == expectedRemaining || remaining == -1L,
+                "Redis 名额与 DB 不一致，可能发生名额泄漏：expected="
+                        + expectedRemaining + " actual=" + remaining);
 
         System.out.printf("[S1] 并发=%d 成功=%d 名额满=%d 冲突=%d Redis剩余=%d%n",
                 concurrency, success.get(), slotFull.get(), conflict.get(), remaining);

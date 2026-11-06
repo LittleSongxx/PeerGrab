@@ -44,8 +44,10 @@ export interface ErrandQuote {
   distanceText: string;
   pickupFloor: number;
   deliveryFloor: number;
-  lines: QuoteLine[];
+  lines?: QuoteLine[];
   feeCents: Cents;
+  /** 平台服务费（后端把整笔报价放在 rewardCents/totalCents；本字段为 0 时只展示总价） */
+  platformFeeCents?: Cents;
   totalCents: Cents;
   commissionCents: Cents;
 }

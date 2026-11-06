@@ -48,7 +48,7 @@ export default function ErrandCardView({ card, onChanged, onReview }: Props) {
       {card.quote && (
         <div className="errand-card__quote">
           费用合计 <strong>{formatCents(card.quote.totalCents)}</strong>
-          {card.quote.lines.length > 0 && <span>（含服务费）</span>}
+          {card.quote?.lines && card.quote.lines.length > 0 && <span>（含服务费）</span>}
         </div>
       )}
       <div className="errand-card__meta">

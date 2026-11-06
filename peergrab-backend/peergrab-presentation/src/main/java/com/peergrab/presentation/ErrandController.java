@@ -411,10 +411,12 @@ public class ErrandController {
         Long pickupId = toLong(card.get("pickupBuildingId"));
         if (pickupId != null && index.containsKey(pickupId)) {
             card.put("pickupBuildingName", index.get(pickupId).name());
+                card.put("pickupBuilding", Map.of("id", String.valueOf(index.get(pickupId).id()), "name", index.get(pickupId).name()));
         }
         Long deliveryId = toLong(card.get("deliveryBuildingId"));
         if (deliveryId != null && index.containsKey(deliveryId)) {
             card.put("deliveryBuildingName", index.get(deliveryId).name());
+                card.put("deliveryBuilding", Map.of("id", String.valueOf(index.get(deliveryId).id()), "name", index.get(deliveryId).name()));
         }
     }
 
@@ -435,6 +437,14 @@ public class ErrandController {
         quote.put("deliveryBuildingId", toLong(card.get("deliveryBuildingId")));
         quote.put("pickupFloor", toInt(card.get("pickupFloor")));
         quote.put("deliveryFloor", toInt(card.get("deliveryFloor")));
+        card.put("quote", quote);
+            quote.put("rewardCents", feeCents);
+            quote.put("totalCents", feeCents);
+            quote.put("platformFeeCents", 0);
+            quote.put("commissionCents", Math.round(feeCents * 0.05));
+            quote.put("distanceText", distanceMeters == null ? null : distanceMeters + " 米");
+            quote.put("lines", List.of());
+            card.put("distanceText", distanceMeters == null ? null : distanceMeters + " 米");
         card.put("quote", quote);
     }
 

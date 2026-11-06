@@ -68,9 +68,17 @@ public class DisputeQueryUseCase {
 
     public List<DisputeSummary> list(String statusWire, int limit, long viewerId) {
         requireWorker(viewerId);
-        DisputeCase.Status status = DisputeCase.Status.fromWire(statusWire);
+        // 前端契约：OPEN=所有未裁决（OPEN + ARBITRATING），DECIDED=RESOLVED；
+        // 后端原始状态 OPEN/ARBITRATING/RESOLVED/ALL 也继续支持。
+        String wire = statusWire == null ? null : statusWire.trim();
+        boolean activeOnly = "OPEN".equalsIgnoreCase(wire);
+        if ("DECIDED".equalsIgnoreCase(wire)) {
+            wire = "RESOLVED";
+        }
+        DisputeCase.Status status = activeOnly ? null : DisputeCase.Status.fromWire(wire);
         int safeLimit = Math.min(Math.max(1, limit), MAX_LIMIT);
         return disputeRepository.findRecent(status, safeLimit).stream()
+                .filter(dispute -> !activeOnly || dispute.status() != DisputeCase.Status.RESOLVED)
                 .map(dispute -> new DisputeSummary(dispute,
                         errandRepository.findById(dispute.errandId()).orElse(null)))
                 .toList();

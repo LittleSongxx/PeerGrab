@@ -24,11 +24,11 @@ Worker 消费 RocketMQ 延迟及资金事件，并通过数据库扫描、本地
 
 ## 身份与角色
 
-没有用户表：身份来自 token，仲裁员由配置 `peergrab.auth.arbitrator-id`（默认 `9001`）指定。`ActorRolePolicy` 禁止仲裁员发布任务或抢单，仲裁用例还会再校验一次"仲裁员不得是当事人"。仲裁方向由 `ArbitrationFavor.fromWire` 严格解析 `RUNNER`/`PUBLISHER`，空值、拼写错误一律返回 `INVALID_ARGUMENT`，不会默认判给任一方。登录响应带 `role`（`ARBITRATOR`/`USER`）；登录失败由 `LoginAttemptGuard` 在进程内按 IP+userId 限速（默认 5 次/60 秒窗口、锁 300 秒），多 API 实例时降级为每实例限速。演示口令与 `9001` 仲裁员仅供本机与公开演示，生产须关闭 demo 并接真实身份。
+身份真值在 MySQL：`app_user` + `user_credential`（BCrypt）+ `user_role`（USER/ARBITRATOR/ADMIN），token 只是凭证。9001=ARBITRATOR、9002=ADMIN；`ActorRolePolicy` 禁止管理员/仲裁员发布与抢单，仲裁用例再校验当事人回避。仲裁方向由 `ArbitrationFavor.fromWire` 严格解析 `RUNNER`/`PUBLISHER`/`SPLIT`，非法值返回 `INVALID_ARGUMENT`；ADMIN 可作为平台兜底裁决（仍不得裁决自己的争议）。登录响应同时带 `roles[]` 和兼容 `role`；登录失败由 `LoginAttemptGuard` 按 IP+userId 限速（默认 5 次/60 秒窗口、锁 300 秒，优先 Redis 原子计数，故障降级本机）。演示身份 1001/2001/2002/9001/9002 与口令仅供本机/公开演示，生产须关闭 demo 并接真实身份。
 
 ## 可观测性
 
-API 与 Worker 都暴露 `/actuator/prometheus`，含 JVM、HTTP、Hikari、业务结果计数，以及资金 outbox、延迟消息、对账差异和缓存失效失败指标。仓库另提供叠加文件 [`docker/docker-compose.observability.yaml`](docker/docker-compose.observability.yaml)：与基础栈一起启动并加 `--profile observability`，即得到 Prometheus（`127.0.0.1:29090`）与 Grafana（`127.0.0.1:23000`），11 条告警规则覆盖进程存活、outbox 积压与老化、延迟消息 dead、对账差异、双删失败、API 非 OK 比例与 `INTERNAL_ERROR`。使用方法与指标口径见 [observability/README.md](docker/observability/README.md)；边界是暂无 tracing、日志聚合与 Alertmanager。
+API 与 Worker 都暴露 `/actuator/prometheus`，含 JVM、HTTP、Hikari、业务结果计数，以及资金 outbox、延迟消息、对账差异和缓存失效失败指标。仓库另提供叠加文件 [`docker/docker-compose.observability.yaml`](docker/docker-compose.observability.yaml)：与基础栈一起启动并加 `--profile observability`，即得到 Prometheus（`127.0.0.1:29090`）与 Grafana（`127.0.0.1:23000`），11 条告警规则覆盖进程存活、outbox 积压与老化、延迟消息 dead、对账差异、双删失败、API 非 OK 比例与 `INTERNAL_ERROR`。使用方法与指标口径见 [observability/README.md](docker/observability/README.md)；已接 Micrometer Tracing + Brave/Zipkin（HTTP/MQ/Worker span；默认关闭，observability overlay 打开），边界是暂无日志聚合与 Alertmanager。
 
 ## 启动全栈演示
 

@@ -1,6 +1,9 @@
 package com.peergrab.presentation;
 
 import com.peergrab.application.usecase.identity.UserQueryUseCase;
+import com.peergrab.domain.credit.ports.CreditRepository;
+import com.peergrab.domain.identity.ports.StudentVerificationPort;
+import com.peergrab.domain.identity.ports.UserDirectoryPort;
 import com.peergrab.domain.identity.model.Role;
 import com.peergrab.domain.identity.model.StudentVerification;
 import com.peergrab.domain.identity.model.UserProfile;
@@ -31,9 +34,16 @@ import java.util.Map;
 public class UserController {
 
     private final UserQueryUseCase queryUseCase;
+    private final UserDirectoryPort userDirectory;
+    private final StudentVerificationPort studentVerifications;
+    private final CreditRepository credits;
 
-    public UserController(UserQueryUseCase queryUseCase) {
+    public UserController(UserQueryUseCase queryUseCase, UserDirectoryPort userDirectory,
+                          StudentVerificationPort studentVerifications, CreditRepository credits) {
         this.queryUseCase = queryUseCase;
+        this.userDirectory = userDirectory;
+        this.studentVerifications = studentVerifications;
+        this.credits = credits;
     }
 
     @GetMapping("/me")
@@ -75,6 +85,11 @@ public class UserController {
         data.put("ratingCount", profile.ratingCount());
         data.put("displayName", profile.nickname());
         data.put("reviewCount", profile.ratingCount());
+        data.put("roles", userDirectory.rolesOf(id).stream().map(Role::name).sorted().toList());
+        data.put("verifiedStudent", studentVerifications.isApproved(id));
+        data.put("creditScore", credits.scoreOf(id));
+        data.put("completedCount", 0);
+        data.put("joinedAt", profile.createdAt() == null ? null : profile.createdAt().toString());
         return Result.ok(data);
     }
 }
