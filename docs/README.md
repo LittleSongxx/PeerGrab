@@ -4,6 +4,8 @@
 `scripts/check_docs.py` 会检查“docs 下每篇 Markdown 都被本索引链接”以及相对链接可达。
 
 > 个人教程、架构图与本地验收证据不纳入仓库；截图仍作为 README 展示资产保留在 `docs/assets/screenshots/`。
+>
+> 当前工作区分支 eature/enterprise-hardening 含 2026-11 企业化增强（身份/计价/支付/追踪等，**未上线、未 ECS 复测**）；组件分级见 [decision-register](architecture/decision-register.md)，schema 版本见 [database-migrations](architecture/database-migrations.md)。
 
 ## 1. 按目的找文档
 
@@ -12,6 +14,8 @@
 | 项目是什么、怎么跑、实测边界 | [根 README](../README.md) |
 | 当前架构与关键取舍（简明版） | [架构设计与技术选型](architecture/架构设计与技术选型.md) |
 | 完整设计基准：四条链路、方案演进矩阵、指标口径、微服务演进 | [design-benchmark](architecture/design-benchmark.md) |
+| 组件分级与对外表述边界（Core/Enterprise-aligned/Demo stub/Lab/Retired） | [decision-register](architecture/decision-register.md) |
+| 数据库 schema 版本化与升级/回滚流程 | [database-migrations](architecture/database-migrations.md) |
 | 所有配置项与生效进程 | [config-reference](architecture/config-reference.md) |
 | 本地消息表/outbox 与 RocketMQ 事务消息的取舍 | [messaging-consistency](architecture/messaging-consistency.md) |
 | 钱包账户拓扑、每单托管户与迁移 | [wallet-account-topology](architecture/wallet-account-topology.md) |
@@ -34,7 +38,7 @@
 | 后端版本 | `peergrab-backend/pom.xml`（`1.0.0-SNAPSHOT`，Maven 聚合根） | `mvn -B -ntp help:evaluate -Dexpression=project.version -q -DforceStdout` |
 | 前端版本 | `peergrab-frontend/package.json`（`1.0.0`） | `npm run build` 读同一文件 |
 | 当前测试数量（单测 + IT） | 同一条命令 `mvn -B -ntp -Dpeergrab.it=true clean test` + [summarize_tests.py](../peergrab-backend/tools/summarize_tests.py) | CI backend job 写入 step summary；`--strict --require-it` 门禁 |
-| 当前测试数字 | 根 README 测试基线段落 + `summarize_tests.py` | 350 项/93 IT（2026-10-28 口径）；旧历史数字已清理，不再混用 |
+| 当前测试数字 | 根 README 测试基线段落 + `summarize_tests.py` | 企业化增强后：465 项 / 42 个 IT 报表 / 0 失败（2026-11-06）；350 项/93 是 P13（2026-10-28）历史口径 |
 | 配置键与默认值 | [config-reference](architecture/config-reference.md) + 两份 `application.yaml` | `SharedConfigConsistencyTest` 校验共享键一致 |
 | 压测数字 | [2026-11-04 最终评测](../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) + [ASSET_CATALOG](../peergrab-backend/bench/ASSET_CATALOG.md) | 报告必须带镜像/工具/路径/窗口/错误分母；旧轮次已清理 |
 | 模块清单与运行包边界 | [design-benchmark](architecture/design-benchmark.md) §2 + 各模块 `pom.xml` | `mvn -B -ntp -pl ... test` 构建即校验 |

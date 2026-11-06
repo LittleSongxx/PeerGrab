@@ -158,7 +158,7 @@ public class TimeoutTransferUseCase {
             try {
                 eligible = nextRunner != errand.publisherId()
                         && (errand.grabberId() == null || nextRunner != errand.grabberId())
-                        && !rolePolicy.isArbitrator(nextRunner)
+                        && rolePolicy.isTradable(nextRunner)
                         && creditRepository.scoreOf(nextRunner) >= minCreditScore
                         && errandQueryPort.countOngoingByRunner(nextRunner) < maxOngoing;
             } catch (RuntimeException e) {

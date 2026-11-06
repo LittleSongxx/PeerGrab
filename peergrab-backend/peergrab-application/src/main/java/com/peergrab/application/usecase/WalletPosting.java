@@ -35,6 +35,8 @@ final class WalletPosting {
         private final long accountId;
         private final long expectedAvailable;
         private final long expectedVersion;
+        /** 冻结余额在本批可用余额腿的变更中保持不变，仅用于还原总额口径的 balanceAfter。 */
+        private final long frozen;
         private long available;
         private long version;
 
@@ -42,6 +44,7 @@ final class WalletPosting {
             this.accountId = account.id();
             this.expectedAvailable = account.available().cents();
             this.expectedVersion = account.version();
+            this.frozen = account.frozen().cents();
             this.available = expectedAvailable;
             this.version = expectedVersion;
         }
@@ -85,9 +88,11 @@ final class WalletPosting {
                     throw new BizException(ErrorCode.INSUFFICIENT_BALANCE,
                             "account=" + leg.accountId() + " required=" + leg.amount());
                 }
-                afterCents = Math.subtractExact(account.available().cents(), leg.amount().cents());
+                // balanceAfter 记账户总额（available+frozen）：提现冻结期间 available 会变小，
+                // 但总额不变；USER_SNAPSHOT 对账口径是"总额 == 最新流水 balance_after"。
+                afterCents = Math.subtractExact(account.total().cents(), leg.amount().cents());
             } else {
-                afterCents = Math.addExact(account.available().cents(), leg.amount().cents());
+                afterCents = Math.addExact(account.total().cents(), leg.amount().cents());
                 if (wallets.casCredit(leg.accountId(), leg.amount()) != 1) {
                     throw new BizException(ErrorCode.ACCOUNT_NOT_FOUND, "account=" + leg.accountId());
                 }
@@ -141,7 +146,8 @@ final class WalletPosting {
                 }
                 state.version = Math.addExact(state.version, 1);
                 entries.add(new LedgerEntry(ids.nextId(), transfer.bizNo(), leg.accountId(),
-                        leg.ledgerUserId(), leg.direction(), leg.amount(), Money.ofCents(state.available),
+                        leg.ledgerUserId(), leg.direction(), leg.amount(),
+                        Money.ofCents(Math.addExact(state.available, state.frozen)),
                         state.version, transfer.refType(), transfer.refId()));
             }
         }

@@ -8,7 +8,7 @@ import com.peergrab.shared.Result;
 import com.peergrab.presentation.auth.CurrentUser;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
-import org.springframework.beans.factory.annotation.Value;
+import com.peergrab.domain.identity.model.Role;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
@@ -27,22 +27,19 @@ public class InternalController {
     private final CacheConsistencyCheckUseCase checkUseCase;
     private final BloomRebuildUseCase bloomRebuildUseCase;
     private final ErrandDetailPrewarmUseCase prewarmUseCase;
-    private final long arbitratorId;
 
     public InternalController(GetErrandDetailUseCase detailUseCase,
                               CacheConsistencyCheckUseCase checkUseCase,
                               BloomRebuildUseCase bloomRebuildUseCase,
-                              ErrandDetailPrewarmUseCase prewarmUseCase,
-                              @Value("${peergrab.auth.arbitrator-id:9001}") long arbitratorId) {
+                              ErrandDetailPrewarmUseCase prewarmUseCase) {
         this.detailUseCase = detailUseCase;
         this.checkUseCase = checkUseCase;
         this.bloomRebuildUseCase = bloomRebuildUseCase;
         this.prewarmUseCase = prewarmUseCase;
-        this.arbitratorId = arbitratorId;
     }
 
     private void requireArbitrator() {
-        if (CurrentUser.get() != arbitratorId) {
+        if (!CurrentUser.hasRole(Role.ARBITRATOR)) {
             throw new BizException(ErrorCode.UNAUTHORIZED, "仅仲裁员可以执行内部操作");
         }
     }

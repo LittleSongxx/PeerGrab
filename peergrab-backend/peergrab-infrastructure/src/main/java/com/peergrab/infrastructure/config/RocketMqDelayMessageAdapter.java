@@ -1,8 +1,10 @@
 package com.peergrab.infrastructure.config;
 
 import com.peergrab.domain.errand.ports.DelayMessagePort;
+import com.peergrab.infrastructure.tracing.TraceMessaging;
 import org.apache.rocketmq.client.apis.ClientServiceProvider;
 import org.apache.rocketmq.client.apis.message.Message;
+import org.apache.rocketmq.client.apis.message.MessageBuilder;
 import org.apache.rocketmq.client.apis.producer.Producer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,6 +15,7 @@ import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
@@ -38,6 +41,14 @@ public class RocketMqDelayMessageAdapter implements DelayMessagePort {
     private final long failureCooldownMillis;
     private final LongSupplier clock;
     private final AtomicLong unavailableUntil = new AtomicLong();
+
+    /** 可选注入：tracing 关闭或单测直接构造时为 null，发送路径保持原语义。 */
+    private TraceMessaging traceMessaging;
+
+    @Autowired(required = false)
+    public void setTraceMessaging(TraceMessaging traceMessaging) {
+        this.traceMessaging = traceMessaging;
+    }
 
     /** 便捷构造：默认 5s 故障冷却窗口。 */
     public RocketMqDelayMessageAdapter(ClientServiceProvider provider, Producer producer) {
@@ -76,6 +87,7 @@ public class RocketMqDelayMessageAdapter implements DelayMessagePort {
                     // msgKey 既是业务幂等键，也让消息在控制台可按 key 检索，排障方便
                     .setKeys(msgKey)
                     .setBody(payload.getBytes(StandardCharsets.UTF_8));
+            injectTraceHeaders(builder);
             // DELAY topic 必须始终发送 DELAY 类型。重试已过期的消息时用最短延迟，
             // 避免过去的时间戳被 broker 拒绝，也避免改成 NORMAL 类型被 topic 拒绝。
             builder.setDeliveryTimestamp(Math.max(deliverAt.toEpochMilli(),
@@ -90,6 +102,19 @@ public class RocketMqDelayMessageAdapter implements DelayMessagePort {
                 unavailableUntil.set(clock.getAsLong() + failureCooldownMillis);
             }
             throw new IllegalStateException("定时消息发送失败 msgKey=" + msgKey, e);
+        }
+    }
+
+    /**
+     * 把当前 span 的传播头放进 MQ properties（B3/W3C 由 Propagator 决定）。
+     * tracing 关闭时 currentHeaders() 为空 Map，不改变消息形态。
+     */
+    private void injectTraceHeaders(MessageBuilder builder) {
+        if (traceMessaging == null) {
+            return;
+        }
+        for (Map.Entry<String, String> header : traceMessaging.currentHeaders().entrySet()) {
+            builder.addProperty(header.getKey(), header.getValue());
         }
     }
 }

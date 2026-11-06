@@ -72,7 +72,7 @@
   `GrabRequestUseCaseTest`（429/503/查询预算分支、未知结果非终态）。
 - HTTP 契约：`GrabV2HttpContractIT`（缺/非法 X-Request-Id=400、首抢/重放/查询、429+Retry-After、202+PROCESSING）。
 - 集成：`RunnerRateLimitIT`（跨任务桶共享、单任务桶独立、查询桶独立、Retry-After > 0）。
-- 全量 `mvn -B -ntp -Dpeergrab.it=true test` 在隔离 MySQL/Redis 上执行：**350 项、0 失败、0 错误、0 跳过，其中 93 项 IT 真实执行（34 个 IT 报表文件）**（2026-10-28，含审查补强的 HTTP 契约测试）。
+- 全量 `mvn -B -ntp -Dpeergrab.it=true test` 在隔离 MySQL/Redis 上执行：**465 项、0 失败、0 错误、0 跳过，其中 42 个 IT 报表文件真实执行**（2026-11-06，企业化增强后口径；P13 旧口径 350/93 已退役）。
 - 真实栈：`verify_grab_v2_live.py` 8 步全过（发布/抢中/重放/查询/落败/429）；前端 `live_api_smoke.py` 基础 11 项全过（带 `--timeout-flow --auto-settle-flow` 时为 13 项）。
 - 调优记录：终态请求的重放优先于抢单预算（走查询桶），避免客户端响应丢失后因预算耗尽拿不到已确定结果；新尝试才消耗抢单桶。
 
@@ -81,6 +81,6 @@
 1. 限流只覆盖 v2 抢单入口；v1 同步端点仍按原行为运行，切换完成后应删除 v1。
 2. 限流维度是 `runnerId`（来自已认证 token），不覆盖来源 IP；IP/路由级预算应在网关/Nginx 层做。
 3. 单实例部署下 Redis 故障会短暂把抢单主路径变成 503；客户端重试与 v2 持久请求保证不丢结果。
-4. 未引入新的限流中间件（Sentinel 仍负责单实例热点任务），两个预算叠加而不是互相替代。
+4. 未引入新的限流中间件：单任务热点限流已是跨副本 Redis 令牌桶（`RedisGrabRateLimiterAdapter`，Sentinel 适配器已退役），本节的跑腿三桶与热点桶是两个独立预算、叠加而非互相替代。
 5. v2 热路径比 v1 多若干次 DB 往返与两个本地事务（登记/终结 + 业务事务），当前没有独立的 v2 容量压测；默认 `max-in-flight=10` 只是连接保护，不是容量承诺。
 6. 429 的两种语义（入口瞬时 vs delegate 终态）需要客户端按 `data.status` 区分；服务端为兼容 v1 暂未拆出独立错误码。

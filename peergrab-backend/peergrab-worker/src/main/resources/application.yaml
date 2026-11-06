@@ -106,6 +106,12 @@ server:
   port: 8082
 
 management:
+  tracing:
+    # 默认关闭：worker 与 API 必须使用同一开关，否则消费者建出的 span 无法与 API 串成一条链。
+    enabled: ${PEERGRAB_TRACING_ENABLED:false}
+  zipkin:
+    tracing:
+      endpoint: ${PEERGRAB_ZIPKIN_ENDPOINT:http://127.0.0.1:9411/api/v2/spans}
   endpoint:
     health:
       probes:
@@ -119,5 +125,7 @@ management:
         include: health,prometheus
 
 logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"
   level:
     com.peergrab: INFO

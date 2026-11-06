@@ -2,11 +2,8 @@ package com.peergrab.infrastructure.persistence;
 
 import com.peergrab.domain.errand.model.Errand;
 import com.peergrab.domain.errand.model.ErrandStatus;
-import com.peergrab.domain.errand.model.ErrandType;
 import com.peergrab.domain.errand.ports.ErrandRepository;
-import com.peergrab.shared.Money;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
 
@@ -37,40 +34,27 @@ public class JdbcErrandRepository implements ErrandRepository {
         this.autoSettleSeconds = autoSettleSeconds;
     }
 
-    private static final RowMapper<Errand> MAPPER = (rs, n) -> Errand.rehydrate(
-            rs.getLong("id"),
-            rs.getLong("campus_id"),
-            rs.getLong("publisher_id"),
-            ErrandType.valueOf(rs.getString("type")),
-            rs.getString("title"),
-            Money.ofCents(rs.getLong("reward_amount")),
-            rs.getInt("slot_total"),
-            rs.getObject("grabber_id") == null ? null : rs.getLong("grabber_id"),
-            ErrandStatus.valueOf(rs.getString("status")),
-            rs.getInt("slot_taken"),
-            rs.getInt("round"),
-            rs.getLong("version"),
-            rs.getTimestamp("locked_at") == null ? null : rs.getTimestamp("locked_at").toInstant(),
-            rs.getTimestamp("delivered_at") == null ? null : rs.getTimestamp("delivered_at").toInstant(),
-            rs.getTimestamp("confirm_deadline_at") == null ? null : rs.getTimestamp("confirm_deadline_at").toInstant(),
-            rs.getTimestamp("auto_settle_deadline_at") == null ? null : rs.getTimestamp("auto_settle_deadline_at").toInstant(),
-            rs.getInt("transfer_count"));
-
     @Override
     public void insert(Errand errand) {
         jdbc.update("""
                 INSERT INTO errand (id, campus_id, publisher_id, type, title, reward_amount,
-                                    slot_total, slot_taken, status, round, version)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    slot_total, slot_taken, status, round, version,
+                                    pickup_building_id, delivery_building_id, pickup_floor,
+                                    delivery_floor, distance_meters, pricing_rule_id, quoted_fee_cents)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 errand.id(), errand.campusId(), errand.publisherId(), errand.type().name(),
                 errand.title(), errand.reward().cents(), errand.slotTotal(), errand.slotTaken(),
-                errand.status().name(), errand.round(), errand.version());
+                errand.status().name(), errand.round(), errand.version(),
+                errand.pickupBuildingId(), errand.deliveryBuildingId(), errand.pickupFloor(),
+                errand.deliveryFloor(), errand.distanceMeters(), errand.pricingRuleId(),
+                errand.quotedFeeCents());
     }
 
     @Override
     public Optional<Errand> findById(long errandId) {
-        List<Errand> list = jdbc.query("SELECT * FROM errand WHERE id = ?", MAPPER, errandId);
+        List<Errand> list = jdbc.query("SELECT * FROM errand WHERE id = ?",
+                ErrandRowMapper.INSTANCE, errandId);
         return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
     }
 
@@ -88,7 +72,7 @@ public class JdbcErrandRepository implements ErrandRepository {
         if (ids.isEmpty()) return List.of();
         String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
         return jdbc.query("SELECT * FROM errand WHERE id IN (" + placeholders + ") ORDER BY id",
-                MAPPER, ids.toArray());
+                ErrandRowMapper.INSTANCE, ids.toArray());
     }
 
     /**
@@ -203,7 +187,7 @@ public class JdbcErrandRepository implements ErrandRepository {
                    AND confirm_deadline_at <= DATE_SUB(NOW(3), INTERVAL ? SECOND)
                  ORDER BY confirm_deadline_at, id
                  LIMIT ?
-                """, MAPPER, graceSeconds, limit);
+                """, ErrandRowMapper.INSTANCE, graceSeconds, limit);
     }
 
     @Override
@@ -217,7 +201,7 @@ public class JdbcErrandRepository implements ErrandRepository {
                    AND (confirm_deadline_at > ? OR (confirm_deadline_at = ? AND id > ?))
                  ORDER BY confirm_deadline_at, id
                  LIMIT ?
-                """, MAPPER, graceSeconds, after, after, afterId, limit);
+                """, ErrandRowMapper.INSTANCE, graceSeconds, after, after, afterId, limit);
     }
 
     @Override
@@ -245,7 +229,6 @@ public class JdbcErrandRepository implements ErrandRepository {
      * 结算：DELIVERED -> SETTLED。
      * 状态 + version 双条件 CAS：自动结算与人工确认并发时只有一个能成功；
      * 资金幂等还有 escrow 状态 CAS 与 ledger 唯一索引两道保护。
-     * （此前注释写成"只带 status"，与实现不符，已按实际 SQL 修正。）
      */
     @Override
     public int casSettle(long errandId, long expectedVersion) {
@@ -312,7 +295,7 @@ public class JdbcErrandRepository implements ErrandRepository {
                    AND auto_settle_deadline_at <= DATE_SUB(NOW(3), INTERVAL ? SECOND)
                  ORDER BY auto_settle_deadline_at, id
                  LIMIT ?
-                """, MAPPER, graceSeconds, limit);
+                """, ErrandRowMapper.INSTANCE, graceSeconds, limit);
     }
 
     @Override
@@ -326,7 +309,7 @@ public class JdbcErrandRepository implements ErrandRepository {
                    AND (auto_settle_deadline_at > ? OR (auto_settle_deadline_at = ? AND id > ?))
                  ORDER BY auto_settle_deadline_at, id
                  LIMIT ?
-                """, MAPPER, graceSeconds, after, after, afterId, limit);
+                """, ErrandRowMapper.INSTANCE, graceSeconds, after, after, afterId, limit);
     }
 
     @Override

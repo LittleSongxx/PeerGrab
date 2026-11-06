@@ -163,10 +163,20 @@ peergrab:
     cors-origins: http://localhost:5173,http://127.0.0.1:5173
 
 logging:
+  pattern:
+    # 有 traceId/spanId 时随手打日志即可定位到一条 trace，不需要额外埋点。
+    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"
   level:
     com.peergrab: INFO
 
 management:
+  tracing:
+    # 默认关闭：本地/CI 不产生 span；docker-compose.observability.yaml 在 observability profile 打开。
+    enabled: ${PEERGRAB_TRACING_ENABLED:false}
+  zipkin:
+    tracing:
+      # tracing 打开且配置了 Zipkin endpoint 时，Brave 异步上报到 Zipkin。
+      endpoint: ${PEERGRAB_ZIPKIN_ENDPOINT:http://127.0.0.1:9411/api/v2/spans}
   endpoint:
     health:
       probes:

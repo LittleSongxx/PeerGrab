@@ -39,7 +39,7 @@ class JdbcOutboxClaimTest {
     void localMessageHasOneOwnerAndStaleOwnerCannotChangeSentRow() {
         jdbc.update("""
                 INSERT INTO local_message VALUES (1, 'timeout:1:0', 'timeout', '{}', NOW(),
-                    'PENDING', NOW(), 0, NULL, NULL)
+                    'PENDING', DATEADD('SECOND', -1, NOW()), 0, NULL, NULL)
                 """);
         var workerA = new JdbcLocalMessageRepository(jdbc);
         var workerB = new JdbcLocalMessageRepository(jdbc);

@@ -14,12 +14,12 @@ PeerGrab 的抢单同步链路是**四层**，不是五层：
 
 | 层 | 作用 | 代码落点 | 失败时的行为 |
 | --- | --- | --- | --- |
-| L1 限流 | 按 `errandId` 挡掉过热流量 | `GrabRateLimiterPort.tryPass`；`SentinelGrabRateLimiterAdapter` / `LocalGrabRateLimiterAdapter`；调用点在 `GrabErrandUseCase.grab` | 返回 `GRAB_RATE_LIMITED`，不进入后续判定 |
-| L2 资格 | 信用分门槛 + 在途任务上限 + 角色/自抢校验 | `CreditRepository.scoreOf`、`ErrandQueryPort.countOngoingByRunner`、`ActorRolePolicy`；`GrabErrandUseCase.grab` | 返回 `CREDIT_TOO_LOW`/`TOO_MANY_ONGOING`/`ROLE_NOT_ALLOWED`/`SELF_GRAB_FORBIDDEN` |
+| L1 限流 | 按 `errandId` 挡掉过热流量 | `GrabRateLimiterPort.tryPass`；`RedisGrabRateLimiterAdapter`（`errand-rate-limit.lua`，跨副本令牌桶）→ Redis 故障降级 `LocalGrabRateLimiterAdapter`；调用点在 `GrabErrandUseCase.grab` | 返回 `GRAB_RATE_LIMITED`，不进入后续判定 |
+| L2 资格 | 信用分门槛 + 在途任务上限 + 角色/自抢校验 + **学生认证** | `CreditRepository.scoreOf`、`ErrandQueryPort.countOngoingByRunner`、`ActorRolePolicy`、`StudentVerificationPolicy`；`GrabErrandUseCase.grab` | 返回 `CREDIT_TOO_LOW`/`TOO_MANY_ONGOING`/`ROLE_NOT_ALLOWED`/`SELF_GRAB_FORBIDDEN`/`STUDENT_VERIFICATION_REQUIRED` |
 | L3 Redis Lua | 原子完成名额判断、扣减、已抢集合、幂等键、预占位 | `GrabSlotPort.tryAcquire`；`RedisGrabSlotAdapter`；[`grab.lua`](../../peergrab-backend/peergrab-infrastructure/src/main/resources/lua/grab.lua) | 返回 `SLOT_FULL`/`ALREADY_GRABBED`/`DUPLICATE_REQUEST`/`REQUEST_ID_CONFLICT`/`SLOT_MISSING`；`SLOT_MISSING` 交给 L4 |
 | L4 MySQL CAS | 最终裁决：状态 + 版本 + 名额条件更新，抢单记录唯一索引兜底 | `GrabTransactionalStep.lockAndRecord`；`RunnerQuotaPort.lockAndHasCapacity`；`ErrandRepository.casLockForRunner`；`GrabRecordRepository.insert` | CAS 0 行或唯一索引冲突则事务回滚，返回冲突/名额满 |
 
-**候选队列、失败回补、DB 扫描兜底不是第五层防护**：它们分别负责“失败后的机会”“Redis 与 DB 不一致的补偿”“MQ 不可用时的兜底”，都不参与“这一次谁抢中”的同步裁决。把四层说成五层，会模糊“正确性由哪里保证”。
+**候选队列、失败回补、DB 扫描兜底不是第五层防护**：它们分别负责“失败后的机会”“Redis 与 DB 不一致的补偿”“MQ 不可用时的兜底”，都不参与“这一次谁抢中”的同步裁决。把四层说成五层，会模糊“正确性由哪里保证”。候选队列本身已升级为 DB 权威（`candidate_offer` + `SKIP LOCKED`，见 INV-10），但仍然是“失败后的机会”，不是保护层。
 
 **入口的跑腿共享预算也不是防护层**：跨任务/单任务/查询桶只限制“一个已认证身份能尝试多快”，不决定谁抢中；即使预算逻辑失效，INV-1/2/3 仍由 L3/L4 保证。
 
@@ -32,7 +32,7 @@ PeerGrab 的抢单同步链路是**四层**，不是五层：
 
 另有 `uk_errand_request(errand_id, request_id)` 专管请求幂等，**不计入“双唯一索引”**，但它是 INV-3 的最终落点。三个索引都带 `errand_id`，且 `round` 进入前两个索引，原因是任务回退/递补后 round 自增，索引语义必须是“同一轮内唯一”，而不是“整个任务生命周期唯一”。
 
-### 1.3 INV-1..4
+### 1.3 INV-1..6（抢单与请求幂等）
 
 | 编号 | 不变式 | 精确表述 | 备注 |
 | --- | --- | --- | --- |
@@ -42,6 +42,16 @@ PeerGrab 的抢单同步链路是**四层**，不是五层：
 | INV-4 | 失败者有候选机会 | 任务 `LOCKED`/名额满时，失败请求进入候选队列并获得排队结果；候选被领取时有租约，不能被两个 worker 同时消费 | 这是活性/公平性约束，不是资金正确性约束 |
 | INV-5 | 同一 requestId 只有一个终态结果 | 同 `(campus_id, runner_id, request_id)` 至多一条成功请求行；重放返回同一结果，内容不一致拒绝 | 由 `grab_request.uk_grab_request_scope` 与 payload hash 保证 |
 | INV-6 | 崩溃后请求可收敛 | 租约过期的 PROCESSING 必然被恢复为 SUCCEEDED 或 EXPIRED；不得长期悬挂，也不得凭猜测成功 | 由 Worker 恢复扫描 + `grab_record` 复核保证 |
+
+### 1.3.1 企业化增强新增不变量（2026-11）
+
+| 编号 | 不变式 | 精确表述 | 断言点 / 测试 |
+| --- | --- | --- | --- |
+| INV-7 | 认证才能接单 | 跑腿抢单前 `student_verification.status='APPROVED'`（`identity.verification.require-approved-runner=true`）；`PENDING`/`REJECTED` 一律拒绝。**兼容边界**：`app_user` 中不存在的历史/压测合成身份按放行处理（`StudentVerificationPolicy` 注释），真实注册用户必在 `app_user`，故生产链路校验完整 | `StudentVerificationPolicy`；`StudentVerificationIT`、`IdentityIT` |
+| INV-8 | 评价一人一次 + 信用幂等 | 同一 `(errand_id, reviewer_id)` 至多一条评价；同一评价的信用事件 `biz_no=review:{reviewId}` 至多计一次；评分聚合与评价同事务 | `review.uk_review_errand_reviewer`、`credit_event.uk_biz`；`SubmitReviewUseCase`；`ReviewCreditIT` |
+| INV-9 | 冻结/支付守恒 | 用户户 `frozen == SUM(wallet_hold WHERE status='HELD')`；充值只从 `PLATFORM` 扣、提现只转入 `PLATFORM`，同一 `biz_no` 只记一次 | `RequestWithdrawUseCase`、`ApproveWithdrawUseCase`、`ReconRepository.findHoldDiffs()`（L4）；`JdbcWalletRepositoryHoldTest`、`JdbcPaymentRepositoryTest`、`PendingWithdrawExpiryJobTest` |
+| INV-10 | 候选持久 | 失败者候选写入 DB `candidate_offer`（同轮同人唯一 `uk_candidate_round_runner`）；领取必须 `FOR UPDATE SKIP LOCKED` + 租约，同一候选不能被两个 worker 同时领取 | `JdbcCandidateQueueAdapter`；`CandidateLeaseIT`、`GrabConcurrencyIT.losers_enter_candidate_queue`、`JdbcCandidateQueueAdapterTest` |
+| INV-11 | 归档后仍可对账 | 只有“余额为 0 且无 HELD 托管单”的 ESCROW/COMMISSION 账户可归档；归档插入与源行删除同事务，流水与托管单不归档；归档不得制造 L1/L2/L3 差异 | `AccountArchiveJob`、`JdbcAccountArchiveRepository`；`JdbcAccountArchiveRepositoryTest`、`AccountArchiveJobTest` |
 
 ### 1.4 资金“三道幂等闸门”
 
@@ -67,15 +77,16 @@ PeerGrab 的抢单同步链路是**四层**，不是五层：
 
 自动结算消息的 key 是 `autosettle:{errandId}`，不带 round（一个任务只送达一次）；它与超时消息共用 `local_message`，所以前缀必须区分，否则唯一索引会让两类消息互相顶掉。
 
-### 1.6 对账“L1/L2/L3”
+### 1.6 对账“L1/L2/L3/L4”
 
 | 层 | 校验 | 代码落点 | 差异落点 |
 | --- | --- | --- | --- |
 | L1 | 全局借贷平衡：`SUM(DEBIT) == SUM(CREDIT)` | `ReconRepository.debitMinusCredit()`；`ReconciliationJob.run` | `recon_diff(DEBIT_CREDIT)` |
 | L2 | 每单系统账户（ESCROW/COMMISSION，owner_id=errandId）快照 = 该账户流水净额；用户户“最新流水 vs 快照 + 版本” | `findSnapshotDiffs()`、`findUserBalanceDiffs()`；`ReconciliationJob.run` | `recon_diff(SNAPSHOT/USER_SNAPSHOT)` |
 | L3 | 托管闭环：`RELEASED/REFUNDED` 托管单有对应结算/退款流水；任务已结算/退款但托管仍 `HELD` 也是差异 | `findEscrowClosureDiffs()`；`ReconciliationJob.run` | `recon_diff(ESCROW_CLOSURE)` |
+| L4 | 冻结口径：用户 `wallet_account.frozen == SUM(wallet_hold WHERE status='HELD')` | `findHoldDiffs()`；`ReconciliationJob.run` | `recon_diff(HOLD_SNAPSHOT)` |
 
-`recon_diff` 有记录就说明代码有 bug，不是“允许的小误差”；同一天重复跑由 `uk_date_type_subject(check_date, check_type, subject)` 去重。`recon_diff` 是审计证据，**不参与保留期自动清理**。
+`recon_diff` 有记录就说明代码有 bug，不是“允许的小误差”；同一天重复跑由 `uk_date_type_subject(check_date, check_type, subject)` 去重。`recon_diff` 是审计证据，**不参与保留期自动清理**。L1–L3 由 `verify_fund.sql` 覆盖；L4 目前只有对账任务落 `recon_diff`，脚本尚未补（缺口，见 [wallet-account-topology](wallet-account-topology.md) §10）。
 
 ### 1.3.1 请求幂等与恢复（v2）
 
@@ -111,7 +122,7 @@ PeerGrab 的抢单同步链路是**四层**，不是五层：
 | 托管 CAS | 托管单只从 `HELD` 转 `RELEASED` 一次；结算后 escrow 余额 0 | `WalletRepository.casEscrowStatus`；`SettleErrandUseCase` | `SettleConcurrencyIT`、`AutoSettleBatchIT` |
 | 账本唯一 | `settle:{id}` 恰好 3 条流水（托管借 + 跑腿贷 + 佣金贷，佣金为 0 时 2 条） | `WalletPosting.post`；`uk_biz_direction` | `SettleConcurrencyIT`、`AutoSettleBatchIT` |
 | 金额守恒 | 跑腿所得 + 佣金 = 托管金额；全局钱包总额不变 | `SettleErrandUseCase.commissionCents`（BigDecimal DOWN）；`WalletPosting` | `SettleConcurrencyIT`、`AutoSettleBatchIT` |
-| 三层对账 | L1/L2/L3 全绿；`recon_diff` 为空 | `ReconRepository`；`ReconciliationJob` | `SettleConcurrencyIT`、`AutoSettleBatchIT`；`UserBalanceReconIT` 验证用户户漂移可被发现 |
+| 四层对账 | L1/L2/L3/L4 全绿；`recon_diff` 为空 | `ReconRepository`；`ReconciliationJob` | `SettleConcurrencyIT`、`AutoSettleBatchIT`；`UserBalanceReconIT` 验证用户户漂移可被发现；L4 由 `findHoldDiffs()` 覆盖 |
 
 ### 2.3 异步链路
 
@@ -131,6 +142,17 @@ PeerGrab 的抢单同步链路是**四层**，不是五层：
 | L2 | `findSnapshotDiffs()` 为空；`findUserBalanceDiffs()` 为空 | `JdbcReconRepository` | `AutoSettleBatchIT`；`UserBalanceReconIT` |
 | L3 | `findEscrowClosureDiffs()` 为空 | `JdbcReconRepository` | `SettleConcurrencyIT`、`AutoSettleBatchIT` |
 
+### 2.5 企业化增强的断言点（2026-11）
+
+| 约束 | 断言点 | 代码落点 | 验证测试 |
+| --- | --- | --- | --- |
+| 认证门槛 | 未认证跑腿抢单返回 `STUDENT_NOT_VERIFIED`；`APPROVED` 后才放行（`app_user` 外合成身份按兼容放行） | `StudentVerificationPolicy`、`StudentVerificationUseCase` | `StudentVerificationIT`、`IdentityIT` |
+| RBAC/职责分离 | `ADMIN`/`ARBITRATOR` 不能发布/抢单；管理员审核动作只走 `/api/admin/**` | `ActorRolePolicy.isTradable` | `IdentityIT`、`DisputeArbitrationIT` |
+| 评价幂等 | 同一任务同一评价人第二次提交返回 `ALREADY_REVIEWED`；信用事件只计一次 | `SubmitReviewUseCase`、`credit_event.uk_biz` | `ReviewCreditIT` |
+| 冻结守恒 | 提现申请后 `frozen` 增加且 `wallet_hold=HELD`；拒绝/超时解冻回 `available` | `RequestWithdrawUseCase`、`PendingWithdrawExpiryJob`、`ReconRepository.findHoldDiffs()` | `JdbcWalletRepositoryHoldTest`、`PendingWithdrawExpiryJobTest`；L4 对账 |
+| 支付幂等 | 同一 `requestId` 重复充值/提现只产生一条订单与一次转账 | `RechargeUseCase`、`ApproveWithdrawUseCase`、`uk_recharge_biz`/`uk_withdraw_biz` | `JdbcPaymentRepositoryTest`、`PaymentUseCasesTest` |
+| 候选持久 | 候选行落 `candidate_offer`；租约到期可恢复、旧 worker 不能 ack 新租约 | `JdbcCandidateQueueAdapter` | `CandidateLeaseIT`、`JdbcCandidateQueueAdapterTest` |
+| 复杂裁决 | `SPLIT` 三方金额相加恒等于托管额；一张争议单只有一条裁决记录 | `ArbitrationSplitCalculator`、`uk_arbitration_dispute` | `DisputeArbitrationIT`、`ArbitrationRecordStepTest` |
 ## 3. 对照实验清单
 
 对照实验的目的不是“再跑一遍正常路径”，而是**故意用错误实现证明测试能失败**。只会通过的测试没有价值。
@@ -228,4 +250,4 @@ mvn -B -ntp -Dpeergrab.it=true -Dtest=CacheStaleReaderWindowIT test
 
 ## 6. 一句话总结
 
-PeerGrab 的正确性不是靠某一个“银弹”保证的，而是靠**分层断言**：Redis 挡流量、DB CAS 定胜负、唯一索引兜底、状态机管生命周期、三道闸门防重复入账、三层对账发现漏网之鱼。对照实验的作用，是证明每一层在缺失时真的会出错——否则“测试通过”只是测试太弱。
+PeerGrab 的正确性不是靠某一个“银弹”保证的，而是靠**分层断言**：Redis 挡流量、DB CAS 定胜负、唯一索引兜底、状态机管生命周期、三道闸门防重复入账、四层对账（L1–L4）发现漏网之鱼。对照实验的作用，是证明每一层在缺失时真的会出错——否则“测试通过”只是测试太弱。

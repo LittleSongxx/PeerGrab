@@ -4,11 +4,15 @@ import com.peergrab.application.usecase.*;
 import com.peergrab.application.usecase.query.ErrandActionResolver;
 import com.peergrab.application.usecase.query.GetErrandDetailUseCase;
 import com.peergrab.application.usecase.query.QueryErrandListUseCase;
+import com.peergrab.application.usecase.review.QueryReviewsUseCase;
 import com.peergrab.domain.errand.model.ArbitrationFavor;
 import com.peergrab.domain.errand.model.Errand;
 import com.peergrab.domain.errand.model.ErrandStatus;
 import com.peergrab.domain.errand.model.ErrandType;
 import com.peergrab.domain.errand.ports.ErrandRepository;
+import com.peergrab.domain.identity.model.Role;
+import com.peergrab.domain.pricing.model.CampusBuilding;
+import com.peergrab.domain.pricing.ports.CampusBuildingPort;
 import com.peergrab.presentation.auth.CurrentUser;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
@@ -24,6 +28,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -32,6 +37,10 @@ import java.util.UUID;
  * 身份不再从 X-User-Id 裸取，而是从 AuthInterceptor 解析出的 CurrentUser 拿。
  * 前端渲染的操作按钮由详情接口的 availableActions 驱动（见 ErrandActionResolver），
  * 前端不实现第二份状态机。
+ *
+ * 位置/报价展示：详情缓存里只存身份无关字段（楼栋 id/楼层/距离/报价），
+ * 楼栋名称、myReview/hasReviewed 每请求现算——凡是与请求者或当前配置相关的
+ * 派生数据都不进共享缓存。
  */
 @RestController
 @RequestMapping("/api/errands")
@@ -51,6 +60,8 @@ public class ErrandController {
     private final ErrandActionResolver actionResolver;
     private final ErrandRepository errandRepository;
     private final GrabRequestUseCase grabRequestUseCase;
+    private final QueryReviewsUseCase reviewUseCase;
+    private final CampusBuildingPort campusBuildingPort;
     private final ObjectMapper objectMapper;
     private final Timer grabSuccessTimer;
     private final Timer grabSlotFullTimer;
@@ -73,6 +84,8 @@ public class ErrandController {
                             ErrandActionResolver actionResolver,
                             ErrandRepository errandRepository,
                             GrabRequestUseCase grabRequestUseCase,
+                            QueryReviewsUseCase reviewUseCase,
+                            CampusBuildingPort campusBuildingPort,
                             ObjectMapper objectMapper,
                             MeterRegistry meterRegistry) {
         this.publishUseCase = publishUseCase;
@@ -89,6 +102,8 @@ public class ErrandController {
         this.actionResolver = actionResolver;
         this.errandRepository = errandRepository;
         this.grabRequestUseCase = grabRequestUseCase;
+        this.reviewUseCase = reviewUseCase;
+        this.campusBuildingPort = campusBuildingPort;
         this.objectMapper = objectMapper;
         this.grabSuccessTimer = grabTimer(meterRegistry, "success");
         this.grabSlotFullTimer = grabTimer(meterRegistry, "slot_full");
@@ -106,11 +121,15 @@ public class ErrandController {
                 .register(registry);
     }
 
+    /** 发布请求：带取送楼栋时 rewardCents 被忽略，金额以服务端报价为准。 */
     public record PublishRequest(Long campusId, ErrandType type, String title,
-                                 Long rewardCents, Integer slotTotal) {}
+                                 Long rewardCents, Integer slotTotal,
+                                 Long pickupBuildingId, Long deliveryBuildingId,
+                                 Integer pickupFloor, Integer deliveryFloor) {
+    }
 
     @PostMapping
-    public Result<PublishErrandUseCase.Result> publish(
+    public Result<Map<String, Object>> publish(
             @RequestBody PublishRequest req,
             @RequestHeader("X-Request-Id") String requestId) {
         if (requestId.isBlank() || requestId.length() > 128) {
@@ -124,8 +143,19 @@ public class ErrandController {
                 req.title(),
                 req.rewardCents() == null ? 0L : req.rewardCents(),
                 req.slotTotal() == null ? 1 : req.slotTotal(),
-                requestId);
-        return Result.ok(publishUseCase.publish(cmd));
+                requestId,
+                req.pickupBuildingId(),
+                req.deliveryBuildingId(),
+                req.pickupFloor(),
+                req.deliveryFloor());
+        PublishErrandUseCase.Result result = publishUseCase.publish(cmd);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("errandId", result.errandId());
+        data.put("status", result.status().name());
+        data.put("frozenCents", result.frozenCents());
+        data.put("quote", result.quote() == null
+                ? null : PricingController.quotedView(result.quote()));
+        return Result.ok(data);
     }
 
     /** 任务广场：默认只看 PUBLISHED */
@@ -136,14 +166,17 @@ public class ErrandController {
                                @RequestParam(defaultValue = "20") int size,
                                @RequestParam(required = false) String cursor) {
         long viewer = CurrentUser.get();
+        Set<Role> roles = CurrentUser.roles();
+        Map<Long, CampusBuilding> buildingIndex = buildingIndex(campusId);
         if (cursor != null) {
             var cursorPage = queryUseCase.listByCursor(campusId, status, cursor, size);
             return Result.ok(Map.of(
-                    "items", cursorPage.items().stream().map(e -> toCard(e, viewer)).toList(),
+                    "items", cursorPage.items().stream()
+                            .map(e -> toCard(e, viewer, roles, buildingIndex)).toList(),
                     "nextCursor", cursorPage.nextCursor() == null ? "" : cursorPage.nextCursor()));
         }
         return Result.ok(queryUseCase.list(campusId, status, page, size).stream()
-                .map(e -> toCard(e, viewer))
+                .map(e -> toCard(e, viewer, roles, buildingIndex))
                 .toList());
     }
 
@@ -156,16 +189,17 @@ public class ErrandController {
         List<Errand> list = "GRABBED_BY_ME".equals(role)
                 ? queryUseCase.myGrabbed(userId, page, size)
                 : queryUseCase.myPublished(userId, page, size);
-        return Result.ok(list.stream().map(e -> toCard(e, userId)).toList());
+        Map<Long, CampusBuilding> buildingIndex = buildingIndexFor(list);
+        Set<Role> roles = CurrentUser.roles();
+        return Result.ok(list.stream().map(e -> toCard(e, userId, roles, buildingIndex)).toList());
     }
 
     /**
-     * 详情：带 availableActions，前端据此渲染按钮。
+     * 详情：带 availableActions + 位置/报价 + 当前请求者的评价状态。
      *
      * 走缓存（P5）：任务的静态与状态字段来自 Cache Aside 链路；
-     * availableActions 与 role 不进缓存——它们依赖"谁在看"，
-     * 缓存进去会导致 A 用户看到 B 用户的按钮集合（缓存串号）。
-     * 这是缓存设计里最容易出事的一类：**凡是与请求者身份相关的派生数据都不能进共享缓存**。
+     * availableActions、role、myReview/hasReviewed、楼栋名称依赖"谁在看/当前配置"，
+     * 不进缓存——缓存进去会导致 A 用户看到 B 用户的按钮集合（缓存串号）。
      */
     @GetMapping("/{errandId}")
     public Result<Map<String, Object>> detail(@PathVariable long errandId) {
@@ -182,14 +216,20 @@ public class ErrandController {
             long rawGrabberId = Long.parseLong(String.valueOf(card.get("grabberId")));
             var resolved = actionResolver.resolve(
                     ErrandStatus.valueOf(String.valueOf(card.get("status"))),
-                    publisherId, rawGrabberId == -1L ? null : rawGrabberId, viewer);
+                    publisherId, rawGrabberId == -1L ? null : rawGrabberId, viewer,
+                    CurrentUser.roles());
             card.put("role", resolved.role());
             card.put("availableActions", resolved.actions());
+            decorateLocation(card);
+            var review = reviewUseCase.reviewOf(errandId, viewer);
+            card.put("hasReviewed", review.isPresent());
+            review.ifPresent(r -> card.put("myReview", ReviewController.reviewView(r)));
             return Result.ok(card);
         } catch (JsonProcessingException | RuntimeException e) {
             // A malformed/old cache entry must not break task details.
             return errandRepository.findById(errandId)
-                    .map(errand -> Result.ok(toCard(errand, viewer)))
+                    .map(errand -> Result.ok(toCard(errand, viewer, CurrentUser.roles(),
+                            buildingIndex(errand.campusId()))))
                     .orElseGet(() -> Result.fail(ErrorCode.ERRAND_NOT_FOUND));
         }
     }
@@ -255,7 +295,7 @@ public class ErrandController {
     /** 用原 requestId 查询抢单结果：202/网络失败后的恢复入口。 */
     @GetMapping("/{errandId}/grab-requests/{requestId}")
     public ResponseEntity<Result<GrabRequestUseCase.Result>> grabRequest(@PathVariable long errandId,
-                                                                        @PathVariable String requestId) {
+                                                                         @PathVariable String requestId) {
         return respondGrabRequest(grabRequestUseCase.query(errandId, CurrentUser.get(), requestId));
     }
 
@@ -329,9 +369,79 @@ public class ErrandController {
         return Result.ok(Map.of("result", r.name()));
     }
 
-    /** 统一的任务卡片：列表与详情共用，保证 availableActions 处处一致 */
-    private Map<String, Object> toCard(Errand e, long viewer) {
-        var resolved = actionResolver.resolve(e, viewer);
+    // ───────────────────────── 位置/报价展示辅助 ─────────────────────────
+
+    private Map<Long, CampusBuilding> buildingIndex(long campusId) {
+        Map<Long, CampusBuilding> index = new LinkedHashMap<>();
+        for (CampusBuilding building : campusBuildingPort.listByCampus(campusId)) {
+            index.put(building.id(), building);
+        }
+        return index;
+    }
+
+    private Map<Long, CampusBuilding> buildingIndexFor(List<Errand> errands) {
+        Map<Long, CampusBuilding> index = new LinkedHashMap<>();
+        for (Errand errand : errands) {
+
+            for (CampusBuilding building : campusBuildingPort.listByCampus(errand.campusId())) {
+                index.putIfAbsent(building.id(), building);
+            }
+        }
+        return index;
+    }
+
+    /** 缓存详情里只有 id：按当前楼栋配置补名称与报价展示块。 */
+    private void decorateLocation(Map<String, Object> card) {
+        Map<Long, CampusBuilding> index = new LinkedHashMap<>();
+        for (String key : List.of("pickupBuildingId", "deliveryBuildingId")) {
+            Long buildingId = toLong(card.get(key));
+            if (buildingId != null) {
+                campusBuildingPort.findById(buildingId)
+                        .ifPresent(building -> index.put(building.id(), building));
+            }
+        }
+        applyBuildingNames(card, index);
+        applyQuoteView(card);
+    }
+
+    private void applyBuildingNames(Map<String, Object> card, Map<Long, CampusBuilding> index) {
+        if (index == null || index.isEmpty()) {
+            return;
+        }
+        Long pickupId = toLong(card.get("pickupBuildingId"));
+        if (pickupId != null && index.containsKey(pickupId)) {
+            card.put("pickupBuildingName", index.get(pickupId).name());
+        }
+        Long deliveryId = toLong(card.get("deliveryBuildingId"));
+        if (deliveryId != null && index.containsKey(deliveryId)) {
+            card.put("deliveryBuildingName", index.get(deliveryId).name());
+        }
+    }
+
+    /** 报价展示块：金额/距离/规则来自任务上的发布快照，不重新计算。 */
+    private void applyQuoteView(Map<String, Object> card) {
+        Long feeCents = toLong(card.get("quotedFeeCents"));
+        if (feeCents == null) {
+            return;
+        }
+        Integer distanceMeters = toInt(card.get("distanceMeters"));
+        Map<String, Object> quote = new LinkedHashMap<>();
+        quote.put("feeCents", feeCents);
+        quote.put("distanceMeters", distanceMeters);
+        quote.put("billableKm", distanceMeters == null
+                ? null : (int) Math.ceil(distanceMeters / 1000.0));
+        quote.put("pricingRuleId", toLong(card.get("pricingRuleId")));
+        quote.put("pickupBuildingId", toLong(card.get("pickupBuildingId")));
+        quote.put("deliveryBuildingId", toLong(card.get("deliveryBuildingId")));
+        quote.put("pickupFloor", toInt(card.get("pickupFloor")));
+        quote.put("deliveryFloor", toInt(card.get("deliveryFloor")));
+        card.put("quote", quote);
+    }
+
+    /** 统一的任务卡片：列表与详情共用，保证 availableActions/位置/报价处处一致 */
+    private Map<String, Object> toCard(Errand e, long viewer, Set<Role> roles,
+                                       Map<Long, CampusBuilding> buildingIndex) {
+        var resolved = actionResolver.resolve(e, viewer, roles);
         Map<String, Object> card = new LinkedHashMap<>();
         card.put("id", e.id());
         card.put("title", e.title());
@@ -343,8 +453,45 @@ public class ErrandController {
         card.put("publisherId", e.publisherId());
         card.put("grabberId", e.grabberId() == null ? -1L : e.grabberId());
         card.put("round", e.round());
+        card.put("pickupBuildingId", e.pickupBuildingId());
+        card.put("deliveryBuildingId", e.deliveryBuildingId());
+        card.put("pickupFloor", e.pickupFloor());
+        card.put("deliveryFloor", e.deliveryFloor());
+        card.put("distanceMeters", e.distanceMeters());
+        card.put("quotedFeeCents", e.quotedFeeCents());
+        card.put("pricingRuleId", e.pricingRuleId());
         card.put("role", resolved.role());
         card.put("availableActions", resolved.actions());
+        applyBuildingNames(card, buildingIndex);
+        applyQuoteView(card);
         return card;
+    }
+
+    private static Long toLong(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static Integer toInt(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }

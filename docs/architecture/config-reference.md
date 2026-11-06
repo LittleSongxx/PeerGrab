@@ -60,7 +60,8 @@
 | `peergrab.auth.session-ttl-minutes` | `120` | access token / 会话有效期 | 两者 |
 | `peergrab.auth.refresh-ttl-minutes` | `10080` | refresh token 有效期（7 天） | 两者 |
 | `peergrab.auth.resolve-cache-ms` | `1000` | 每请求会话校验的本地正结果缓存；0 关闭；跨实例登出的最坏延迟 | 两者 |
-| `peergrab.auth.arbitrator-id` | `9001` | 仲裁员身份 ID；该身份被禁止发布与抢单 | 两者 |
+| `peergrab.auth.actor-cache-ms` | `1000` | 用户状态/角色查询缓存；替代固定 `arbitrator-id` 配置 | API |
+| `peergrab.auth.arbitrator-id` | 已移除 | 角色改由 `user_role` 表决定（9001=ARBITRATOR、9002=ADMIN）；仅测试配置保留兼容 | — |
 | `peergrab.auth.login.enabled` | `true` | 登录失败限速开关 | API |
 | `peergrab.auth.login.max-attempts` | `5` | 窗口内最大失败次数 | API |
 | `peergrab.auth.login.window-seconds` | `60` | 失败计数窗口（秒） | API |
@@ -70,6 +71,7 @@
 | `peergrab.auth.demo.password-2001` | 空 | 演示口令（跑腿者 2001） | API |
 | `peergrab.auth.demo.password-2002` | 空 | 演示口令（跑腿者 2002） | API |
 | `peergrab.auth.demo.password-9001` | 空 | 演示口令（仲裁员 9001，仅演示） | API |
+| `peergrab.auth.demo.password-9002` | 空 | 演示口令（管理员 9002，仅演示） | API |
 | `peergrab.auth.cleanup-interval-ms` | `3600000` | 过期会话清理周期 | worker |
 | `peergrab.auth.cleanup-initial-delay-ms` | `60000` | 清理任务首次延迟 | worker |
 | `peergrab.auth.cleanup-batch-size` | `500` | 单批删除行数 | worker |
@@ -147,17 +149,16 @@
 
 | 键 | 默认值 | 作用 | 生效进程 |
 | --- | --- | --- | --- |
-| `peergrab.grab.limit.type` | `sentinel` | 限流实现选择（`sentinel` 或 `local`） | 两者 |
 | `peergrab.grab.limit.enabled` | `true` | 抢单 L1 热点限流开关 | 两者 |
-| `peergrab.grab.limit.per-second` | `500` | 单实例单任务每秒放行数 | 两者 |
-| `peergrab.grab.limit.resource` | `peer_grab_grab` | Sentinel 资源名 | 两者 |
+| `peergrab.grab.limit.rate` | `500` | 单任务每秒补充令牌（Redis 跨副本） | 两者 |
+| `peergrab.grab.limit.burst` | `1000` | 单任务令牌桶容量（吸收短突发） | 两者 |
 | `peergrab.grab.runner-limit.rate` | `2` | 跨任务桶每秒补充令牌 | 两者 |
 | `peergrab.grab.runner-limit.burst` | `4` | 跨任务桶容量 | 两者 |
 | `peergrab.grab.runner-limit.errand-rate` | `0.5` | 单任务桶每秒补充令牌 | 两者 |
 | `peergrab.grab.runner-limit.errand-burst` | `2` | 单任务桶容量 | 两者 |
-| `peergrab.grab.runner-limit.query-rate` | `5` | 查询桶每秒补充令牌 | 两者 |
-| `peergrab.grab.runner-limit.query-burst` | `10` | 查询桶容量 | 两者 |
-| `peergrab.grab.runner-limit.recovery-query-per-second` | `10` | Redis 故障时本机查询恢复预算 | 两者 |
+| `peergrab.grab.runner-limit.query-rate` | `10` | 查询桶每秒补充令牌 | 两者 |
+| `peergrab.grab.runner-limit.query-burst` | `20` | 查询桶容量 | 两者 |
+| `peergrab.grab.runner-limit.recovery-query-per-second` | `20` | Redis 故障时本机查询恢复预算 | 两者 |
 | `peergrab.credit.min-score` | `40` | 抢单最低信用分 | 两者 |
 | `peergrab.credit.max-ongoing` | `5` | 单人在途任务上限 | 两者 |
 | `peergrab.credit.calibration-cron` | `0 0 3 * * ?` | 信用校准 cron（按容器 TZ 解释） | worker |
@@ -180,8 +181,10 @@
 
 | 键 | 默认值 | 作用 | 生效进程 |
 | --- | --- | --- | --- |
-| `peergrab.candidate.ttl-seconds` | `86400` | Redis 候选队列 TTL | 两者 |
+| `peergrab.candidate.store` | `db` | 候选队列权威存储：`db`（默认，`SKIP LOCKED`）/ `redis`（可选加速） | 两者 |
 | `peergrab.candidate.lease-seconds` | `30` | 候选领取租约 | 两者 |
+| `peergrab.candidate.ttl-seconds` | `86400` | 仅 `store=redis` 时的候选 TTL | 两者 |
+| `peergrab.candidate.cleanup-days` | `7` | 终态候选清理保留天数 | worker |
 
 ## 缓存（cache.*）
 
@@ -192,7 +195,7 @@
 | `peergrab.cache.ttl-seconds` | `600` | 逻辑过期与物理 TTL | 两者 |
 | `peergrab.cache.jitter-seconds` | `120` | TTL 随机抖动幅度 | 两者 |
 | `peergrab.cache.empty-ttl-seconds` | `60` | 空值缓存 TTL | 两者 |
-| `peergrab.cache.double-delete-enabled` | `true` | 延迟双删开关 | 两者 |
+| `peergrab.cache.double-delete-enabled` | `false` | 延迟双删开关；默认关闭（大厂核心链路更常用 lease/CDC，双删仅作对照） | 两者 |
 | `peergrab.cache.double-delete-ms` | `500` | 双删间隔 | 两者 |
 | `peergrab.cache.double-delete-sender-threads` | `2` | 双删发送线程数 | 两者 |
 | `peergrab.cache.double-delete-queue-capacity` | `2048` | 双删发送队列容量 | 两者 |
@@ -249,3 +252,41 @@
 | `logging.level.com.peergrab` | `INFO` | 业务日志级别 |
 
 > 本表键数：`peergrab.*` 共 104 个。口径：98 个由 `@Value` 读取 + 6 个只由 `@ConditionalOnProperty` 判断的开关/选择型键（`auth.mode`、`cache.enabled`、`mq.enabled`、`ws.enabled`、`timeout.scan.enabled`、`grab.limit.type`）。交叉核对：两处 yaml 的 `peergrab.*` 叶子键共 84 个（其中 4 个属于上述开关），代码内有默认值但 yaml 未出现的 `@Value` 键 18 个，yaml 未出现的开关 2 个。原文记 103 个，差在漏计 `peergrab.deadline-repair.initial-delay-ms`（worker，默认 `30000`），本次已补入“数据保留”表。如与代码不一致，以 `application.yaml` 与 `@Value` 为准。
+
+## 学生认证 / 文件（identity.* / files.*）
+
+| 键 | 默认值 | 作用 | 生效进程 |
+| --- | --- | --- | --- |
+| `peergrab.identity.verification.require-approved-runner` | `true` | 抢单前是否强制学生认证通过 | API |
+| `peergrab.identity.verification.gps-radius-m` | `3000` | 认证 GPS 距校区半径（米） | API |
+| `peergrab.files.storage-dir` | `./data/files` | 本地证据文件目录（可挂载卷） | API |
+| `peergrab.files.max-size-bytes` | `5242880` | 单文件大小上限 | API |
+| `peergrab.files.allowed-content-types` | `image/jpeg,image/png,application/pdf` | 允许的 MIME 白名单 | API |
+
+## 评价 / 计价（review.* / pricing.*）
+
+| 键 | 默认值 | 作用 | 生效进程 |
+| --- | --- | --- | --- |
+| `peergrab.review.good-threshold` | `4` | ≥ 该星级计 REVIEW_GOOD | API |
+| `peergrab.review.bad-threshold` | `2` | ≤ 该星级计 REVIEW_BAD | API |
+| `peergrab.review.credit-good` | `1` | 好评信用增量 | API |
+| `peergrab.review.credit-bad` | `-2` | 差评信用增量 | API |
+| `peergrab.pricing.cache-ttl-seconds` | `60` | 计价规则本地缓存 TTL | API |
+
+## 支付（payment.*）
+
+| 键 | 默认值 | 作用 | 生效进程 |
+| --- | --- | --- | --- |
+| `peergrab.payment.mock-enabled` | `true` | Mock 支付网关开关（同步成功） | API |
+| `peergrab.payment.recharge-min-cents` | `100` | 单笔充值下限 | API |
+| `peergrab.payment.recharge-max-cents` | `100000` | 单笔充值上限 | API |
+| `peergrab.payment.withdraw-min-cents` | `100` | 单笔提现下限 | API |
+
+## 数据库迁移 / 追踪（Flyway / tracing）
+
+| 键 | 默认值 | 作用 | 生效进程 |
+| --- | --- | --- | --- |
+| `spring.flyway.enabled` | `true` | Flyway 增量迁移开关（V1 baseline + V2+） | 两者 |
+| `spring.flyway.baseline-on-migrate` | `true` | 旧卷无 history 时 baseline 到 V1 | 两者 |
+| `management.tracing.enabled` | `false`（env `PEERGRAB_TRACING_ENABLED`） | 关闭时无导出开销；observability overlay 打开 | 两者 |
+| `management.zipkin.tracing.endpoint` | 空（env `PEERGRAB_ZIPKIN_ENDPOINT`） | Zipkin v2 span 接收地址 | 两者 |

@@ -1,6 +1,6 @@
 # 钱包账户拓扑：每单托管户与佣金户
 
-> 状态：已实施（2026-10）。本文记录“为什么从全局共享系统户改为每单独立账户”，以及迁移、锁序和代价。
+> 状态：已实施（2026-10）；2026-11 企业化增强追加 `PLATFORM(owner_id=0)` 运营户、`wallet_hold` 提现冻结、`wallet_account_archive` 账户归档与对账 L4（见 §9–§10）。
 
 ## 1. 背景
 
@@ -27,6 +27,9 @@
 - 发布事务内：创建两个账户 → 发单人扣款 → 任务托管户入账 → 写 `escrow_order` → 任务 DRAFT→PUBLISHED。
 - 结算/退款/仲裁/批量结算都通过 `(errand_id, ESCROW/COMMISSION)` 查本任务账户，不再有全局系统户查找，也不做“缺账户回退共享户”。
 - 旧 `-1/-2` 行只作为历史流水归属保留；新代码不再读写。
+- **`PLATFORM` 运营户**（V6）：固定 `owner_id=0`、`owner_type='PLATFORM'`，是虚拟资金池——充值资金从它扣出、提现资金转入它；不对应真实银行账户。
+- **冻结余额**（V6）：`wallet_account` 的 `frozen` 列承载提现冻结；每笔冻结在 `wallet_hold` 有一行（`HELD/RELEASED/REFUNDED`），冻结/解冻不写账本流水。
+- **账户归档**（V8）：终态任务超过保留期后，零余额的 ESCROW/COMMISSION 账户搬入 `wallet_account_archive` 并删源行（见 §10）。
 
 ## 3. 不变量
 
@@ -35,6 +38,8 @@
 3. 所有账户 `available >= 0`（`ck_balance`），金额以整数分存储。
 4. 每笔资金动作的 `wallet_ledger` 借贷平衡；`uk_biz_direction` 保证同一业务同一账户同一方向只记一次。
 5. 对账 L2 按账户逐个核对“快照 == 流水净额”；L3 继续按托管单断闭环。
+6. **冻结守恒**：每个用户账户的 `frozen` 等于其 `wallet_hold(status='HELD')` 金额之和；提现通过后冻结清零并转出到 `PLATFORM`，拒绝/超时则解冻回 `available`。
+7. **支付守恒**：充值只从 `PLATFORM` 扣、提现只转入 `PLATFORM`；平台户与用户户之间的每笔转移都有唯一 `biz_no`（`recharge:{orderId}`、`withdraw:{withdrawId}`）和两腿流水，重复提交不重复转账。
 
 ## 4. 锁序与并发
 
@@ -42,6 +47,7 @@
 - 托管单状态 CAS：`HELD → RELEASED/REFUNDED`；
 - 多账户过账按账户 ID 升序 `SELECT ... FOR UPDATE`；
 - 批量结算在一个事务里锁本页各任务的账户，不再锁全局共享户；在线结算与批量结算仍使用各自路径。
+- 提现审批（V6）在同一事务里先锁用户钱包、再锁 `PLATFORM` 户（按账户 ID 升序）；提现申请只改用户账户 `available → frozen`，不动账本流水。
 
 ## 5. 收益与代价
 
@@ -53,9 +59,9 @@
 
 **代价**
 
-- `wallet_account` 行数随任务数增长（每任务 2 行）；需要监控表体积和索引。
-- 对账 L2 从“两个系统户”变为“每个任务两个账户”，SQL 聚合仍需按账户进行。
-- 旧库必须执行 `migrate-wallet-per-errand.sql`；新代码不做共享户 fallback。
+- `wallet_account` 行数随任务数增长（每任务 2 行）；已用 `AccountArchiveJob`（V8）归档终态任务的零余额账户来抑制增长，但归档后账户查询需同时看 `wallet_account` 与 `wallet_account_archive`。
+- 对账 L2 从“两个系统户”变为“每个任务两个账户”，SQL 聚合仍需按账户进行；新增 L4 冻结口径还要对 `wallet_hold` 做一次聚合。
+- 旧库升级由 Flyway `V1` baseline + `V2+` 完成；`migrate-wallet-per-errand.sql` 是 Flyway 之前的历史脚本，只在旧版（无 Flyway）卷上按历史步骤使用，之后不再执行。
 
 ## 6. 迁移与回滚
 
@@ -78,3 +84,28 @@
 - `peergrab-backend/peergrab-application/src/main/java/com/peergrab/application/usecase/ArbitrateSettleStep.java`
 - `peergrab-backend/docker/init.sql`
 - `peergrab-backend/docker/migrate-wallet-per-errand.sql`
+
+## 9. PLATFORM 运营户、提现冻结与账户归档（2026-11）
+
+| 能力 | 表/代码 | 语义与不变量 |
+| --- | --- | --- |
+| 平台运营户 | `wallet_account(id=1000, owner_id=0, owner_type='PLATFORM')`（V6 seed） | 充值资金的来源、提现资金的去向；虚拟资金池，只做内部账账对账 |
+| 充值 | `recharge_order`、`RechargeUseCase`、`MockPaymentGatewayAdapter` | Mock 渠道同步成功 → `PLATFORM` 扣减、用户 `USER` 入账、两腿流水 `recharge:{orderId}`；`uk_recharge_biz` 幂等 |
+| 提现申请 | `withdraw_request`、`wallet_hold`、`RequestWithdrawUseCase` | `available → frozen` + `wallet_hold(HELD)`；不写流水；同 requestId 重试返回已有申请 |
+| 提现审核 | `ApproveWithdrawUseCase` / `RejectWithdrawUseCase` | 通过：提现单 CAS、`frozen` 扣减、`PLATFORM` 入账、两腿流水 `withdraw:{withdrawId}`、hold `HELD→RELEASED`；拒绝：解冻回 `available`、hold `HELD→REFUNDED` |
+| 待审超时 | `PendingWithdrawExpiryJob` | 超过 `retention.pending-withdraw-days=7` 的 `PENDING` 提现自动取消并解冻 |
+| 账户归档 | `wallet_account_archive`（V8）、`AccountArchiveJob` | 终态任务超过 `retention.account-archive-days=90` 后，把**零余额且无 HELD 托管单**的 ESCROW/COMMISSION 搬入归档表并删源行；`FOR UPDATE SKIP LOCKED` + 单事务；流水/托管单不归档 |
+
+**为什么提现用冻结而不是直接转移**：提现需要人工审核，审核期间钱必须“既不能在用户可用余额里、也不能已经进入平台户”。冻结正好表达这个中间态；冻结不写流水，所以不会破坏用户户“总额 == 最新流水 `balance_after`”的口径，冻结与 `wallet_hold` 的对应关系交给对账 L4。
+
+## 10. 对账层次（含 L4）
+
+| 层 | 校验 | 代码 | 差异落点 |
+| --- | --- | --- | --- |
+| L1 | 全局 `SUM(DEBIT) == SUM(CREDIT)` | `ReconRepository.debitMinusCredit()` | `recon_diff(DEBIT_CREDIT)` |
+| L2 | 每单系统账户 `available + frozen` == 流水净额；用户户“最新流水 vs 快照 + 版本” | `findSnapshotDiffs()`、`findUserBalanceDiffs()` | `recon_diff(SNAPSHOT/USER_SNAPSHOT)` |
+| L3 | 托管闭环：`RELEASED/REFUNDED` 有对应流水，终态任务不得仍有 HELD | `findEscrowClosureDiffs()` | `recon_diff(ESCROW_CLOSURE)` |
+| L4 | 冻结口径：`wallet_account.frozen == SUM(wallet_hold WHERE status='HELD')` | `findHoldDiffs()` | `recon_diff(HOLD_SNAPSHOT)` |
+
+- 归档后仍可对账：归档只搬“快照行”，`wallet_ledger` 与 `escrow_order` 不动，L1/L2（按现有账户）/L3 语义不变；L2 的“系统账户快照 == 流水净额”在归档后对已归档账户不再逐行校验，而是以归档时的零余额为界（源行删除前已断言余额为 0）。
+- 缺口：`bench/scripts/verify_fund.sql` 目前只覆盖 L1/L2/L3（S4 资金专项），L4 只有 `ReconciliationJob` 落 `recon_diff`；脚本补 L4 属于后续项。

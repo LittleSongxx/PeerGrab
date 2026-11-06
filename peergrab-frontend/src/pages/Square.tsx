@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { newGrabRequestId } from '../grabRequests';
-import { api, getRole } from '../api';
-import type { ErrandCard } from '../api';
+import { grabV2WithToken, issueDemoCredentials, revokeCredentials } from '../api';
+import type { DemoCredentials, ErrandCard } from '../api';
+import { useAuth } from '../auth/AuthProvider';
+import { useErrandListQuery } from '../api/queries';
+import { demoPasswordFor } from '../identity';
+import { showToast } from '../utils/toast';
 import ErrandCardView from '../components/ErrandCard';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import UiIcon from '../components/UiIcon';
-import { grabV2WithToken, issueDemoCredentials, revokeCredentials } from '../api';
-import type { DemoCredentials } from '../api';
-import { demoPasswordFor } from '../identity';
-import { showToast } from '../utils/toast';
-import { subscribeWs } from '../ws';
 
 interface GrabResultRow {
   label: string;
@@ -21,126 +21,62 @@ interface GrabResultRow {
 type Filter = 'all' | 'available';
 
 /**
- * 任务广场：列表 + 抢单 + 两个已配置跑腿身份的并发演示。
- *
- * 并发抢单演示的实现方式：当前浏览器以两个跑腿身份向 v2 抢单端点
- * （POST /api/errands/{id}/grab-v2）同时发请求，每个请求带独立 requestId 与
- * 列表里的 expectedRound。于是「一人抢中、另一人拿 SLOT_FULL/GRAB_CONFLICT」
- * 直接来自后端真实裁决，而不是前端自说自话。
- *
- * 注意浏览器对同域并发连接有限制（HTTP/1.1 约 6 条），所以这只能演示
- * "少量并发下名额不超发"；真实的 2000 并发压测看后端的 SpikeLoadClient 报告，
- * 页面上对此做了如实标注——不把演示当压测。
- *
- * 另一个诚实的边界：同一用户重复抢会被幂等拦成 ALREADY_GRABBED，
- * 所以演示"多个不同跑腿抢"需要用不同的 token——这里通过"登录两个跑腿身份
- * 各拿一个 token、然后并发发请求"实现，与真实多人抢单等价。
+ * 任务广场：列表（TanStack Query 无限查询）+ 抢单按钮（后端 availableActions）
+ * + 「双人同时抢单」小规模演示。WS 事件由全局同步层失效查询，不再手工合并数组。
  */
 export default function Square() {
-  const [cards, setCards] = useState<ErrandCard[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { roles } = useAuth();
+  const queryClient = useQueryClient();
+  const listQuery = useErrandListQuery(1);
+  const isArbitrator = roles.includes('ARBITRATOR');
+
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
   const [grabLog, setGrabLog] = useState<GrabResultRow[]>([]);
   const [grabbing, setGrabbing] = useState(false);
   const [runner2001Password, setRunner2001Password] = useState(() => demoPasswordFor(2001));
   const [runner2002Password, setRunner2002Password] = useState(() => demoPasswordFor(2002));
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [nextCursor, setNextCursor] = useState('');
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
   const [expandedDemoId, setExpandedDemoId] = useState<string | null>(null);
   const targetRef = useRef<string | null>(null);
-  // 前台加载（首次/手动刷新/加载更多）的版本号；后台静默刷新不参与，
-  // 否则 30s 轮询或 WS 事件会把 loading 与分页游标一起重置。
-  const requestVersionRef = useRef(0);
 
-  const load = useCallback(() => {
-    const version = ++requestVersionRef.current;
-    setLoading(true);
-    setLoadingMore(false);
-    api.listByCursor(1)
-      .then((page) => {
-        if (version !== requestVersionRef.current) return;
-        setCards(page.items);
-        setNextCursor(page.nextCursor);
-        setLoadError(null);
-      })
-      .catch((e: Error) => {
-        if (version === requestVersionRef.current) setLoadError(e.message);
-      })
-      .finally(() => {
-        if (version === requestVersionRef.current) setLoading(false);
-      });
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  /**
-   * 后台静默刷新：WS 事件和 30s 轮询共用。
-   * 按 id 合并第一页，保留已加载的后续分页；既不重置 nextCursor，也不动前台 loading。
-   */
-  const silentRefresh = useCallback(() => {
-    api.listByCursor(1)
-      .then((page) => {
-        setCards((current) => {
-          const firstPageIds = new Set(page.items.map((card) => card.id));
-          return [...page.items, ...current.filter((card) => !firstPageIds.has(card.id))];
-        });
-        setNextCursor((current) => current || page.nextCursor);
-        setLoadError(null);
-      })
-      .catch(() => {
-        // 后台刷新失败不打断当前列表，下一轮再试。
-      });
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') silentRefresh();
-    }, 30000);
-    const unsubscribe = subscribeWs((event) => {
-      if (event.type === 'errand.status' || event.type === 'notification.new') silentRefresh();
-    });
-    return () => {
-      window.clearInterval(timer);
-      unsubscribe();
-    };
-  }, [silentRefresh]);
-
-  const loadMore = async () => {
-    if (!nextCursor || loading || loadingMore) return;
-    const cursor = nextCursor;
-    const version = requestVersionRef.current;
-    setLoadingMore(true);
-    try {
-      const page = await api.listByCursor(1, cursor);
-      if (version !== requestVersionRef.current) return;
-      setCards((current) => {
-        const byId = new Map<string, ErrandCard>(current.map((card) => [card.id, card]));
-        page.items.forEach((card) => byId.set(card.id, card));
-        return [...byId.values()];
-      });
-      setNextCursor(page.nextCursor === cursor ? '' : page.nextCursor);
-      setLoadError(null);
-    } catch (e) {
-      if (version === requestVersionRef.current) {
-        setLoadError(e instanceof Error ? e.message : '网络错误');
+  const cards = useMemo<ErrandCard[]>(() => {
+    const seen = new Set<string>();
+    const merged: ErrandCard[] = [];
+    for (const page of listQuery.data?.pages ?? []) {
+      for (const card of page.items) {
+        if (seen.has(card.id)) continue;
+        seen.add(card.id);
+        merged.push(card);
       }
-    } finally {
-      if (version === requestVersionRef.current) setLoadingMore(false);
     }
-  };
+    return merged;
+  }, [listQuery.data]);
 
-  // 仲裁员不参与发布/抢单：发布入口隐藏（抢单按钮由后端 availableActions 决定）
-  const isArbitrator = getRole() === 'ARBITRATOR';
+  const loadError = listQuery.isError
+    ? listQuery.error instanceof Error
+      ? listQuery.error.message
+      : '网络错误'
+    : null;
+  const loading = listQuery.isLoading;
+  const loadingMore = listQuery.isFetchingNextPage;
+
   const availableCount = cards.filter((card) => card.availableActions.includes('GRAB')).length;
   const visibleCards = useMemo(() => {
     const keyword = query.trim().toLocaleLowerCase();
     return cards.filter((card) => {
       if (filter === 'available' && !card.availableActions.includes('GRAB')) return false;
-      return !keyword || `${card.title} ${card.type} ${card.id}`.toLocaleLowerCase().includes(keyword);
+      const buildings = `${card.pickupBuilding?.name ?? ''} ${card.deliveryBuilding?.name ?? ''}`;
+      return !keyword || `${card.title} ${card.type} ${card.id} ${buildings}`.toLocaleLowerCase().includes(keyword);
     });
   }, [cards, filter, query]);
+
+  const reload = () => {
+    void queryClient.invalidateQueries({ queryKey: ['errands'] });
+  };
+
+  const loadMore = () => {
+    if (listQuery.hasNextPage && !loadingMore) void listQuery.fetchNextPage();
+  };
 
   /** 并发抢单演示：登录两个已授权的跑腿身份，同时向 v2 抢单端点发请求 */
   const spikeGrab = async (errand: ErrandCard) => {
@@ -156,19 +92,12 @@ export default function Square() {
       for (let i = 0; i < users.length; i++) {
         credentials.push(await issueDemoCredentials(users[i], passwords[i]));
       }
-
-      // 对齐释放：所有请求同时发出；每个请求各自生成 requestId（同一请求重试才复用）
       const startedAt = performance.now();
       const results = await Promise.all(
         credentials.map(async (credential, index) => {
           const start = performance.now();
           try {
-            const http = await grabV2WithToken(
-              credential.token,
-              errandId,
-              expectedRound,
-              newGrabRequestId(),
-            );
+            const http = await grabV2WithToken(credential.token, errandId, expectedRound, newGrabRequestId());
             const code = http.result?.code ?? `HTTP_${http.httpStatus}`;
             return {
               label: `跑腿 ${users[index]}`,
@@ -188,7 +117,7 @@ export default function Square() {
       } else {
         showToast('error', `两人中有 ${winners} 人抢单成功，请查看演示结果与任务状态。`);
       }
-      load();
+      reload();
     } catch (error) {
       showToast('error', `并发演示失败：${error instanceof Error ? error.message : '网络错误'}`);
     } finally {
@@ -206,8 +135,9 @@ export default function Square() {
           <p>看看校园里正在等待帮忙的事，找到适合自己的任务。</p>
         </div>
         <div className="page-intro__actions">
-          <button type="button" className="btn btn-secondary" data-testid="square-refresh" onClick={load} disabled={loading || loadingMore}>
-            <UiIcon name="refresh" size={16} /> {loading ? '正在刷新…' : '刷新任务'}
+          <button type="button" className="btn btn-secondary" data-testid="square-refresh"
+            onClick={reload} disabled={listQuery.isFetching}>
+            <UiIcon name="refresh" size={16} /> {listQuery.isFetching ? '正在刷新…' : '刷新任务'}
           </button>
           {!isArbitrator && <a className="btn btn-primary" href="#/publish"><UiIcon name="plus" size={16} /> 发布任务</a>}
         </div>
@@ -273,7 +203,7 @@ export default function Square() {
           </div>
         </div>
         <p className="square-toolbar__hint">
-          搜索和筛选仅作用于已加载的任务{nextCursor ? '；可继续加载更多任务。' : '。'}
+          搜索和筛选仅作用于已加载的任务{listQuery.hasNextPage ? '；可继续加载更多任务。' : '。'}
         </p>
 
         {loading && cards.length === 0 ? (
@@ -282,7 +212,7 @@ export default function Square() {
           <div className="empty-state square-empty">
             <h3>暂时无法加载任务</h3>
             <p>请检查连接后重试。</p>
-            <button type="button" className="btn btn-secondary" onClick={load}>重新加载</button>
+            <button type="button" className="btn btn-secondary" onClick={reload}>重新加载</button>
           </div>
         ) : visibleCards.length === 0 ? (
           <div className="empty-state square-empty">
@@ -299,7 +229,7 @@ export default function Square() {
           <div className="card-grid square-grid" data-testid="square-list">
             {visibleCards.map((card) => (
               <div key={card.id} className="square-item">
-                <ErrandCardView card={card} onChanged={() => load()} />
+                <ErrandCardView card={card} onChanged={reload} />
                 {card.status === 'PUBLISHED' && (
                   <div className="race-demo">
                     <button type="button" className="race-demo__trigger"
@@ -323,7 +253,7 @@ export default function Square() {
                         </div>
                         <button type="button" className="btn btn-secondary race-demo__submit"
                           disabled={grabbing || !runner2001Password || !runner2002Password}
-                          onClick={() => spikeGrab(card)}>
+                          onClick={() => void spikeGrab(card)}>
                           {grabbing && targetRef.current === card.id ? '正在发起请求…' : '开始并发演示'}
                         </button>
                       </div>
@@ -334,10 +264,9 @@ export default function Square() {
             ))}
           </div>
         )}
-        {nextCursor && cards.length > 0 && (
+        {listQuery.hasNextPage && cards.length > 0 && (
           <div className="square-load-more">
-            <button type="button" className="btn btn-secondary" onClick={loadMore}
-              disabled={loading || loadingMore}>
+            <button type="button" className="btn btn-secondary" onClick={loadMore} disabled={loadingMore}>
               {loadingMore ? '正在加载…' : '加载更多任务'}
             </button>
           </div>

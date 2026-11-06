@@ -117,7 +117,7 @@ export PEERGRAB_TEST_DB_PASSWORD='<独立测试 MySQL 密码>'
 mvn -Dpeergrab.it=true test
 ```
 
-当前基线为 **350 项后端测试、0 失败、0 错误、0 跳过；其中 93 项集成测试真实执行（34 个 IT 报表文件）**（2026-10-28 同一条命令口径）。2026-11-04 在隔离 MySQL/Redis 上复验了 `PublishIdempotencyIT`（1/1）与 `SettleConcurrencyIT`（2/2），覆盖 12 并发同键发布、200 线程同单结算和 500 任务三层对账。测试数量以 [`tools/summarize_tests.py`](tools/summarize_tests.py) 汇总为唯一口径，CI backend job 输出该汇总并按 failures/errors/IT 未跳过门禁。
+当前基线为 **465 项后端测试、0 失败、0 错误、0 跳过；其中 42 个 IT 报表文件真实执行**（2026-11-06 企业化增强后同一口径；P13 旧口径 350 项/93 IT 已退役）。测试数量以 [`tools/summarize_tests.py`](tools/summarize_tests.py) 汇总为唯一口径，CI backend job 输出该汇总并按 failures/errors/IT 未跳过门禁。
 
 在可丢弃的本地演示库上可运行 `python3 bench/scripts/smoke_e2e.py --env-file docker/.env`；脚本验证发布、抢单、结算、退款、仲裁和通知，**会创建任务并改变演示账户余额**。只读资金不变式检查可执行：
 

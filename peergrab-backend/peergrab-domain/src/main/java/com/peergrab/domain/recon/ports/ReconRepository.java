@@ -21,6 +21,9 @@ public interface ReconRepository {
     /** L3：托管单与流水不闭环的任务 */
     List<EscrowDiff> findEscrowClosureDiffs();
 
+    /** L4：USER 账户 frozen 与 HELD 冻结记录金额之和不一致（提现冻结/解冻口径） */
+    List<HoldDiff> findHoldDiffs();
+
     /** 记录差异。同一天同一类型同一主体只记一次（唯一索引幂等） */
     void recordDiff(LocalDate date, String checkType, String subject,
                     Long expected, Long actual, String detail);
@@ -31,4 +34,6 @@ public interface ReconRepository {
                            long ledgerBalance, long accountVersion, long ledgerVersion) {}
 
     record EscrowDiff(long errandId, String escrowStatus, String reason) {}
+
+    record HoldDiff(long accountId, long ownerId, long frozenCents, long heldCents) {}
 }

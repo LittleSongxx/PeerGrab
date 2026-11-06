@@ -31,6 +31,7 @@ public class DataRetentionJob {
     private final int notificationDays;
     private final int syncDiffDays;
     private final int grabRequestDays;
+    private final int candidateCleanupDays;
 
     @Autowired
     public DataRetentionJob(JdbcTemplate jdbc,
@@ -42,7 +43,8 @@ public class DataRetentionJob {
                             @Value("${peergrab.retention.publish-request-days:7}") int publishRequestDays,
                             @Value("${peergrab.retention.notification-days:180}") int notificationDays,
                             @Value("${peergrab.retention.sync-diff-days:90}") int syncDiffDays,
-                            @Value("${peergrab.retention.grab-request-days:30}") int grabRequestDays) {
+                            @Value("${peergrab.retention.grab-request-days:30}") int grabRequestDays,
+                            @Value("${peergrab.retention.candidate-cleanup-days:7}") int candidateCleanupDays) {
         this.jdbc = jdbc;
         this.enabled = enabled;
         this.batchSize = Math.max(1, batchSize);
@@ -53,6 +55,7 @@ public class DataRetentionJob {
         this.notificationDays = Math.max(1, notificationDays);
         this.syncDiffDays = Math.max(1, syncDiffDays);
         this.grabRequestDays = Math.max(1, grabRequestDays);
+        this.candidateCleanupDays = Math.max(1, candidateCleanupDays);
     }
 
     @Scheduled(cron = "${peergrab.retention.cron:0 30 4 * * ?}", scheduler = "maintenanceTaskScheduler")
@@ -92,6 +95,20 @@ public class DataRetentionJob {
                    AND completed_at < DATE_SUB(NOW(3), INTERVAL ? DAY)
                  LIMIT ?
                 """, grabRequestDays);
+        // 候选队列持久化（V7）：终态行与长期失效的 CLAIMED 租约按保留期清理；
+        // OFFERED 行不删——它们仍可能被后续超时流转选中。
+        total += prune("candidate_offer(terminal)", """
+                DELETE FROM candidate_offer
+                 WHERE status IN ('ACKED', 'CANCELLED', 'EXPIRED')
+                   AND updated_at < DATE_SUB(NOW(3), INTERVAL ? DAY)
+                 LIMIT ?
+                """, candidateCleanupDays);
+        total += prune("candidate_offer(stale-claim)", """
+                DELETE FROM candidate_offer
+                 WHERE status = 'CLAIMED' AND lease_until IS NOT NULL
+                   AND lease_until < DATE_SUB(NOW(3), INTERVAL ? DAY)
+                 LIMIT ?
+                """, candidateCleanupDays);
         if (total > 0) log.info("数据保留清理完成 removed={}", total);
     }
 

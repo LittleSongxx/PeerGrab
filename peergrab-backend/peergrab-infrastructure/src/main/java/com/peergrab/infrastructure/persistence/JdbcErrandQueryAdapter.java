@@ -3,7 +3,6 @@ package com.peergrab.infrastructure.persistence;
 import com.peergrab.domain.errand.model.Errand;
 import com.peergrab.domain.errand.ports.ErrandQueryPort;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
@@ -12,20 +11,7 @@ import java.util.List;
 @Repository
 public class JdbcErrandQueryAdapter implements ErrandQueryPort {
 
-    /** 读模型的字段映射与写仓储共用一套 rehydrate 逻辑，避免两边漂移 */
-    private static final RowMapper<Errand> MAPPER = (rs, n) -> Errand.rehydrate(
-            rs.getLong("id"), rs.getLong("campus_id"), rs.getLong("publisher_id"),
-            com.peergrab.domain.errand.model.ErrandType.valueOf(rs.getString("type")),
-            rs.getString("title"),
-            com.peergrab.shared.Money.ofCents(rs.getLong("reward_amount")),
-            rs.getInt("slot_total"),
-            rs.getObject("grabber_id") == null ? null : rs.getLong("grabber_id"),
-            com.peergrab.domain.errand.model.ErrandStatus.valueOf(rs.getString("status")),
-            rs.getInt("slot_taken"), rs.getInt("round"), rs.getLong("version"),
-            rs.getTimestamp("locked_at") == null ? null : rs.getTimestamp("locked_at").toInstant(),
-            rs.getTimestamp("delivered_at") == null ? null : rs.getTimestamp("delivered_at").toInstant(),
-            null, null, rs.getInt("transfer_count"));
-
+    /** 读模型的字段映射与写仓储共用一套逻辑，避免两边漂移（含 V5 位置/报价列）。 */
     private final JdbcTemplate jdbc;
 
     public JdbcErrandQueryAdapter(JdbcTemplate jdbc) {
@@ -39,7 +25,7 @@ public class JdbcErrandQueryAdapter implements ErrandQueryPort {
                  WHERE campus_id = ? AND status = ?
                  ORDER BY created_at DESC
                  LIMIT ? OFFSET ?
-                """, MAPPER, campusId, status, size, (long) page * size);
+                """, ErrandRowMapper.INSTANCE, campusId, status, size, (long) page * size);
     }
 
     @Override
@@ -50,7 +36,7 @@ public class JdbcErrandQueryAdapter implements ErrandQueryPort {
                      WHERE campus_id = ? AND status = ?
                      ORDER BY created_at DESC, id DESC
                      LIMIT ?
-                    """, (rs, n) -> new CursorItem(MAPPER.mapRow(rs, n),
+                    """, (rs, n) -> new CursorItem(ErrandRowMapper.INSTANCE.mapRow(rs, n),
                             rs.getTimestamp("created_at").toInstant()),
                     campusId, status, size);
         }
@@ -60,7 +46,7 @@ public class JdbcErrandQueryAdapter implements ErrandQueryPort {
                    AND (created_at < ? OR (created_at = ? AND id < ?))
                  ORDER BY created_at DESC, id DESC
                  LIMIT ?
-                """, (rs, n) -> new CursorItem(MAPPER.mapRow(rs, n),
+                """, (rs, n) -> new CursorItem(ErrandRowMapper.INSTANCE.mapRow(rs, n),
                         rs.getTimestamp("created_at").toInstant()),
                 campusId, status,
                 java.sql.Timestamp.from(beforeCreatedAt), java.sql.Timestamp.from(beforeCreatedAt),
@@ -74,7 +60,7 @@ public class JdbcErrandQueryAdapter implements ErrandQueryPort {
                  WHERE publisher_id = ?
                  ORDER BY created_at DESC
                  LIMIT ? OFFSET ?
-                """, MAPPER, publisherId, size, (long) page * size);
+                """, ErrandRowMapper.INSTANCE, publisherId, size, (long) page * size);
     }
 
     @Override
@@ -85,7 +71,7 @@ public class JdbcErrandQueryAdapter implements ErrandQueryPort {
                  WHERE e.grabber_id = ?
                  ORDER BY e.created_at DESC
                  LIMIT ? OFFSET ?
-                """, MAPPER, runnerId, size, (long) page * size);
+                """, ErrandRowMapper.INSTANCE, runnerId, size, (long) page * size);
     }
 
     @Override

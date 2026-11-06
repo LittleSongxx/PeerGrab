@@ -153,6 +153,44 @@ public class JdbcWalletRepository implements WalletRepository {
                 """, amount.cents(), accountId);
     }
 
+    /**
+     * 冻结：available -> frozen，总额不变；不推进 version。
+     *
+     * <p>version 只随"总额变化的记账动作"推进（casDebit/casCredit/casSettleHold），
+     * 这样"最新流水 balance_after == available+frozen"的 USER_SNAPSHOT 对账口径
+     * 在冻结期间仍然成立；frozen 与 wallet_hold 的对应关系由 HOLD_SNAPSHOT 校验。</p>
+     */
+    @Override
+    public int casFreeze(long accountId, Money amount) {
+        return jdbc.update("""
+                UPDATE wallet_account
+                   SET available = available - ?, frozen = frozen + ?
+                 WHERE id = ? AND available >= ?
+                """, amount.cents(), amount.cents(), accountId, amount.cents());
+    }
+
+    /** 解冻：frozen -> available；总额与 version 都不变（提现被拒/超时取消）。 */
+    @Override
+    public int casUnfreeze(long accountId, Money amount) {
+        return jdbc.update("""
+                UPDATE wallet_account
+                   SET available = available + ?, frozen = frozen - ?
+                 WHERE id = ? AND frozen >= ?
+                """, amount.cents(), amount.cents(), accountId, amount.cents());
+    }
+
+    /**
+     * 提现放款：frozen 减少、总额减少、version+1；与平台户 casCredit、两腿流水同事务。
+     */
+    @Override
+    public int casSettleHold(long accountId, Money amount) {
+        return jdbc.update("""
+                UPDATE wallet_account
+                   SET frozen = frozen - ?, version = version + 1
+                 WHERE id = ? AND frozen >= ?
+                """, amount.cents(), accountId, amount.cents());
+    }
+
     @Override
     public void applyAccountUpdates(List<WalletRepository.AccountUpdate> updates) {
         if (updates == null || updates.isEmpty()) return;

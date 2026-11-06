@@ -14,7 +14,11 @@ public enum CreditEventType {
 
     SETTLE(+2, "完成结算"),
     GRAB_TIMEOUT_REVERT(-5, "抢中后超时未确认"),
-    DISPUTE_LOSE(-8, "争议败诉");
+    DISPUTE_LOSE(-8, "争议败诉"),
+    /** 收到好评（评分 >= good-threshold），事件 delta 可由配置覆盖。 */
+    REVIEW_GOOD(+1, "收到好评"),
+    /** 收到差评（评分 <= bad-threshold），事件 delta 可由配置覆盖。 */
+    REVIEW_BAD(-2, "收到差评");
 
     private final int delta;
     private final String description;

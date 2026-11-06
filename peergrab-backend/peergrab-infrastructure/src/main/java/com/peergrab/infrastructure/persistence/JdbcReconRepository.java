@@ -114,6 +114,26 @@ public class JdbcReconRepository implements ReconRepository {
                         rs.getLong("errand_id"), rs.getString(2), rs.getString(3)));
     }
 
+    /**
+     * L4：冻结口径校验。提现走"冻结"而不是"转移"：冻结/解冻不写流水、账户总额不变，
+     * 所以余额快照仍由 USER_SNAPSHOT（总额 == 最新流水 balance_after）校验；
+     * frozen 与 wallet_hold 的对应关系单独在这里兜底，防止漏解冻/重复解冻造成冻结金额脱节。
+     */
+    @Override
+    public List<HoldDiff> findHoldDiffs() {
+        return jdbc.query("""
+                SELECT a.id, a.owner_id, a.frozen,
+                       COALESCE((SELECT SUM(h.amount_cents) FROM wallet_hold h
+                                  WHERE h.user_id = a.owner_id AND h.status = 'HELD'), 0) AS held_cents
+                  FROM wallet_account a
+                 WHERE a.owner_type = 'USER'
+                   AND a.frozen <> COALESCE((SELECT SUM(h.amount_cents) FROM wallet_hold h
+                                              WHERE h.user_id = a.owner_id AND h.status = 'HELD'), 0)
+                """, (rs, n) -> new HoldDiff(
+                        rs.getLong("id"), rs.getLong("owner_id"),
+                        rs.getLong("frozen"), rs.getLong("held_cents")));
+    }
+
     @Override
     public void recordDiff(LocalDate date, String checkType, String subject,
                            Long expected, Long actual, String detail) {

@@ -12,6 +12,7 @@ import com.peergrab.domain.wallet.model.EscrowOrder;
 import com.peergrab.domain.wallet.model.LedgerEntry;
 import com.peergrab.domain.wallet.model.WalletAccount;
 import com.peergrab.domain.wallet.ports.WalletRepository;
+import com.peergrab.application.usecase.pricing.QuoteErrandUseCase;
 import com.peergrab.application.usecase.security.ActorRolePolicy;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
@@ -40,6 +41,11 @@ import java.util.UUID;
  *
  * 事务边界画在应用层而不是领域层：领域对象只负责业务规则，
  * 不知道"事务"这个技术概念的存在。
+ *
+ * 金额来源分两条路（P5）：
+ *   - 带取送楼栋：服务端报价 {@link QuoteErrandUseCase} 是唯一金额来源，
+ *     客户端传的 rewardCents 被忽略（防止改价）；
+ *   - 不带楼栋（legacy）：沿用客户端 rewardCents，兼容历史调用与老前端。
  */
 @Service
 public class PublishErrandUseCase {
@@ -55,6 +61,7 @@ public class PublishErrandUseCase {
     private final SnowflakeIdGenerator idGenerator;
     private final ErrandCachePort cache;
     private final CacheEvictSupport cacheEvict;
+    private final QuoteErrandUseCase quoteUseCase;
     private final ActorRolePolicy rolePolicy;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -65,6 +72,7 @@ public class PublishErrandUseCase {
                                 SnowflakeIdGenerator idGenerator,
                                 ErrandCachePort cache,
                                 CacheEvictSupport cacheEvict,
+                                QuoteErrandUseCase quoteUseCase,
                                 ActorRolePolicy rolePolicy) {
         this.errandRepository = errandRepository;
         this.publishRequests = publishRequests;
@@ -73,32 +81,43 @@ public class PublishErrandUseCase {
         this.idGenerator = idGenerator;
         this.cache = cache;
         this.cacheEvict = cacheEvict;
+        this.quoteUseCase = quoteUseCase;
         this.rolePolicy = rolePolicy;
     }
 
-    /** 单测便捷构造：默认仲裁员 ID 与演示环境一致。 */
-    PublishErrandUseCase(ErrandRepository errandRepository,
-                         PublishRequestRepository publishRequests,
-                         WalletRepository walletRepository,
-                         GrabSlotPort grabSlotPort,
-                         SnowflakeIdGenerator idGenerator,
-                         ErrandCachePort cache,
-                         CacheEvictSupport cacheEvict) {
-        this(errandRepository, publishRequests, walletRepository, grabSlotPort, idGenerator,
-                cache, cacheEvict, new ActorRolePolicy(9001L));
-    }
-
     public record Command(long campusId, long publisherId, ErrandType type,
-                          String title, long rewardCents, int slotTotal, String requestId) {
+                          String title, long rewardCents, int slotTotal, String requestId,
+                          Long pickupBuildingId, Long deliveryBuildingId,
+                          Integer pickupFloor, Integer deliveryFloor) {
+
         /** Existing in-process callers without a key keep their non-retryable behavior. */
         public Command(long campusId, long publisherId, ErrandType type,
                        String title, long rewardCents, int slotTotal) {
             this(campusId, publisherId, type, title, rewardCents, slotTotal,
-                    UUID.randomUUID().toString());
+                    UUID.randomUUID().toString(), null, null, null, null);
+        }
+
+        /** Legacy 发布（无取送楼栋）保持原构造语义。 */
+        public Command(long campusId, long publisherId, ErrandType type,
+                       String title, long rewardCents, int slotTotal, String requestId) {
+            this(campusId, publisherId, type, title, rewardCents, slotTotal, requestId,
+                    null, null, null, null);
+        }
+
+        /** 任一位置字段出现就走服务端报价路径。 */
+        public boolean hasLocation() {
+            return pickupBuildingId != null || deliveryBuildingId != null
+                    || pickupFloor != null || deliveryFloor != null;
         }
     }
 
-    public record Result(long errandId, ErrandStatus status, long frozenCents) {}
+    /** quote 为 null 表示 legacy 发布（无楼栋），presentation 按 null 省略报价展示。 */
+    public record Result(long errandId, ErrandStatus status, long frozenCents,
+                         QuoteErrandUseCase.Quoted quote) {
+        public Result(long errandId, ErrandStatus status, long frozenCents) {
+            this(errandId, status, frozenCents, null);
+        }
+    }
 
     /**
      * rollbackFor 必须显式写 Exception.class：
@@ -116,11 +135,30 @@ public class PublishErrandUseCase {
         rolePolicy.requireTradable(cmd.publisherId());
         if (cmd.campusId() <= 0 || cmd.publisherId() <= 0 || cmd.type() == null
                 || cmd.title() == null || cmd.title().isBlank()
-                || cmd.title().length() > 64 || cmd.rewardCents() <= 0
+                || cmd.title().length() > 64
                 || !validRequestId(cmd.requestId())) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "invalid errand details");
         }
-        Money reward = Money.ofCents(cmd.rewardCents());
+        boolean hasLocation = cmd.hasLocation();
+        if (hasLocation && (cmd.pickupBuildingId() == null || cmd.deliveryBuildingId() == null)) {
+            // 半套位置无法报价：明确要求服务端报价，而不是悄悄退回客户端金额。
+            throw new BizException(ErrorCode.QUOTE_REQUIRED, "取件楼栋与送达楼栋必须同时提供");
+        }
+        if (!hasLocation && cmd.rewardCents() <= 0) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "rewardCents must be positive");
+        }
+
+        // 报价先于 claim：楼栋/规则非法时快速失败，不留下幂等登记行。
+        QuoteErrandUseCase.Quoted quoted = hasLocation
+                ? quoteUseCase.quote(new QuoteErrandUseCase.Command(
+                        cmd.campusId(), cmd.type(), cmd.pickupBuildingId(),
+                        cmd.deliveryBuildingId(), cmd.pickupFloor(), cmd.deliveryFloor()))
+                : null;
+        // 带楼栋时唯一金额来源是服务端报价；legacy 才信任 rewardCents。
+        Money reward = quoted == null
+                ? Money.ofCents(cmd.rewardCents())
+                : Money.ofCents(quoted.quote().feeCents());
+
         String payloadHash = payloadHash(cmd);
         PublishRequestRepository.Claim claim = publishRequests.claimAndLock(
                 cmd.publisherId(), cmd.requestId(), payloadHash);
@@ -130,9 +168,12 @@ public class PublishErrandUseCase {
         }
         if (claim.errandId() != null) {
             // 幂等重放必须返回任务当前真实状态，否则任务已结算/取消时前端仍显示可取消的 PUBLISHED。
-            ErrandStatus current = errandRepository.findById(claim.errandId())
-                    .map(Errand::status).orElse(ErrandStatus.PUBLISHED);
-            return new Result(claim.errandId(), current, reward.cents());
+            Errand current = errandRepository.findById(claim.errandId()).orElse(null);
+            ErrandStatus currentStatus = current == null
+                    ? ErrandStatus.PUBLISHED : current.status();
+            long frozenCents = current == null ? reward.cents() : current.reward().cents();
+            return new Result(claim.errandId(), currentStatus, frozenCents,
+                    replayQuote(current));
         }
 
         // The claim's unique key and row lock are acquired before any wallet row.
@@ -161,8 +202,15 @@ public class PublishErrandUseCase {
 
         // 4. 任务落库并发布。先 DRAFT 再 CAS 到 PUBLISHED，
         //    这样状态机的 DRAFT -> PUBLISHED 流转在数据库里也有真实痕迹
-        Errand errand = Errand.draft(errandId, cmd.campusId(), cmd.publisherId(),
-                cmd.type(), cmd.title(), reward, cmd.slotTotal());
+        Errand errand = quoted == null
+                ? Errand.draft(errandId, cmd.campusId(), cmd.publisherId(),
+                        cmd.type(), cmd.title(), reward, cmd.slotTotal())
+                : Errand.draft(errandId, cmd.campusId(), cmd.publisherId(),
+                        cmd.type(), cmd.title(), reward, cmd.slotTotal(),
+                        quoted.quote().pickupBuildingId(), quoted.quote().deliveryBuildingId(),
+                        quoted.quote().pickupFloor(), quoted.quote().deliveryFloor(),
+                        quoted.quote().distanceMeters(), quoted.quote().pricingRuleId(),
+                        quoted.quote().feeCents());
         errandRepository.insert(errand);
 
         long versionBeforePublish = errand.version();
@@ -211,7 +259,26 @@ public class PublishErrandUseCase {
         // A previous read could have cached this new ID as absent.
         cacheEvict.evictAfterCommit(errandId);
 
-        return new Result(errandId, ErrandStatus.PUBLISHED, reward.cents());
+        return new Result(errandId, ErrandStatus.PUBLISHED, reward.cents(), quoted);
+    }
+
+    /**
+     * 幂等重放时按任务上持久化的位置快照重建报价（楼栋/规则若已停用则返回 null，
+     * 不影响重放本身成功——回复里的金额以任务快照为准）。
+     */
+    private QuoteErrandUseCase.Quoted replayQuote(Errand errand) {
+        if (errand == null || !errand.hasLocation()) {
+            return null;
+        }
+        try {
+            return quoteUseCase.quote(new QuoteErrandUseCase.Command(
+                    errand.campusId(), errand.type(),
+                    errand.pickupBuildingId(), errand.deliveryBuildingId(),
+                    errand.pickupFloor(), errand.deliveryFloor()));
+        } catch (RuntimeException e) {
+            log.warn("幂等重放无法重建报价（按任务快照金额返回）errandId={}", errand.id(), e);
+            return null;
+        }
     }
 
     /**
@@ -238,15 +305,33 @@ public class PublishErrandUseCase {
         log.warn("published task committed but Bloom registration deferred after retries errandId={}", errandId);
     }
 
+    /**
+     * 幂等指纹：legacy 路径保持历史拼接顺序（rewardCents 参与），
+     * 报价路径不包含被忽略的客户端金额，只包含服务端会真正使用的取送信息。
+     */
     static String payloadHash(Command cmd) {
         try {
             MessageDigest sha = MessageDigest.getInstance("SHA-256");
-            String canonical = cmd.campusId() + "\u0000" + cmd.type().name() + "\u0000"
-                    + cmd.rewardCents() + "\u0000" + cmd.slotTotal() + "\u0000" + cmd.title();
+            String canonical;
+            if (cmd.hasLocation()) {
+                canonical = cmd.campusId() + "\u0000" + cmd.type().name() + "\u0000QUOTE\u0000"
+                        + cmd.slotTotal() + "\u0000" + cmd.title()
+                        + "\u0000" + cmd.pickupBuildingId()
+                        + "\u0000" + cmd.deliveryBuildingId()
+                        + "\u0000" + floorOrDefault(cmd.pickupFloor())
+                        + "\u0000" + floorOrDefault(cmd.deliveryFloor());
+            } else {
+                canonical = cmd.campusId() + "\u0000" + cmd.type().name() + "\u0000"
+                        + cmd.rewardCents() + "\u0000" + cmd.slotTotal() + "\u0000" + cmd.title();
+            }
             return HexFormat.of().formatHex(sha.digest(canonical.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException("SHA-256 unavailable", impossible);
         }
+    }
+
+    private static int floorOrDefault(Integer floor) {
+        return floor == null ? 1 : floor;
     }
 
     private static boolean validRequestId(String requestId) {

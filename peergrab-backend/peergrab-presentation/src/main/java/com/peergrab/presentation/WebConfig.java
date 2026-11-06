@@ -34,7 +34,7 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/api/**")
                 // 登出用自身携带的 access 或 refresh 凭据鉴权，以便 access 过期后吊销 refresh。
-                .excludePathPatterns("/api/auth/login", "/api/auth/refresh", "/api/auth/logout", "/api/health");
+                .excludePathPatterns("/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/logout", "/api/health");
     }
 
     @Override

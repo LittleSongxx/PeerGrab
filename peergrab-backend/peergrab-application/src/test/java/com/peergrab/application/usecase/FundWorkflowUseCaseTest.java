@@ -398,6 +398,8 @@ class FundWorkflowUseCaseTest {
                     AccountType.ESCROW, 1_000);
             case COMMISSION -> account(commissionAccountId(ref.ownerId()), ref.ownerId(),
                     AccountType.COMMISSION, 0);
+            // Phase 6 新增的平台运营户（V6 seed id=1000）：资金工作流测试不直接使用它。
+            case PLATFORM -> account(1000L, ref.ownerId(), AccountType.PLATFORM, 0);
             case USER -> {
                 if (ref.ownerId() == PUBLISHER) {
                     yield account(PUBLISHER_ACCOUNT, PUBLISHER, AccountType.USER, 0);

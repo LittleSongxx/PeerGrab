@@ -87,3 +87,6 @@ volumes:
   peergrab-rmq-broker-store:
     labels:
       org.peergrab.bench.disposable: "true"
+  peergrab-files:
+    labels:
+      org.peergrab.bench.disposable: "true"

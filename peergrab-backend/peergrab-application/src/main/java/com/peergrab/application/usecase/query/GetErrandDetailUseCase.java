@@ -32,10 +32,13 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * ── 为什么逻辑过期时"返回旧值"而不是"阻塞等重建" ──
  * 热点任务缓存到期瞬间会有几百个并发读。阻塞等待会把这几百个线程挂在锁上，
- * 等于把缓存击穿转化成了线程池耗尽。返回旧值的陈旧时间受物理 TTL 和重建成败约束，
+ * 等于把缓存击穿转化成了线程池耗尽。返回旧值的陈旧时间受物理 TTL 和重建成败约束；
  * 重建持续失败时可能达到分钟级；名额判定与抢单裁决不读这个展示缓存。
  *
- * dbLoadCount 用于测试断言"回源恰好几次"，生产环境也可作为指标暴露。
+ * ── 位置/报价字段 ──
+ * 详情 JSON 只放身份无关字段（含取送楼栋 id/楼层/距离/报价），
+ * 楼栋名称与 myReview/hasReviewed 由 presentation 按请求者/当前配置补充，
+ * 因此不会被缓存串号或楼栋改名污染。
  */
 @Service
 public class GetErrandDetailUseCase {
@@ -255,7 +258,9 @@ public class GetErrandDetailUseCase {
         Detail detail = new Detail(String.valueOf(e.id()), e.title() == null ? "" : e.title(),
                 e.status().name(), e.type().name(), e.reward().cents(), e.slotTotal(),
                 e.slotTaken(), String.valueOf(e.publisherId()),
-                String.valueOf(e.grabberId() == null ? -1L : e.grabberId()), e.round(), e.version());
+                String.valueOf(e.grabberId() == null ? -1L : e.grabberId()), e.round(), e.version(),
+                e.pickupBuildingId(), e.deliveryBuildingId(), e.pickupFloor(), e.deliveryFloor(),
+                e.distanceMeters(), e.quotedFeeCents(), e.pricingRuleId());
         try {
             return JSON.writeValueAsString(detail);
         } catch (JsonProcessingException ex) {
@@ -265,7 +270,10 @@ public class GetErrandDetailUseCase {
 
     private record Detail(String id, String title, String status, String type,
                           long rewardCents, int slotTotal, int slotTaken, String publisherId,
-                          String grabberId, int round, long version) {}
+                          String grabberId, int round, long version,
+                          Long pickupBuildingId, Long deliveryBuildingId,
+                          Integer pickupFloor, Integer deliveryFloor,
+                          Integer distanceMeters, Long quotedFeeCents, Long pricingRuleId) {}
 
     public long dbLoadCount() { return dbLoadCount.get(); }
     public long cacheHitCount() { return cacheHitCount.get(); }

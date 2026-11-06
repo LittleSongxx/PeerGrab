@@ -17,7 +17,7 @@ import com.peergrab.shared.ErrorCode;
 import com.peergrab.shared.SnowflakeIdGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import com.peergrab.application.usecase.security.ActorRolePolicy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -44,8 +44,9 @@ public class RefundErrandUseCase {
     private final TransactionTemplate transactionTemplate;
     private final RealtimeNotifier notifier;
     private final CreditRepository creditRepository;
-    private final long arbitratorId;
+    private final ActorRolePolicy rolePolicy;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public RefundErrandUseCase(ErrandRepository errandRepository,
                                WalletRepository walletRepository,
                                FundAuditPort auditPort,
@@ -55,7 +56,7 @@ public class RefundErrandUseCase {
                                TransactionTemplate transactionTemplate,
                                RealtimeNotifier notifier,
                                CreditRepository creditRepository,
-                               @Value("${peergrab.auth.arbitrator-id:9001}") long arbitratorId) {
+                               ActorRolePolicy rolePolicy) {
         this.errandRepository = errandRepository;
         this.walletRepository = walletRepository;
         this.auditPort = auditPort;
@@ -65,7 +66,26 @@ public class RefundErrandUseCase {
         this.transactionTemplate = transactionTemplate;
         this.notifier = notifier;
         this.creditRepository = creditRepository;
-        this.arbitratorId = arbitratorId;
+        this.rolePolicy = rolePolicy;
+    }
+
+    /**
+     * @deprecated 旧单测兼容构造：固定仲裁员 id。生产请用 Spring 注入的 ActorRolePolicy。
+     */
+    @Deprecated
+    public RefundErrandUseCase(ErrandRepository errandRepository,
+                               WalletRepository walletRepository,
+                               FundAuditPort auditPort,
+                               FundEventPort fundEventPort,
+                               SnowflakeIdGenerator idGenerator,
+                               CacheEvictSupport cacheEvict,
+                               TransactionTemplate transactionTemplate,
+                               RealtimeNotifier notifier,
+                               CreditRepository creditRepository,
+                               long arbitratorId) {
+        this(errandRepository, walletRepository, auditPort, fundEventPort, idGenerator,
+                cacheEvict, transactionTemplate, notifier, creditRepository,
+                new ActorRolePolicy(arbitratorId));
     }
 
     public enum Result { REFUNDED, ALREADY_REFUNDED, CONFLICT }
@@ -86,9 +106,7 @@ public class RefundErrandUseCase {
 
     /** 仲裁支持发单人 */
     public Result arbitrateRefund(long errandId, long operatorId) {
-        if (operatorId != arbitratorId) {
-            throw new BizException(ErrorCode.UNAUTHORIZED, "仲裁员身份不匹配 actor=" + operatorId);
-        }
+        rolePolicy.requireArbitrator(operatorId);
         Errand errand = errandRepository.findById(errandId)
                 .orElseThrow(() -> new BizException(ErrorCode.ERRAND_NOT_FOUND, "id=" + errandId));
         if (errand.publisherId() == operatorId

@@ -27,6 +27,7 @@ PASSWORDS = {
     2001: os.environ.get("PEERGRAB_LIVE_PASSWORD_2001", "demo2001"),
     2002: os.environ.get("PEERGRAB_LIVE_PASSWORD_2002", "demo2002"),
     9001: os.environ.get("PEERGRAB_LIVE_PASSWORD_9001", "demo9001"),
+    9002: os.environ.get("PEERGRAB_LIVE_PASSWORD_9002", "demo9002"),
 }
 
 RESULTS = []

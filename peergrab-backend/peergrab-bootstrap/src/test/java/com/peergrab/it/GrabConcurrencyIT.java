@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.*;
  *   INV-3 重复请求只生效一次（幂等）
  *   INV-4 抢单失败者进候选队列
  */
-@SpringBootTest(properties = {"peergrab.credit.max-ongoing=10000"})
+@SpringBootTest(properties = {"peergrab.credit.max-ongoing=10000", "peergrab.candidate.store=redis"})
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class GrabConcurrencyIT {
 

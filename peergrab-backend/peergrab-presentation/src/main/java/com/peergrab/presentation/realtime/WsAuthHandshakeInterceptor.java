@@ -1,6 +1,7 @@
 package com.peergrab.presentation.realtime;
 
 import com.peergrab.domain.auth.ports.AuthPort;
+import com.peergrab.domain.identity.ports.UserDirectoryPort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
@@ -24,9 +25,18 @@ import java.util.Optional;
 public class WsAuthHandshakeInterceptor implements HandshakeInterceptor {
 
     private final AuthPort authPort;
+    private final UserDirectoryPort directory;
 
-    public WsAuthHandshakeInterceptor(AuthPort authPort) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public WsAuthHandshakeInterceptor(AuthPort authPort, UserDirectoryPort directory) {
         this.authPort = authPort;
+        this.directory = directory;
+    }
+
+    /** 单测便捷构造：不校验账号禁用状态。 */
+    WsAuthHandshakeInterceptor(AuthPort authPort) {
+        this.authPort = authPort;
+        this.directory = null;
     }
 
     @Override
@@ -36,6 +46,10 @@ public class WsAuthHandshakeInterceptor implements HandshakeInterceptor {
             String token = servletRequest.getServletRequest().getParameter("token");
             Optional<Long> userId = authPort.resolve(token);
             if (userId.isPresent()) {
+                if (directory != null && directory.findById(userId.get())
+                        .map(profile -> !profile.active()).orElse(false)) {
+                    return false; // 已禁用账号不允许建立长连接
+                }
                 attributes.put(WsHandler.ATTR_USER_ID, userId.get());
                 attributes.put(WsHandler.ATTR_TOKEN, token);
                 return true;

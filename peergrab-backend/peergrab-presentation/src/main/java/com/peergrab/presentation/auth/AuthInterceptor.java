@@ -1,44 +1,58 @@
 package com.peergrab.presentation.auth;
 
 import com.peergrab.domain.auth.ports.AuthPort;
+import com.peergrab.domain.identity.model.Role;
+import com.peergrab.domain.identity.model.UserProfile;
+import com.peergrab.domain.identity.ports.UserDirectoryPort;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
+import java.io.IOException;
 import java.util.Optional;
+import java.util.Set;
 
 /**
- * 认证拦截器：解析 Bearer token 得到当前用户。
+ * 认证拦截器：解析 Bearer token 得到当前用户，并补齐账号状态与角色。
  *
- * 后门开关 peergrab.auth.allow-header-identity：
- *   - 默认 false：只认 token，X-User-Id 无效
- *   - test profile 与集成测试设为 true：保留 X-User-Id 直传，
- *     否则 P1 的 SpikeLoadClient 压测（2000 并发 × 每人先登录一次）会被登录流程拖垮。
+ * <p>身份 id 来自 AuthPort（Session / JWT）；状态与角色来自 user_directory。
+ * 目录实现自带 1s 本地缓存（peergrab.auth.actor-cache-ms），所以每请求的
+ * “禁用/改角色”最坏延迟 1 秒，换取鉴权链路不查库。</p>
  *
- * 这个开关必须只出现在非生产配置里——谁把它开进生产，
- * 等于任何人带个 Header 就能冒充任何人。
+ * <p>后门开关 peergrab.auth.allow-header-identity：默认 false；
+ * 测试/压测 profile 设为 true 时允许 X-User-Id 直传，未知 id 按 USER 处理。</p>
  */
 @Component
 public class AuthInterceptor implements HandlerInterceptor {
 
     private final AuthPort authPort;
+    private final UserDirectoryPort directory;
     private final boolean allowHeaderIdentity;
     private final Timer acceptedResolve;
     private final Timer rejectedResolve;
     private final Timer failedResolve;
 
+    @Autowired
     public AuthInterceptor(AuthPort authPort,
+                           UserDirectoryPort directory,
                            @Value("${peergrab.auth.allow-header-identity:false}") boolean allowHeaderIdentity,
                            MeterRegistry registry) {
         this.authPort = authPort;
+        this.directory = directory;
         this.allowHeaderIdentity = allowHeaderIdentity;
         this.acceptedResolve = resolveTimer(registry, "accepted");
         this.rejectedResolve = resolveTimer(registry, "rejected");
         this.failedResolve = resolveTimer(registry, "error");
+    }
+
+    /** 单测便捷构造：不查用户目录，解析出的 id 一律视为 ACTIVE USER。 */
+    AuthInterceptor(AuthPort authPort, boolean allowHeaderIdentity, MeterRegistry registry) {
+        this(authPort, null, allowHeaderIdentity, registry);
     }
 
     private static Timer resolveTimer(MeterRegistry registry, String outcome) {
@@ -85,7 +99,30 @@ public class AuthInterceptor implements HandlerInterceptor {
             resp.setStatus(401);
             return false;
         }
+
+        UserProfile profile = directory == null ? null : directory.findById(userId).orElse(null);
+        if (profile != null && !profile.active()) {
+            rejectDisabled(resp);
+            return false;
+        }
+        Set<Role> roles = profile == null || directory == null
+                ? Set.of(Role.USER) : directory.rolesOf(userId);
+        if (roles == null || roles.isEmpty()) {
+            roles = Set.of(Role.USER);
+        }
+
         req.setAttribute(CurrentUser.ATTR, userId);
+        req.setAttribute(CurrentUser.ATTR_ROLES, roles);
         return true;
+    }
+
+    private static void rejectDisabled(HttpServletResponse resp) {
+        resp.setStatus(403);
+        resp.setContentType("application/json;charset=UTF-8");
+        try {
+            resp.getWriter().write("{\"code\":\"USER_DISABLED\",\"message\":\"账号已被禁用\",\"data\":null}");
+        } catch (IOException ignored) {
+            // 响应流已关闭时只保留状态码。
+        }
     }
 }

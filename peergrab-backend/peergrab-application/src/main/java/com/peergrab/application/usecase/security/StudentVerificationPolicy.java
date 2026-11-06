@@ -1,0 +1,60 @@
+package com.peergrab.application.usecase.security;
+
+import com.peergrab.domain.identity.ports.StudentVerificationPort;
+import com.peergrab.domain.identity.ports.UserDirectoryPort;
+import com.peergrab.shared.BizException;
+import com.peergrab.shared.ErrorCode;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+/**
+ * 抢单资格里的“学生认证”阀门。
+ *
+ * <p>规则：peergrab.identity.verification.require-approved-runner=true 时，
+ * 只有 APPROVED 的用户可以抢单。为了兼容历史/压测合成身份（X-User-Id 后门、
+ * 压测客户端临时 runnerId），目录中不存在的用户按历史身份放行；真实注册用户
+ * 一定在 app_user 中，因此生产链路的校验是完整的。</p>
+ */
+@Component
+public class StudentVerificationPolicy {
+
+    private final boolean requireApproved;
+    private final UserDirectoryPort directory;
+    private final StudentVerificationPort verifications;
+
+    @Autowired
+    public StudentVerificationPolicy(
+            @Value("${peergrab.identity.verification.require-approved-runner:true}") boolean requireApproved,
+            UserDirectoryPort directory,
+            StudentVerificationPort verifications) {
+        this.requireApproved = requireApproved;
+        this.directory = directory;
+        this.verifications = verifications;
+    }
+
+    /** 单测便捷构造：显式指定开关。 */
+    public StudentVerificationPolicy(boolean requireApproved) {
+        this(requireApproved, null, null);
+    }
+
+    public static StudentVerificationPolicy allowAll() {
+        return new StudentVerificationPolicy(false, null, null);
+    }
+
+    public boolean isEligible(long runnerId) {
+        if (!requireApproved || directory == null || verifications == null) {
+            return true;
+        }
+        if (!directory.exists(runnerId)) {
+            return true;
+        }
+        return verifications.isApproved(runnerId);
+    }
+
+    public void requireEligible(long runnerId) {
+        if (!isEligible(runnerId)) {
+            throw new BizException(ErrorCode.STUDENT_NOT_VERIFIED, "runnerId=" + runnerId);
+        }
+    }
+}

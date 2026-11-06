@@ -6,6 +6,7 @@ import com.peergrab.domain.errand.model.ErrandStatus;
 import com.peergrab.domain.errand.ports.ErrandQueryPort;
 import com.peergrab.domain.errand.ports.ErrandRepository;
 import com.peergrab.application.usecase.security.ActorRolePolicy;
+import com.peergrab.application.usecase.security.StudentVerificationPolicy;
 import com.peergrab.domain.notify.ports.RealtimeNotifier;
 import com.peergrab.domain.grab.model.SlotOutcome;
 import com.peergrab.domain.grab.ports.CandidateQueuePort;
@@ -17,6 +18,9 @@ import com.peergrab.shared.SnowflakeIdGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.peergrab.application.usecase.GrabPhaseMetrics.Stage.*;
 
@@ -55,6 +59,10 @@ public class GrabErrandUseCase {
     private final GrabRateLimiterPort rateLimiter;
     private final GrabPhaseMetrics metrics;
     private final ActorRolePolicy rolePolicy;
+    /** 极端热点下候选入队限流：每个任务每秒最多写 100 个候选，避免 2000 并发把 DB 候选表写爆。 */
+    private static final int MAX_CANDIDATE_OFFERS_PER_SECOND = 100;
+    private final ConcurrentHashMap<Long, CandidateOfferWindow> candidateOfferWindows = new ConcurrentHashMap<>();
+    private final StudentVerificationPolicy verificationPolicy;
 
     @org.springframework.beans.factory.annotation.Autowired
     public GrabErrandUseCase(GrabSlotPort grabSlotPort,
@@ -72,7 +80,8 @@ public class GrabErrandUseCase {
                               RealtimeNotifier notifier,
                               GrabRateLimiterPort rateLimiter,
                               GrabPhaseMetrics metrics,
-                              ActorRolePolicy rolePolicy) {
+                              ActorRolePolicy rolePolicy,
+                              StudentVerificationPolicy verificationPolicy) {
         this.grabSlotPort = grabSlotPort;
         this.grabRecordRepository = grabRecordRepository;
         this.candidateQueue = candidateQueue;
@@ -89,6 +98,7 @@ public class GrabErrandUseCase {
         this.rateLimiter = rateLimiter;
         this.metrics = metrics;
         this.rolePolicy = rolePolicy;
+        this.verificationPolicy = verificationPolicy;
     }
 
     /** 单测便捷构造：默认仲裁员 ID 与演示环境一致。 */
@@ -109,7 +119,7 @@ public class GrabErrandUseCase {
                       GrabPhaseMetrics metrics) {
         this(grabSlotPort, grabRecordRepository, candidateQueue, errandRepository, transactionalStep,
                 idGenerator, timeoutTransferUseCase, cacheEvict, creditRepository, errandQueryPort,
-                minCreditScore, maxOngoing, notifier, rateLimiter, metrics, new ActorRolePolicy(9001L));
+                minCreditScore, maxOngoing, notifier, rateLimiter, metrics, new ActorRolePolicy(9001L), StudentVerificationPolicy.allowAll());
     }
 
     /**
@@ -137,8 +147,8 @@ public class GrabErrandUseCase {
         if (cmd.requestId() == null || cmd.requestId().isBlank() || cmd.requestId().length() > 128) {
             return Result.failed(ErrorCode.INVALID_ARGUMENT, null);
         }
-        // 仲裁员不能参与交易，否则可能成为自己案件的当事人。
-        if (rolePolicy.isArbitrator(cmd.runnerId())) {
+        // 管理员/仲裁员不能参与交易，否则可能成为自己案件的当事人。
+        if (!rolePolicy.isTradable(cmd.runnerId())) {
             return Result.failed(ErrorCode.ROLE_NOT_ALLOWED, null);
         }
 
@@ -173,6 +183,10 @@ public class GrabErrandUseCase {
         if (metrics.time(ONGOING_READ,
                 () -> errandQueryPort.countOngoingByRunner(cmd.runnerId())) >= maxOngoing) {
             return Result.failed(ErrorCode.TOO_MANY_ONGOING, null);
+        }
+        // L2 追加：学生认证。只对真实注册用户强制（压测/后门合成身份不在用户目录中）。
+        if (!verificationPolicy.isEligible(cmd.runnerId())) {
+            return Result.failed(ErrorCode.STUDENT_NOT_VERIFIED, null);
         }
 
         // 绝大多数同单争抢者到达时任务已锁定。复核一次数据库状态后直接入候选队列，
@@ -339,6 +353,9 @@ public class GrabErrandUseCase {
             return Result.failed(ErrorCode.ALREADY_GRABBED, null);
         }
         if (current.status() == ErrandStatus.LOCKED) {
+            if (!allowCandidateOffer(cmd.errandId())) {
+                return Result.failed(ErrorCode.SLOT_FULL, null);
+            }
             try {
                 return Result.failed(ErrorCode.SLOT_FULL,
                         metrics.time(CANDIDATE_OFFER, () -> enqueueCandidate(cmd, credit)));
@@ -349,6 +366,23 @@ public class GrabErrandUseCase {
         }
         return Result.failed(current.status() == ErrandStatus.PUBLISHED
                 ? ErrorCode.GRAB_CONFLICT : ErrorCode.ERRAND_NOT_GRABBABLE, null);
+    }
+
+    private boolean allowCandidateOffer(long errandId) {
+        long second = System.currentTimeMillis() / 1000;
+        CandidateOfferWindow window = candidateOfferWindows.compute(errandId, (id, old) ->
+                old == null || old.second != second ? new CandidateOfferWindow(second) : old);
+        int used = window.count.getAndIncrement();
+        if (candidateOfferWindows.size() > 10_000) {
+            candidateOfferWindows.entrySet().removeIf(e -> e.getValue().second < second - 60);
+        }
+        return used < MAX_CANDIDATE_OFFERS_PER_SECOND;
+    }
+
+    private static final class CandidateOfferWindow {
+        private final long second;
+        private final AtomicInteger count = new AtomicInteger();
+        private CandidateOfferWindow(long second) { this.second = second; }
     }
 
     private void afterCommittedGrab(Command cmd, Errand previous, boolean reservedInRedis) {

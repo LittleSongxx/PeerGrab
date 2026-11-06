@@ -8,6 +8,7 @@
 // 网络/5xx 导致的刷新失败（保留会话）。只有前两种才允许动本地登录态。
 
 import type { Cents } from "./utils/money";
+import type { BuildingRef, ErrandQuote } from "./api/types";
 
 export interface ApiResult<T> {
   code: string;
@@ -16,7 +17,7 @@ export interface ApiResult<T> {
 }
 
 /** 登录响应里的服务端角色：仲裁员与普通用户；未知/旧值一律按 null 处理 */
-export type UserRole = "ARBITRATOR" | "USER";
+export type UserRole = "ARBITRATOR" | "USER" | "ADMIN";
 
 export class BizError extends Error {
   code: string;
@@ -30,11 +31,26 @@ const TOKEN_KEY = "peergrab_token";
 const REFRESH_KEY = "peergrab_refresh";
 const USER_KEY = "peergrab_user";
 const ROLE_KEY = "peergrab_role";
+const ROLES_KEY = "peergrab_roles";
+const USERNAME_KEY = "peergrab_username";
+const DISPLAY_NAME_KEY = "peergrab_display_name";
 const AUTH_NOTICE_KEY = "peergrab_auth_notice";
 const REQUEST_TIMEOUT_MS = 15000;
 
 function normalizeRole(value: unknown): UserRole | null {
-  return value === "ARBITRATOR" || value === "USER" ? value : null;
+  return value === "ARBITRATOR" || value === "USER" || value === "ADMIN" ? value : null;
+}
+
+/** 角色数组收口：只保留已知角色，空数组时回退到单个 role。 */
+function normalizeRoles(value: unknown, fallback: UserRole | null): UserRole[] {
+  const raw = Array.isArray(value) ? value : [];
+  const result: UserRole[] = [];
+  for (const item of raw) {
+    const normalized = normalizeRole(item);
+    if (normalized && !result.includes(normalized)) result.push(normalized);
+  }
+  if (result.length === 0 && fallback) result.push(fallback);
+  return result;
 }
 
 // localStorage / sessionStorage 在隐私模式、配额满、被手工破坏时都可能抛异常，
@@ -96,6 +112,9 @@ let token: string | null = readStorage(TOKEN_KEY);
 let currentUserId: number | null = readStorageJson<number | null>(USER_KEY, null);
 let refreshToken: string | null = readStorage(REFRESH_KEY);
 let role: UserRole | null = normalizeRole(readStorage(ROLE_KEY));
+let roles: UserRole[] = normalizeRoles(readStorageJson<unknown>(ROLES_KEY, []), role);
+let username: string = readStorage(USERNAME_KEY) ?? "";
+let displayName: string = readStorage(DISPLAY_NAME_KEY) ?? "";
 let refreshInFlight: Promise<RefreshOutcome> | null = null;
 let authGeneration = 0;
 
@@ -105,12 +124,20 @@ function syncFromStorage(): boolean {
   const nextRefresh = readStorage(REFRESH_KEY);
   const nextUser = readStorageJson<number | null>(USER_KEY, null);
   const nextRole = normalizeRole(readStorage(ROLE_KEY));
+  const nextRoles = normalizeRoles(readStorageJson<unknown>(ROLES_KEY, []), nextRole);
+  const nextUsername = readStorage(USERNAME_KEY) ?? "";
+  const nextDisplayName = readStorage(DISPLAY_NAME_KEY) ?? "";
   const changed =
-    nextToken !== token || nextRefresh !== refreshToken || nextUser !== currentUserId || nextRole !== role;
+    nextToken !== token || nextRefresh !== refreshToken || nextUser !== currentUserId ||
+    nextRole !== role || nextRoles.join(",") !== roles.join(",") ||
+    nextUsername !== username || nextDisplayName !== displayName;
   token = nextToken;
   refreshToken = nextRefresh;
   currentUserId = nextUser;
   role = nextRole;
+  roles = nextRoles;
+  username = nextUsername;
+  displayName = nextDisplayName;
   return changed;
 }
 
@@ -126,9 +153,13 @@ if (typeof window !== "undefined") {
 
 export interface DemoCredentials {
   token: string;
+  accessToken?: string;
   refreshToken?: string;
   userId: number;
   role?: UserRole;
+  roles?: string[];
+  username?: string;
+  displayName?: string;
 }
 
 type RefreshOutcome = "refreshed" | "unauthorized" | "transient";
@@ -144,6 +175,25 @@ export function getUserId() {
 /** 当前登录角色；未登录或后端未返回时为 null（按普通用户处理） */
 export function getRole(): UserRole | null {
   return role;
+}
+
+/** 当前账号的角色数组；旧接口只返回单角色时由 getRole 兜底。 */
+export function getRoles(): UserRole[] {
+  return roles;
+}
+
+export function getUserName(): string {
+  return username;
+}
+
+/** 资料接口刷新后同步角色与展示名（AuthProvider 调用）。 */
+export function setSessionRoles(nextRoles: UserRole[], nextPrimary: UserRole): void {
+  const normalized = normalizeRoles(nextRoles, nextPrimary);
+  if (normalized.length === 0) return;
+  roles = normalized;
+  role = nextPrimary;
+  writeStorage(ROLES_KEY, JSON.stringify(roles));
+  writeStorage(ROLE_KEY, role);
 }
 
 function requestSignal(): AbortSignal | undefined {
@@ -191,21 +241,49 @@ export async function issueDemoCredentials(userId: number, password: string): Pr
   return parseResponse<DemoCredentials>(response);
 }
 
-export async function login(userId: number, password: string): Promise<string> {
-  const credentials = await issueDemoCredentials(userId, password);
+function applyCredentials(credentials: DemoCredentials, userId: number, fallbackName: string): string {
   authGeneration++;
   token = credentials.token;
   refreshToken = credentials.refreshToken ?? null;
   currentUserId = userId;
   role = normalizeRole(credentials.role);
+  roles = normalizeRoles(credentials.roles, role);
+  if (roles.length === 0) roles = ["USER"];
+  if (!role) role = roles.includes("ADMIN") ? "ADMIN" : roles[0] ?? "USER";
+  username = credentials.username ?? "";
+  displayName = credentials.displayName ?? fallbackName;
   writeStorage(TOKEN_KEY, credentials.token);
   writeStorage(USER_KEY, JSON.stringify(userId));
   if (refreshToken) writeStorage(REFRESH_KEY, refreshToken);
   else removeStorage(REFRESH_KEY);
-  if (role) writeStorage(ROLE_KEY, role);
-  else removeStorage(ROLE_KEY);
+  writeStorage(ROLES_KEY, JSON.stringify(roles));
+  writeStorage(ROLE_KEY, role);
+  writeStorage(USERNAME_KEY, username);
+  writeStorage(DISPLAY_NAME_KEY, displayName);
   window.dispatchEvent(new Event("peergrab:auth-changed"));
   return credentials.token;
+}
+
+/** 登录：数字 userId 走演示身份，字符串走账号密码；同一端点由后端区分。 */
+export async function login(identifier: number | string, password: string): Promise<string> {
+  const payload: Record<string, unknown> =
+    typeof identifier === "number"
+      ? { userId: identifier, password }
+      : { username: identifier, password };
+  const credentials = await request<DemoCredentials>("/api/auth/login", "POST", payload);
+  const fallbackName = typeof identifier === "number" ? `用户 ${identifier}` : String(identifier);
+  return applyCredentials(credentials, credentials.userId, fallbackName);
+}
+
+/** 注册：成功后后端直接返回会话，等价于自动登录。 */
+export async function registerUser(payload: {
+  username: string;
+  password: string;
+  displayName: string;
+  campusId: number;
+}): Promise<string> {
+  const credentials = await request<DemoCredentials>("/api/auth/register", "POST", payload);
+  return applyCredentials(credentials, credentials.userId, payload.displayName);
 }
 
 function clearLocalAuth(notice?: string) {
@@ -214,10 +292,16 @@ function clearLocalAuth(notice?: string) {
   refreshToken = null;
   currentUserId = null;
   role = null;
+  roles = [];
+  username = "";
+  displayName = "";
   removeStorage(TOKEN_KEY);
   removeStorage(REFRESH_KEY);
   removeStorage(USER_KEY);
   removeStorage(ROLE_KEY);
+  removeStorage(ROLES_KEY);
+  removeStorage(USERNAME_KEY);
+  removeStorage(DISPLAY_NAME_KEY);
   if (notice) setAuthNotice(notice);
   window.dispatchEvent(new Event("peergrab:auth-changed"));
 }
@@ -364,7 +448,7 @@ async function sendAuthorized(
 }
 
 /** 发请求并返回 data；code 非 OK 时抛 BizError（带业务码） */
-async function request<T>(
+export async function request<T>(
   path: string,
   method = "GET",
   body?: unknown,
@@ -457,6 +541,17 @@ export interface ErrandCard {
   /** 后端以字符串返回：雪花 ID 超过 JS 安全整数（2^53），
    *  按 number 解析会截断精度，全程必须按 string 处理 */
   id: string;
+  /** Phase 9 增量字段：楼栋/距离/报价/评价/争议（旧后端不返回时全部可选） */
+  pickupBuilding?: BuildingRef;
+  deliveryBuilding?: BuildingRef;
+  pickupFloor?: number;
+  deliveryFloor?: number;
+  distanceMeters?: number;
+  distanceText?: string;
+  quote?: ErrandQuote;
+  myReview?: unknown;
+  hasReviewed?: boolean;
+  dispute?: unknown;
   title: string;
   status: string;
   type: string;
@@ -572,4 +667,5 @@ export const ACTION_TEXT: Record<string, string> = {
   CANCEL: "取消并退款",
   DISPUTE: "发起争议",
   ARBITRATE: "仲裁",
+  REVIEW: "评价",
 };

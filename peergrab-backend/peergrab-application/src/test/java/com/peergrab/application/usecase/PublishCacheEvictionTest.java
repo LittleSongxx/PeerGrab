@@ -1,5 +1,7 @@
 package com.peergrab.application.usecase;
 
+import com.peergrab.application.usecase.pricing.QuoteErrandUseCase;
+import com.peergrab.application.usecase.security.ActorRolePolicy;
 import com.peergrab.domain.errand.model.Errand;
 import com.peergrab.domain.errand.model.ErrandType;
 import com.peergrab.domain.errand.ports.CacheEvictDelayPort;
@@ -35,7 +37,8 @@ class PublishCacheEvictionTest {
         PublishErrandUseCase useCase = new PublishErrandUseCase(
                 mock(ErrandRepository.class), requests, wallets, mock(GrabSlotPort.class),
                 new SnowflakeIdGenerator(1), mock(ErrandCachePort.class),
-                mock(CacheEvictSupport.class));
+                mock(CacheEvictSupport.class), mock(QuoteErrandUseCase.class),
+                mock(ActorRolePolicy.class));
 
         BizException error = assertThrows(BizException.class, () -> useCase.publish(
                 new PublishErrandUseCase.Command(1, 1001, ErrandType.DELIVERY,
@@ -54,7 +57,8 @@ class PublishCacheEvictionTest {
         CacheEvictDelayPort delay = mock(CacheEvictDelayPort.class);
         CacheEvictSupport cacheEvict = new CacheEvictSupport(cache, delay, 500, false);
         PublishErrandUseCase useCase = new PublishErrandUseCase(errands, requests, wallets, slots,
-                new SnowflakeIdGenerator(1), cache, cacheEvict);
+                new SnowflakeIdGenerator(1), cache, cacheEvict,
+                mock(QuoteErrandUseCase.class), mock(ActorRolePolicy.class));
 
         when(requests.claimAndLock(eq(1001L), anyString(), anyString())).thenAnswer(
                 invocation -> new PublishRequestRepository.Claim(invocation.getArgument(2), null));

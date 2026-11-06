@@ -1,6 +1,7 @@
 package com.peergrab.infrastructure.cache;
 
 import com.peergrab.domain.grab.ports.CandidateQueuePort;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -16,8 +17,12 @@ import java.util.UUID;
  * 候选队列的 Redis ZSET 实现。
  * score 越小越优先：score = 抢单时间戳 - 信用分加权，
  * 让高信用用户在同等手速下更容易接到流转的单，但加权有上限，避免高信用用户垄断。
+ *
+ * <p>Phase 7 起默认权威存储是 MySQL（{@code candidate_offer}）；本实现只在
+ * {@code peergrab.candidate.store=redis} 时装配，用于对照/压测。</p>
  */
 @Component
+@ConditionalOnProperty(name = "peergrab.candidate.store", havingValue = "redis")
 public class RedisCandidateQueueAdapter implements CandidateQueuePort {
 
     private static final RedisScript<Long> OFFER_SCRIPT = offerScript();

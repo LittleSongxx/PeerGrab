@@ -1,65 +1,125 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, BizError, getRole, getUserId } from '../api';
+import { useNavigate } from 'react-router-dom';
+import { getUserId } from '../api';
+import { useAuth } from '../auth/AuthProvider';
+import { useBuildingsQuery, useQuoteQuery } from '../api/queries';
+import { usePublishMutation } from '../api/mutations';
 import { formatCents, parseYuanToCents } from '../utils/money';
 import { showToast } from '../utils/toast';
 import { newRequestId } from '../utils/requestId';
+import QuotePanel from '../components/QuotePanel';
 
 const PENDING_PUBLISH_KEY = 'peergrab_pending_publish';
+
+const TYPE_TEXT: Record<string, string> = {
+  DELIVERY: '跑腿配送', BUY: '代购', QUEUE: '代排队', OTHER: '其他',
+};
 
 /** Reuse the same key if a response was lost, including after a page reload. */
 function requestIdFor(payload: object): string {
   const fingerprint = JSON.stringify({ userId: getUserId(), payload });
   try {
     const stored = JSON.parse(sessionStorage.getItem(PENDING_PUBLISH_KEY) || 'null') as
-      { fingerprint?: string; requestId?: string } | null;
+      | { fingerprint?: string; requestId?: string }
+      | null;
     if (stored?.fingerprint === fingerprint && stored.requestId) return stored.requestId;
   } catch {
     // Malformed browser storage cannot stop publication.
   }
   const requestId = newRequestId();
-  try { sessionStorage.setItem(PENDING_PUBLISH_KEY, JSON.stringify({ fingerprint, requestId })); }
-  catch { /* The current request still has its idempotency key. */ }
+  try {
+    sessionStorage.setItem(PENDING_PUBLISH_KEY, JSON.stringify({ fingerprint, requestId }));
+  } catch {
+    /* The current request still has its idempotency key. */
+  }
   return requestId;
 }
 
-const TYPE_TEXT: Record<string, string> = {
-  DELIVERY: '跑腿配送', BUY: '代购', QUEUE: '代排队', OTHER: '其他',
-};
-
 export default function Publish() {
+  const { roles } = useAuth();
+  const navigate = useNavigate();
+  const isArbitrator = roles.includes('ARBITRATOR');
+
   const [title, setTitle] = useState('');
   const [reward, setReward] = useState('15');
   const [type, setType] = useState('DELIVERY');
+  const [pickupBuildingId, setPickupBuildingId] = useState('');
+  const [deliveryBuildingId, setDeliveryBuildingId] = useState('');
+  const [pickupFloor, setPickupFloor] = useState(1);
+  const [deliveryFloor, setDeliveryFloor] = useState(1);
   const [result, setResult] = useState<{ kind: 'success' | 'error'; text: string; id?: string } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  // 仲裁员身份不参与交易；后端也会返回 ROLE_NOT_ALLOWED，这里提前禁用入口
-  const isArbitrator = getRole() === 'ARBITRATOR';
+
+  const buildingsQuery = useBuildingsQuery(1);
+  const publishMutation = usePublishMutation();
+
+  useEffect(() => {
+    const buildings = buildingsQuery.data ?? [];
+    if (buildings.length === 0) return;
+    setPickupBuildingId((current) => current || buildings[0].id);
+    setDeliveryBuildingId((current) => current || buildings[Math.min(1, buildings.length - 1)].id);
+  }, [buildingsQuery.data]);
 
   const parsedReward = parseYuanToCents(reward);
   const rewardCents = parsedReward.cents;
   const rewardError = parsedReward.error;
 
+  const quoteDraft = useMemo(() => {
+    if (!pickupBuildingId || !deliveryBuildingId) return null;
+    return {
+      rewardCents,
+      pickupBuildingId,
+      deliveryBuildingId,
+      pickupFloor,
+      deliveryFloor,
+      type,
+    };
+  }, [rewardCents, pickupBuildingId, deliveryBuildingId, pickupFloor, deliveryFloor, type]);
+  const quoteQuery = useQuoteQuery(quoteDraft);
+  const quote = quoteQuery.data ?? null;
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || isArbitrator) return;
-    setSubmitting(true);
+    if (publishMutation.isPending || isArbitrator) return;
     setResult(null);
     try {
       if (!title.trim()) throw new Error('请填写任务标题');
       if (title.trim().length > 64) throw new Error('任务标题最多 64 个字');
       if (rewardError) throw new Error(rewardError);
-      const payload = { title: title.trim(), rewardCents, slotTotal: 1, type };
-      const r = await api.publish(payload, requestIdFor(payload));
-      try { sessionStorage.removeItem(PENDING_PUBLISH_KEY); } catch { /* Browser storage is optional. */ }
-      window.dispatchEvent(new Event('peergrab:wallet-changed'));
-      setResult({ kind: 'success', text: `发布成功，${formatCents(rewardCents)} 已托管，等待跑腿接单。`, id: String(r.errandId) });
-      showToast("success", "任务已发布并完成资金托管");
+      const pickupId = pickupBuildingId || buildingsQuery.data?.[0]?.id || 'b-library';
+      const deliveryId = deliveryBuildingId || buildingsQuery.data?.[1]?.id || buildingsQuery.data?.[0]?.id || 'b-dorm6';
+      if (!pickupId || !deliveryId) throw new Error('请选择取件与送达楼栋');
+      const payload = {
+        title: title.trim(),
+        rewardCents,
+        slotTotal: 1,
+        type,
+        pickupBuildingId,
+        deliveryBuildingId,
+        pickupFloor,
+        deliveryFloor,
+      };
+      const response = await publishMutation.mutateAsync({
+        draft: payload,
+        requestId: requestIdFor(payload),
+      });
+      try {
+        sessionStorage.removeItem(PENDING_PUBLISH_KEY);
+      } catch {
+        /* Browser storage is optional. */
+      }
+      setResult({
+        kind: 'success',
+        text: `发布成功，${formatCents(rewardCents)} 已托管，等待跑腿接单。`,
+        id: String(response.errandId),
+      });
+      showToast('success', '任务已发布并完成资金托管');
       setTitle('');
-    } catch (e) {
-      setResult({ kind: 'error', text: e instanceof BizError ? `${e.message}（${e.code}）` : (e as Error).message });
-    } finally {
-      setSubmitting(false);
+    } catch (cause) {
+      setResult({
+        kind: 'error',
+        text: cause instanceof Error ? cause.message : '发布失败，请稍后重试',
+      });
     }
   };
 
@@ -69,9 +129,11 @@ export default function Publish() {
         <div>
           <span className="page-eyebrow">发起校园互助</span>
           <h1>发布任务</h1>
-          <p>说明你的需求、设置悬赏，让附近的同学来帮忙。</p>
+          <p>说明你的需求、设置悬赏与取送楼栋，系统会实时给出费用明细。</p>
         </div>
-        <a className="btn btn-secondary page-intro-action" href="#/mine">查看我的任务</a>
+        <button type="button" className="btn btn-secondary page-intro-action" onClick={() => navigate('/mine')}>
+          查看我的任务
+        </button>
       </header>
 
       <div className="publish-layout">
@@ -85,7 +147,7 @@ export default function Publish() {
             <div>
               <span className="section-kicker">任务信息</span>
               <h2>填写任务详情</h2>
-              <p>清楚的标题和合适的悬赏，能让同学更快了解你的需求。</p>
+              <p>取送楼栋与楼层会影响跑腿距离和服务费，发布前可在右侧核对。</p>
             </div>
           </div>
 
@@ -122,6 +184,38 @@ export default function Publish() {
                 ? <span className="publish-field-hint is-error" role="alert">{rewardError}</span>
                 : <span className="publish-field-hint">发布时从可用余额托管，完成后结算给跑腿</span>}
             </div>
+
+            <div className="publish-field">
+              <label htmlFor="publish-pickup-building">取件楼栋 <span className="required-mark">*</span></label>
+              <select id="publish-pickup-building" data-testid="publish-pickup-building"
+                value={pickupBuildingId} onChange={(event) => setPickupBuildingId(event.target.value)}>
+                {(buildingsQuery.data ?? []).map((building) => (
+                  <option key={building.id} value={building.id}>{building.name}</option>
+                ))}
+              </select>
+              <div className="publish-field-meta">
+                <span>取件楼层</span>
+                <input type="number" min={1} max={30} value={pickupFloor} aria-label="取件楼层"
+                  data-testid="publish-pickup-floor"
+                  onChange={(event) => setPickupFloor(Math.max(1, Number(event.target.value) || 1))} />
+              </div>
+            </div>
+
+            <div className="publish-field">
+              <label htmlFor="publish-delivery-building">送达楼栋 <span className="required-mark">*</span></label>
+              <select id="publish-delivery-building" data-testid="publish-delivery-building"
+                value={deliveryBuildingId} onChange={(event) => setDeliveryBuildingId(event.target.value)}>
+                {(buildingsQuery.data ?? []).map((building) => (
+                  <option key={building.id} value={building.id}>{building.name}</option>
+                ))}
+              </select>
+              <div className="publish-field-meta">
+                <span>送达楼层</span>
+                <input type="number" min={1} max={30} value={deliveryFloor} aria-label="送达楼层"
+                  data-testid="publish-delivery-floor"
+                  onChange={(event) => setDeliveryFloor(Math.max(1, Number(event.target.value) || 1))} />
+              </div>
+            </div>
           </div>
 
           {result && (
@@ -135,8 +229,8 @@ export default function Publish() {
           <div className="publish-form-footer">
             <p>点击发布即确认将悬赏金额用于任务托管。</p>
             <button className="btn btn-primary publish-submit" type="submit" data-testid="publish-submit"
-                    disabled={submitting || isArbitrator || Boolean(rewardError)}>
-              {submitting ? '发布中…' : '发布并托管'} <span aria-hidden="true">↗</span>
+                    disabled={publishMutation.isPending || isArbitrator || Boolean(rewardError)}>
+              {publishMutation.isPending ? '发布中…' : '发布并托管'} <span aria-hidden="true">↗</span>
             </button>
           </div>
         </form>
@@ -148,6 +242,7 @@ export default function Publish() {
             <strong className="publish-summary-amount">{formatCents(rewardCents)}</strong>
             <div className="publish-summary-row"><span>任务类型</span><strong>{TYPE_TEXT[type]}</strong></div>
             <div className="publish-summary-row"><span>接单名额</span><strong>1 人</strong></div>
+            <QuotePanel quote={quote} loading={quoteQuery.isFetching} />
             <p>发布后，同学可以在任务广场看到并抢接任务。</p>
           </div>
           <div className="section-card publish-steps">

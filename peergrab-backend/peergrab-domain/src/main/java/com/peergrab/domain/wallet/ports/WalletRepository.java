@@ -71,6 +71,26 @@ public interface WalletRepository {
     /** 贷记到目标账户（托管账户收款 / 跑腿收款 / 佣金入账） */
     int casCredit(long accountId, Money amount);
 
+    /**
+     * 冻结：available -> frozen，账户总额不变（提现申请预授权）。
+     * 不写流水、不推进 version：version 只随"总额变化的记账动作"推进，
+     * 因此 USER_SNAPSHOT 仍可按 "available+frozen == 最新流水 balance_after" 校验。
+     *
+     * @return 影响行数；0 表示可用余额不足或并发冲突
+     */
+    int casFreeze(long accountId, Money amount);
+
+    /** 解冻：frozen -> available，账户总额不变（提现被拒 / 超时取消）。 */
+    int casUnfreeze(long accountId, Money amount);
+
+    /**
+     * 提现放款：frozen -= amount，version+1。账户总额减少，必须与平台户 casCredit
+     * 以及一借一贷两腿流水在同一个事务内完成。
+     *
+     * @return 影响行数；0 表示冻结余额不足（并发重复放款的失败方）
+     */
+    int casSettleHold(long accountId, Money amount);
+
     /** Apply all locked account transitions in one JDBC batch. */
     void applyAccountUpdates(List<AccountUpdate> updates);
 

@@ -16,6 +16,8 @@ class ArbitrationFavorTest {
         assertEquals(ArbitrationFavor.RUNNER, ArbitrationFavor.fromWire("RUNNER"));
         assertEquals(ArbitrationFavor.RUNNER, ArbitrationFavor.fromWire(" runner "));
         assertEquals(ArbitrationFavor.PUBLISHER, ArbitrationFavor.fromWire("publisher"));
+        assertEquals(ArbitrationFavor.SPLIT, ArbitrationFavor.fromWire("split"));
+        assertEquals(ArbitrationFavor.SPLIT, ArbitrationFavor.fromWire(" SPLIT "));
     }
 
     @Test
@@ -27,6 +29,7 @@ class ArbitrationFavorTest {
         assertRejected("RUNNERS");
         assertRejected("publisher;");
         assertRejected("0");
+        assertRejected("SPLITS");
     }
 
     private static void assertRejected(String value) {

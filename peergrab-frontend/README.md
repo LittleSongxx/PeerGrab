@@ -32,7 +32,7 @@ npm run build
 npm run preview
 ```
 
-完整 Compose 演示默认访问 `http://127.0.0.1:25173`，前端、API 与 WebSocket 走同源入口。演示身份为发单人 `1001`、跑腿者 `2001`/`2002`、仲裁员 `9001`；各自密码在本地 `../peergrab-backend/docker/.env` 配置，仓库中的 `.env.example` 提供公开的演示默认值。
+完整 Compose 演示默认访问 `http://127.0.0.1:25173`，前端、API 与 WebSocket 走同源入口。演示身份为发单人 `1001`、跑腿者 `2001`/`2002`、仲裁员 `9001`、平台管理员 `9002`（ADMIN，仅 9002 能进 `/admin`）；各自密码在本地 `../peergrab-backend/docker/.env` 配置，仓库中的 `.env.example` 提供公开的演示默认值。
 
 ## 验收与测试
 
@@ -52,7 +52,7 @@ python3 tests/live_api_smoke.py --base http://127.0.0.1:8080 --timeout-flow --au
 ```
 
 - `tests/mock_api.py`：确定性 mock 数据与静态服务器；
-- `tests/ui_smoke.py`：28 个 UI 契约用例（登录/导航/广场/发布/详情/钱包/信用/消息/骨架屏/401 刷新/迟到响应/移动端焦点陷阱/可访问性/console 清洁）；
+- `tests/ui_smoke.py`：49 个 UI 契约用例（登录/导航/广场/发布/详情/钱包/信用/消息/骨架屏/401 刷新/迟到响应/移动端焦点陷阱/可访问性/console 清洁）；
 - `tests/live_smoke.py` / `tests/live_api_smoke.py`：真实链路验收，写入只允许发生在隔离演示栈；
 - 报告写入 `verification/<日期>/`，截图写入 `docs/assets/screenshots/`；两者都是本机验收物料，已加入 `.gitignore`，不随仓库提交。
 
@@ -81,3 +81,11 @@ tests/              mock API、UI 验收、真实链路验收、截图生成
 技术栈为 React 18、TypeScript、Vite 5 和浏览器 WebSocket API。业务接口保持 `/api/auth`、`/api/errands`、`/api/wallet`、`/api/credit` 与 `/api/notifications`。前端构建验证使用 `npm run build`（TypeScript 开启 `noUnusedLocals`/`noUnusedParameters`，未使用代码会让构建失败）。
 
 当前演示只支持四个固定身份，任务公开 API 只支持一个名额。广场筛选作用于当前已加载数据；WebSocket 中断后的完整事件需要通过持久通知与页面重新查询补齐。
+
+## Phase 9 企业级前端（React Router + TanStack Query）
+
+- 路由：HashRouter（兼容 Nginx 静态托管），`/square`、`/detail/:id`、`/publish`、`/mine`、`/wallet`、`/notifications`、`/credit`、`/verifications`、`/users/:id`、`/admin/{verifications,withdrawals,disputes,recon}`、`/login`、`/register`。
+- 状态：服务端状态全部走 TanStack Query（`src/api/queries.ts` / `mutations.ts`），WS 事件只触发查询失效（`src/api/wsSync.ts`）；认证与 roles[] 由 `src/auth/AuthProvider.tsx` 统一提供，`RequireRole` 做路由守卫（ADMIN 才能进管理台，仲裁员看不到发布入口）。
+- 契约：`src/api/client.ts` 带类型封装 Phase 9 端点；原有 `src/api.ts` 继续负责 `Result<T>`、401 刷新重试与抢单 v2 幂等键，旧页面与 `grabRequests.ts` 行为不变。
+- 新页面：学生认证（上传材料 + 审核状态）、公开主页（评分与评价）、钱包充值/提现与订单、管理台四类审核/裁决/对账；发布页新增取送楼栋+楼层与实时报价，详情页新增楼栋/费用/争议证据/评价。
+- 测试：`tests/ui_smoke.py` 覆盖 mock UI 契约（含新路由/角色/表单），`tests/mock_api.py` 提供 Phase 9 全部端点的确定性夹具；真实链路仍用 `tests/live_smoke.py`、`tests/live_api_smoke.py --enterprise`。

@@ -254,9 +254,10 @@ class ApiEndpointIT {
         assertActions(910_000_000_005L, PUB, List.of());
         assertActions(910_000_000_005L, RUNNER, List.of());
 
-        // SETTLED 终态：所有人都没有动作
-        assertActions(910_000_000_006L, PUB, List.of());
-        assertActions(910_000_000_006L, RUNNER, List.of());
+        // SETTLED 终态：只剩评价动作，且只有交易当事人能看到（REVIEW 由 RBAC 解析器追加）
+        assertActions(910_000_000_006L, PUB, List.of("REVIEW"));
+        assertActions(910_000_000_006L, RUNNER, List.of("REVIEW"));
+        assertActions(910_000_000_006L, ARBITRATOR, List.of());
     }
 
     @SuppressWarnings("unchecked")

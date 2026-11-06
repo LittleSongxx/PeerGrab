@@ -285,7 +285,8 @@ public class GrabRequestUseCase {
             case OK -> 200;
             case ERRAND_NOT_FOUND, REQUEST_NOT_FOUND -> 404;
             case GRAB_RATE_LIMITED -> 429;
-            case SELF_GRAB_FORBIDDEN, ROLE_NOT_ALLOWED, CREDIT_TOO_LOW -> 403;
+            case SELF_GRAB_FORBIDDEN, ROLE_NOT_ALLOWED, CREDIT_TOO_LOW,
+                 STUDENT_NOT_VERIFIED, USER_DISABLED -> 403;
             case INVALID_ARGUMENT -> 400;
             case DEPENDENCY_UNAVAILABLE -> 503;
             default -> 409;

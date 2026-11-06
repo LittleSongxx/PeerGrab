@@ -1,6 +1,7 @@
 package com.peergrab.infrastructure.cache;
 
 import com.peergrab.domain.errand.ports.CacheEvictDelayPort;
+import com.peergrab.infrastructure.tracing.TraceMessaging;
 import com.peergrab.shared.MessagePayloadCodec;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
@@ -8,15 +9,18 @@ import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import org.apache.rocketmq.client.apis.ClientServiceProvider;
 import org.apache.rocketmq.client.apis.message.Message;
+import org.apache.rocketmq.client.apis.message.MessageBuilder;
 import org.apache.rocketmq.client.apis.producer.Producer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -44,6 +48,14 @@ public class RocketMqCacheEvictAdapter implements CacheEvictDelayPort {
     private final Counter sendFailures;
     private final Counter dropped;
     private final AtomicLong droppedCount = new AtomicLong();
+
+    /** 可选注入：tracing 关闭或单测直接构造时为 null，发送路径保持原语义。 */
+    private TraceMessaging traceMessaging;
+
+    @Autowired(required = false)
+    public void setTraceMessaging(TraceMessaging traceMessaging) {
+        this.traceMessaging = traceMessaging;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public RocketMqCacheEvictAdapter(Producer timeoutProducer,
@@ -107,16 +119,26 @@ public class RocketMqCacheEvictAdapter implements CacheEvictDelayPort {
             long now = System.currentTimeMillis();
             long deliveryTimestamp = deliverAt.toEpochMilli() > now + 100L
                     ? deliverAt.toEpochMilli() : now + 2_000L;
-            Message msg = provider.newMessageBuilder()
+            MessageBuilder builder = provider.newMessageBuilder()
                     .setTopic(topic)
                     .setKeys("evict:" + errandId)
                     .setBody(MessagePayloadCodec.cacheEvict(errandId).getBytes(StandardCharsets.UTF_8))
-                    .setDeliveryTimestamp(deliveryTimestamp)
-                    .build();
-            producer.send(msg);
+                    .setDeliveryTimestamp(deliveryTimestamp);
+            injectTraceHeaders(builder);
+            producer.send(builder.build());
         } catch (Exception e) {
             sendFailures.increment();
             log.warn("延迟双删消息发送失败 errandId={}", errandId, e);
+        }
+    }
+
+    /** 把当前 span 的传播头放进 MQ properties；tracing 关闭时为空 Map，不改变消息形态。 */
+    private void injectTraceHeaders(MessageBuilder builder) {
+        if (traceMessaging == null) {
+            return;
+        }
+        for (Map.Entry<String, String> header : traceMessaging.currentHeaders().entrySet()) {
+            builder.addProperty(header.getKey(), header.getValue());
         }
     }
 

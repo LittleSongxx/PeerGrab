@@ -22,6 +22,7 @@ umask 077
   printf 'PEERGRAB_AUTH_DEMO_PASSWORD_2001=demo2001\n'
   printf 'PEERGRAB_AUTH_DEMO_PASSWORD_2002=demo2002\n'
   printf 'PEERGRAB_AUTH_DEMO_PASSWORD_9001=demo9001\n'
+  printf 'PEERGRAB_AUTH_DEMO_PASSWORD_9002=demo9002\n'
 } > .env.prod
 docker compose --env-file .env.prod -f docker-compose.prod.yaml config --quiet
 docker compose --env-file .env.prod -f docker-compose.prod.yaml up -d --build
@@ -29,7 +30,7 @@ docker compose --env-file .env.prod -f docker-compose.prod.yaml ps
 curl -fsS http://127.0.0.1:25173/api/health
 ```
 
-`.env.prod` 已被 Git 忽略；请私下备份数据库口令和 JWT 密钥，并在保留 MySQL 卷时沿用。JWT 密钥更换会让既有 access token 失效。首次创建卷后才会执行 `init.sql`，重新生成环境文件不会修改库内密码。四个演示口令与前端预填值一致，供任何访客操作：发单人 1001、跑腿者 2001/2002、仲裁员 9001。所有身份、钱包余额和交易都是公开演示数据，没有真实用户或支付接入。
+`.env.prod` 已被 Git 忽略；请私下备份数据库口令和 JWT 密钥，并在保留 MySQL 卷时沿用。JWT 密钥更换会让既有 access token 失效。首次创建卷后才会执行 `init.sql`，重新生成环境文件不会修改库内密码。五个演示口令与前端预填值一致，供任何访客操作：发单人 1001、跑腿者 2001/2002、仲裁员 9001、管理员 9002。所有身份、钱包余额和交易都是公开演示数据，没有真实用户或支付接入。证据文件使用命名卷 `peergrab-files` 挂到 app 容器的 `/data/files`（`PEERGRAB_FILE_STORAGE_DIR`），需纳入备份。
 
 ## 2. 签发证书并开放站点
 
@@ -72,11 +73,13 @@ docker compose --env-file .env.prod -f docker-compose.prod.yaml ps
 docker compose --env-file .env.prod -f docker-compose.prod.yaml logs --tail=100 app worker
 ```
 
-用浏览器检查四个预填演示身份的登录、任务广场、任务详情和 `wss://www.peergrab.cn/ws`。证书须同时匹配根域和 `www`；根域的 HTTP/HTTPS 都应 301 到 `https://www.peergrab.cn`。宿主机 `ss -lntp` 应显示 80/443 对外监听、25173 只监听 `127.0.0.1`；MySQL 3306、Redis 6379、RocketMQ 9876/10911/8081 与 API 8080 不应有宿主机监听。
+用浏览器检查五个预填演示身份（1001/2001/2002/9001/9002）的登录、任务广场、任务详情和 `wss://www.peergrab.cn/ws`；学生认证与提现审批用 9002 管理员验证。证书须同时匹配根域和 `www`；根域的 HTTP/HTTPS 都应 301 到 `https://www.peergrab.cn`。宿主机 `ss -lntp` 应显示 80/443 对外监听、25173 只监听 `127.0.0.1`；MySQL 3306、Redis 6379、RocketMQ 9876/10911/8081 与 API 8080 不应有宿主机监听。
 
 更新代码前先执行 `./backup-mysql.sh /path/to/private-backups`，在独立 MySQL 容器中试恢复生成的 `peer_grab.sql.gz` 并执行 `bench/scripts/verify_fund.sql`；只看到备份文件存在不等于可恢复。备份目录还包含 `.env.prod` 的私有副本，必须限制访问并复制到 ECS 之外。Redis 中的会话会在丢卷后失效；Broker 丢卷后，任务超时/自动结算由数据库扫描补偿，资金事件的 `SENT` 记录不会因 Broker 丢卷自动重发，故仍需单独备份 Broker store 或对通知做重建。
 
-已有数据库卷**不会重跑** `init.sql`。这次版本引入资金事件 outbox、跑腿额度锁、扫描重试表、雪花节点租约、MySQL JWT 会话表和查询索引；必须先停写、备份，再在旧卷上执行迁移，最后启动新镜像。现有 `.env.prod` 还须加入至少 32 字节的 `PEERGRAB_AUTH_JWT_SECRET`（可用 `openssl rand -hex 48` 生成）。生产鉴权从 Redis Session 切换为 MySQL 真值的 JWT 后，旧 Session 不迁移，用户需重新登录：
+> **2026-11 起旧卷升级请走 §4（Flyway）；本段及本节以下手工迁移流程是 2026-10 及更早版本的历史记录，保留供审计，不要在新旧卷重复执行。**
+>
+> 已有数据库卷**不会重跑** `init.sql`。这次版本引入资金事件 outbox、跑腿额度锁、扫描重试表、雪花节点租约、MySQL JWT 会话表和查询索引；必须先停写、备份，再在旧卷上执行迁移，最后启动新镜像。现有 `.env.prod` 还须加入至少 32 字节的 `PEERGRAB_AUTH_JWT_SECRET`（可用 `openssl rand -hex 48` 生成）。生产鉴权从 Redis Session 切换为 MySQL 真值的 JWT 后，旧 Session 不迁移，用户需重新登录：
 
 资金事件从 RocketMQ 事务消息改成 MySQL outbox 后，发送方使用普通消息。新版本使用 `errand-fund-event-v2`（`NORMAL`），保留旧 `errand-fund-event`（`TRANSACTION`）及其 Broker 数据，不能删除旧 Topic 来“改类型”。停写后先检查旧组 `peergrab-fund-event-consumer` 和 `peergrab-fund-event-push` 在旧 Topic 的积压及重试消息，待积压消费完并保存 `consumerProgress`；如旧事件未处理完，应先让旧消费者排空或制定按 `biz_no` 幂等补发方案，再切换。新 `mq-init` 会创建 v2 Topic。启动新 Worker 后，用一笔隔离验收交易核对 `fund_event_outbox.status=SENT`、v2 Topic 消费进度和 `notification`；旧 Topic 留待保存期届满并核对后单独退役。回滚需要恢复旧版本进程与旧消费组位点，保留两代 Topic，不能把 v2 的消费位点套在旧 Topic 上。
 
@@ -113,7 +116,9 @@ compose=(docker compose --env-file .env.prod -f docker-compose.prod.yaml)
 
 容器就绪检查现在访问内部 `/actuator/health/readiness`：生产 API 核验 MySQL 和雪花节点发号租约，Worker 还核验 Redis、调度心跳及发号租约；公开 `/api/health` 仍只表示进程存活。`/actuator/prometheus` 仅在容器网络内提供，包括 JVM、HTTP、Hikari、`Result.code` 业务结果计数，以及资金 outbox、延迟消息、对账差异和缓存失效失败指标。建议至少告警：就绪失败、资金 outbox 最老 PENDING 持续增长、到期任务处理滞后、对账差异非零，并定期做独立恢复演练，实测记录 RPO/RTO 后再承诺可用性目标。
 
-### 2026-10 升级追加项
+### 2026-10 升级追加项（历史小节）
+
+> 以下为 2026-10 的手工迁移步骤，已被 2026-11 的 Flyway（§4）取代。`migrate-runtime.sql`、`migrate-query-indexes.sql`、`migrate-wallet-per-errand.sql`、`migrate-grab-request-v2.sql` 仅保留作历史审计/演练材料，**旧卷升级请走 §4，不要重复执行这些脚本**。
 
 本次版本在上述迁移之外还有以下变更，仍需先停写、备份，再按顺序执行：
 
@@ -126,7 +131,49 @@ compose=(docker compose --env-file .env.prod -f docker-compose.prod.yaml)
 - Redis 由 `noeviction` 改为 `allkeys-lru`（`--maxmemory 512mb --maxmemory-samples 10`）：缓存、名额、布隆、榜单都可从 MySQL 重建，名额键被淘汰时抢单回退到数据库 CAS。
 - 资金事件实时推送并入 worker 的落库消费者，原 `peergrab-fund-event-push` 消费组退役。升级后先确认该组在旧 Topic 的积压已消费完，再删除该组（示例：`sh bin/mqadmin deleteSubscriptionGroup -n <namesrv> -g peergrab-fund-event-push`，以实际集群管理命令为准）；旧 `errand-fund-event` Topic 仍按上文保留期流程单独退役。
 
-## 4. 多主机部署边界
+## 4. 数据库迁移（Flyway，2026-11 起）
+
+2026-11 企业化增强开始，schema 由 **Flyway** 管理：`peergrab-backend/peergrab-infrastructure/src/main/resources/db/migration/V1–V9` 是唯一版本化事实源，`init.sql` 只由 `scripts/generate_init_sql.py` 从 `V1__baseline.sql` 生成。完整规则见 [database-migrations.md](../../docs/architecture/database-migrations.md)。
+
+### 4.1 旧卷升级（已有 23 张表、无 `flyway_schema_history`）
+
+```bash
+# 1) 停写并备份（必须验证可恢复，不只看文件存在）
+compose=(docker compose --env-file .env.prod -f docker-compose.prod.yaml)
+"${compose[@]}" stop frontend app worker
+./backup-mysql.sh /path/to/private-backups
+
+# 2) 部署/启动新镜像：app 与 worker 启动时自动 Flyway
+"${compose[@]}" up -d --build app worker frontend
+
+# 3) 检查迁移结果
+"${compose[@]}" logs --tail=200 app | grep -i "Successfully applied\|Migrating schema"
+"${compose[@]}" exec -T mysql sh -c \
+  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --default-character-set=utf8mb4 -uroot peer_grab \
+   -e "SELECT installed_rank,version,description,success FROM flyway_schema_history ORDER BY installed_rank"'
+
+# 4) 冒烟：登录、发布、抢单、结算、对账；确认无 failed 记录
+```
+
+- 旧卷行为：`baseline-on-migrate=true` + `baseline-version=1` → baseline 到 V1（不重跑 V1），再按顺序执行 V2–V9。
+- 多进程同时启动：Flyway 用数据库锁串行执行，后启动的进程等待/跳过已应用版本。
+- **失败处理**：停止新镜像、恢复备份；不要手工改 `flyway_schema_history`。修好后重新发布。
+- **回滚**：Flyway 只前滚（`clean-disabled=true`，无 down migration）。回滚 = 恢复数据库备份 + 回滚应用版本；旧应用必须兼容新 schema（迁移只做加法）。
+- 升级后 `docker/init.sql` 不再需要手工执行；`docker/migrate-*.sql` 是 Flyway 之前的历史脚本，仅供审计，**不要在新旧卷上重复执行**。
+
+### 4.2 文件卷、9002 与追踪开关
+
+- 文件卷：`peergrab-files:/data/files`（app 容器，`PEERGRAB_FILE_STORAGE_DIR=/data/files`）。备份 MySQL 时同时备份该卷；学生认证证件与争议证据都在这里，丢了会破坏认证/仲裁证据链。
+- 管理员：9002（`ADMIN`）用于学生认证审核、提现审批与后台查询；密码放 `.env.prod`（`PEERGRAB_AUTH_DEMO_PASSWORD_9002`），生产必须替换并关闭 demo。
+- 链路追踪：默认关闭。叠加 `docker-compose.observability.yaml` 并设置 `PEERGRAB_TRACING_ENABLED=true`、`PEERGRAB_ZIPKIN_ENDPOINT=http://zipkin:9411/api/v2/spans` 打开（app 与 worker 必须同开关，MQ 消费才能串成一条链）。生产 tracing 后端仍未接入。
+
+### 4.3 性能口径覆盖层：tune / scan-only
+
+- `docker-compose.tune.yaml`（生产 tune）：Hikari 50 / Tomcat 400 / Redis 超时 100ms / settle 扫描 1s + 批 500。2026-11-04 最终评测的服务器侧口径以它为准；仓库默认值（Hikari 20 / 200 线程 / 5s + 100）是开发友好值，不是测试口径。
+- `docker-compose.scan-only.yaml`：关闭 RocketMQ（`PEERGRAB_MQ_ENABLED=false`），验证超时/自动结算/资金事件完全由本地消息表 + outbox + Worker 扫描兜底；用于故障演练，不是日常生产配置。
+- 两个覆盖层的 compose 校验在 CI `compose-config` job 内（`-f docker-compose.tune.yaml config --quiet` / `-f docker-compose.scan-only.yaml config --quiet`）。
+
+## 5. 多主机部署边界
 
 `docker-compose.prod.yaml` 仍是单 ECS 演示栈；同机把 app 扩为两个副本只能缓解进程故障，不能抵御主机或磁盘故障。仓库另提供 [`docker-compose.distributed.yaml`](docker-compose.distributed.yaml)：在至少两台主机分别运行 app、worker 和 frontend，外部负载均衡器只接入健康主机；各主机共用同一个 MySQL 主库、Redis 和 RocketMQ 集群，以及相同 JWT 密钥。所有主机应使用同一提交构建出的镜像摘要。新环境必须先在共享 MySQL 执行迁移，再启动应用。
 

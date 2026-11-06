@@ -2,6 +2,9 @@ package com.peergrab.application.usecase;
 
 import com.peergrab.domain.credit.model.CreditEventType;
 import com.peergrab.domain.credit.ports.CreditRepository;
+import com.peergrab.domain.dispute.model.ArbitrationRecord;
+import com.peergrab.domain.dispute.model.DisputeCase;
+import com.peergrab.domain.dispute.ports.DisputeRepository;
 import com.peergrab.domain.notify.ports.RealtimeNotifier;
 import com.peergrab.domain.errand.model.ArbitrationFavor;
 import com.peergrab.domain.errand.model.Errand;
@@ -11,22 +14,26 @@ import com.peergrab.domain.wallet.model.EscrowOrder;
 import com.peergrab.domain.wallet.model.LedgerEntry;
 import com.peergrab.domain.wallet.ports.FundAuditPort;
 import com.peergrab.domain.wallet.ports.WalletRepository;
+import com.peergrab.application.usecase.dispute.ArbitrationSplitCalculator;
+import com.peergrab.application.usecase.security.ActorRolePolicy;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
- * 仲裁用例：DISPUTED -> SETTLED（支持跑腿）或 DISPUTED -> REFUNDED（支持发单人）。
+ * 仲裁用例：DISPUTED -> SETTLED（支持跑腿 / 部分分账）或 DISPUTED -> REFUNDED（支持发单人）。
  *
- * 只做全额分账两种结果，不做按比例部分分账——比例分账会牵出
- * "佣金怎么算""余数归谁""退多少算合理"一堆边界，而教学价值增量很小。
- *
- * 支持发单人的分支直接复用 RefundErrandUseCase.arbitrateRefund；
- * 支持跑腿的分支需要单独实现，因为它的入口状态是 DISPUTED 而不是 DELIVERED，
- * SettleErrandUseCase 的 casSettle 只认 DELIVERED。
+ * <p>三种裁决方向的资金路径：
+ * <ul>
+ *   <li>RUNNER：复用既有全额结算步骤，业务号 settle:{errandId}；</li>
+ *   <li>PUBLISHER：复用既有仲裁退款步骤，业务号 refund:{errandId}；</li>
+ *   <li>SPLIT：新增原子步骤，业务号 arbitrate:{errandId}，同一事务完成资金 + 裁决记录 + 争议 RESOLVED。</li>
+ * </ul>
+ * 全额分支的裁决记录/争议收敛由 {@link ArbitrationRecordStep} 补写；钱已提交后
+ * 该步骤失败只记日志，重放会按任务终态补写（可自愈）。
  */
 @Service
 public class ArbitrateErrandUseCase {
@@ -41,8 +48,11 @@ public class ArbitrateErrandUseCase {
     private final CacheEvictSupport cacheEvict;
     private final CreditRepository creditRepository;
     private final RealtimeNotifier notifier;
-    private final long arbitratorId;
+    private final ActorRolePolicy rolePolicy;
+    private final DisputeRepository disputeRepository;
+    private final ArbitrationRecordStep recordStep;
 
+    @Autowired
     public ArbitrateErrandUseCase(ErrandRepository errandRepository,
                                   WalletRepository walletRepository,
                                   RefundErrandUseCase refundUseCase,
@@ -51,7 +61,9 @@ public class ArbitrateErrandUseCase {
                                   CacheEvictSupport cacheEvict,
                                   CreditRepository creditRepository,
                                   RealtimeNotifier notifier,
-                                  @Value("${peergrab.auth.arbitrator-id:9001}") long arbitratorId) {
+                                  ActorRolePolicy rolePolicy,
+                                  DisputeRepository disputeRepository,
+                                  ArbitrationRecordStep recordStep) {
         this.errandRepository = errandRepository;
         this.walletRepository = walletRepository;
         this.refundUseCase = refundUseCase;
@@ -60,10 +72,52 @@ public class ArbitrateErrandUseCase {
         this.cacheEvict = cacheEvict;
         this.creditRepository = creditRepository;
         this.notifier = notifier;
-        this.arbitratorId = arbitratorId;
+        this.rolePolicy = rolePolicy;
+        this.disputeRepository = disputeRepository;
+        this.recordStep = recordStep;
     }
 
-    public enum Result { SETTLED_TO_RUNNER, REFUNDED_TO_PUBLISHER, ALREADY_DONE, CONFLICT }
+    /**
+     * @deprecated 仅用于不启动 Spring 的旧单元测试；生产请用 Spring 注入的构造。
+     */
+    @Deprecated
+    public ArbitrateErrandUseCase(ErrandRepository errandRepository,
+                                  WalletRepository walletRepository,
+                                  RefundErrandUseCase refundUseCase,
+                                  ArbitrateSettleStep settleStep,
+                                  FundAuditPort auditPort,
+                                  CacheEvictSupport cacheEvict,
+                                  CreditRepository creditRepository,
+                                  RealtimeNotifier notifier,
+                                  ActorRolePolicy rolePolicy) {
+        this(errandRepository, walletRepository, refundUseCase, settleStep, auditPort,
+                cacheEvict, creditRepository, notifier, rolePolicy, null, null);
+    }
+
+    /**
+     * @deprecated 旧单测兼容构造：固定仲裁员 id。生产请用 Spring 注入的 ActorRolePolicy。
+     */
+    @Deprecated
+    public ArbitrateErrandUseCase(ErrandRepository errandRepository,
+                                  WalletRepository walletRepository,
+                                  RefundErrandUseCase refundUseCase,
+                                  ArbitrateSettleStep settleStep,
+                                  FundAuditPort auditPort,
+                                  CacheEvictSupport cacheEvict,
+                                  CreditRepository creditRepository,
+                                  RealtimeNotifier notifier,
+                                  long arbitratorId) {
+        this(errandRepository, walletRepository, refundUseCase, settleStep, auditPort,
+                cacheEvict, creditRepository, notifier, new ActorRolePolicy(arbitratorId), null, null);
+    }
+
+    public enum Result {
+        SETTLED_TO_RUNNER,
+        REFUNDED_TO_PUBLISHER,
+        SPLIT_SETTLED,
+        ALREADY_DONE,
+        CONFLICT
+    }
 
     private void sideEffect(String name, Runnable action) {
         try {
@@ -73,9 +127,15 @@ public class ArbitrateErrandUseCase {
         }
     }
 
+    /**
+     * 旧入口：按任务 id 裁决全额方向。保留供历史客户端与旧测试使用。
+     * SPLIT 需要 runnerAmountCents，必须走争议维度的新入口。
+     */
     public Result arbitrate(long errandId, ArbitrationFavor favor, long operatorId) {
-        if (operatorId != arbitratorId) {
-            throw new BizException(ErrorCode.UNAUTHORIZED, "仲裁员身份不匹配 actor=" + operatorId);
+        rolePolicy.requireArbitrator(operatorId);
+        if (favor == ArbitrationFavor.SPLIT) {
+            throw new BizException(ErrorCode.ARBITRATION_SPLIT_INVALID,
+                    "SPLIT 必须指定 runnerAmountCents，请使用 POST /api/arbitration/disputes/{id}/decide");
         }
         Errand errand = errandRepository.findById(errandId)
                 .orElseThrow(() -> new BizException(ErrorCode.ERRAND_NOT_FOUND, "id=" + errandId));
@@ -85,8 +145,9 @@ public class ArbitrateErrandUseCase {
             throw new BizException(ErrorCode.ROLE_NOT_ALLOWED, "仲裁员不能裁决自己是当事人的争议");
         }
         if (errand.status() != ErrandStatus.DISPUTED) {
-            // 已经裁决过了（SETTLED/REFUNDED 都是终态）
+            // 已经裁决过了（SETTLED/REFUNDED 都是终态）；旧端点裁决的历史争议在此补记录。
             if (errand.status() == ErrandStatus.SETTLED || errand.status() == ErrandStatus.REFUNDED) {
+                recordFullDecisionIfDisputeExists(errand, favor, operatorId);
                 return Result.ALREADY_DONE;
             }
             throw new BizException(ErrorCode.NOT_ARBITRABLE, "status=" + errand.status());
@@ -99,6 +160,10 @@ public class ArbitrateErrandUseCase {
                         errand.grabberId(), creditRepository.scoreOf(errand.grabberId()),
                         CreditEventType.DISPUTE_LOSE.delta(), "争议败诉"));
             }
+            if (r == RefundErrandUseCase.Result.REFUNDED
+                    || r == RefundErrandUseCase.Result.ALREADY_REFUNDED) {
+                recordFullDecisionIfDisputeExists(errand, ArbitrationFavor.PUBLISHER, operatorId);
+            }
             return r == RefundErrandUseCase.Result.REFUNDED
                     ? Result.REFUNDED_TO_PUBLISHER
                     : (r == RefundErrandUseCase.Result.ALREADY_REFUNDED ? Result.ALREADY_DONE : Result.CONFLICT);
@@ -108,6 +173,7 @@ public class ArbitrateErrandUseCase {
         EscrowOrder escrow = walletRepository.findEscrowByErrandId(errand.campusId(), errandId)
                 .orElseThrow(() -> new BizException(ErrorCode.ESCROW_NOT_FOUND, "errandId=" + errandId));
         if (escrow.status() != EscrowOrder.EscrowStatus.HELD) {
+            recordFullDecisionIfDisputeExists(errand, ArbitrationFavor.RUNNER, operatorId);
             return Result.ALREADY_DONE;
         }
 
@@ -125,8 +191,143 @@ public class ArbitrateErrandUseCase {
             sideEffect("arbitrate-cache-evict", () -> cacheEvict.evictAfterCommit(errandId));
             sideEffect("arbitrate-realtime", () -> notifier.errandStatusChanged(errandId,
                     errand.publisherId(), errand.grabberId(), "SETTLED", errand.round()));
+            recordFullDecisionIfDisputeExists(errand, ArbitrationFavor.RUNNER, operatorId);
             return Result.SETTLED_TO_RUNNER;
         }
         return Result.CONFLICT;
+    }
+
+    /**
+     * 旧端点（按 errandId 裁决）也把 V3 争议单收敛掉：资金已由 settle/refund 路径完成，
+     * 这里补 arbitration_record 并把 dispute 置 RESOLVED；无争议单/已记录时直接跳过。
+     */
+    private void recordFullDecisionIfDisputeExists(Errand errand, ArbitrationFavor favor, long operatorId) {
+        if (disputeRepository == null || recordStep == null || favor == ArbitrationFavor.SPLIT) {
+            return;
+        }
+        var disputeOpt = disputeRepository.findByErrandId(errand.id());
+        if (disputeOpt.isEmpty()) {
+            return;
+        }
+        var dispute = disputeOpt.get();
+        if (disputeRepository.findArbitrationByDispute(dispute.id()).isPresent()) {
+            return;
+        }
+        try {
+            long total = walletRepository.findEscrowByErrandId(errand.campusId(), errand.id())
+                    .map(escrow -> escrow.amount().cents())
+                    .orElse(0L);
+            if (total <= 0) {
+                return;
+            }
+            recordStep.complete(dispute, favor, total, null, operatorId);
+        } catch (RuntimeException e) {
+            log.error("旧端点裁决完成但补写争议记录失败 errandId={} disputeId={}",
+                    errand.id(), dispute.id(), e);
+        }
+    }
+
+    /**
+     * 新入口：按争议 id 裁决，支持 RUNNER / PUBLISHER / SPLIT。
+     *
+     * <p>幂等：已有 arbitration_record 直接返回 ALREADY_DONE，不再执行业务；
+     * 任务已终态但记录缺失时补写记录（资金已提交后的自愈路径）。</p>
+     */
+    public Result decideByDisputeId(long disputeId, ArbitrationFavor favor, Long runnerAmountCents,
+                                    String reason, long operatorId) {
+        rolePolicy.requireArbitrator(operatorId);
+        if (favor == null) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "favor 不能为空");
+        }
+        if (disputeRepository == null || recordStep == null) {
+            throw new IllegalStateException("争议裁决组件未装配，不能按争议 id 裁决");
+        }
+        DisputeCase dispute = disputeRepository.findById(disputeId)
+                .orElseThrow(() -> new BizException(ErrorCode.DISPUTE_NOT_FOUND,
+                        "disputeId=" + disputeId));
+        if (disputeRepository.findArbitrationByDispute(disputeId).isPresent()) {
+            return Result.ALREADY_DONE;
+        }
+        Errand errand = errandRepository.findById(dispute.errandId())
+                .orElseThrow(() -> new BizException(ErrorCode.ERRAND_NOT_FOUND,
+                        "id=" + dispute.errandId()));
+        if (errand.publisherId() == operatorId
+                || (errand.grabberId() != null && errand.grabberId() == operatorId)) {
+            throw new BizException(ErrorCode.ROLE_NOT_ALLOWED, "仲裁员不能裁决自己是当事人的争议");
+        }
+        if (errand.status() == ErrandStatus.SETTLED || errand.status() == ErrandStatus.REFUNDED) {
+            // 资金已裁决、记录可能上次写失败：按终态补写记录后返回幂等结果。
+            healTerminalRecord(dispute, errand, reason, operatorId);
+            return Result.ALREADY_DONE;
+        }
+        if (errand.status() != ErrandStatus.DISPUTED) {
+            throw new BizException(ErrorCode.NOT_ARBITRABLE, "status=" + errand.status());
+        }
+        if (favor == ArbitrationFavor.SPLIT) {
+            return decideSplit(dispute, errand, runnerAmountCents, reason, operatorId);
+        }
+        Result full = arbitrate(errand.id(), favor, operatorId);
+        if (full == Result.SETTLED_TO_RUNNER || full == Result.REFUNDED_TO_PUBLISHER) {
+            recordFullDecision(dispute, favor, escrowTotal(errand), reason, operatorId);
+        }
+        return full;
+    }
+
+    private Result decideSplit(DisputeCase dispute, Errand errand, Long runnerAmountCents,
+                               String reason, long operatorId) {
+        if (runnerAmountCents == null) {
+            throw new BizException(ErrorCode.ARBITRATION_SPLIT_INVALID,
+                    "SPLIT 必须提供 runnerAmountCents");
+        }
+        EscrowOrder escrow = walletRepository.findEscrowByErrandId(errand.campusId(), errand.id())
+                .orElseThrow(() -> new BizException(ErrorCode.ESCROW_NOT_FOUND,
+                        "errandId=" + errand.id()));
+        ArbitrationSplitCalculator.validate(escrow.amount().cents(), runnerAmountCents);
+        if (escrow.status() != EscrowOrder.EscrowStatus.HELD) {
+            return Result.ALREADY_DONE;
+        }
+        long runnerGrossCents = runnerAmountCents;
+        // 账户开通放事务外：事务内 ensure 会先拿 wallet 行锁，破坏统一锁序。
+        walletRepository.ensureUserAccount(errand.grabberId());
+        walletRepository.ensureUserAccount(errand.publisherId());
+        boolean committed = Boolean.TRUE.equals(WalletDeadlockRetry.execute(() ->
+                settleStep.settleSplitFromDispute(errand, escrow, dispute,
+                        runnerGrossCents, operatorId, reason)));
+        if (!committed) {
+            return Result.CONFLICT;
+        }
+        String bizNo = ArbitrationRecord.splitBizNo(errand.id());
+        sideEffect("arbitrate-split-audit", () -> auditPort.record(bizNo, "ARBITRATE_SPLIT",
+                errand.id(), operatorId,
+                String.format("{\"disputeId\":%d,\"favor\":\"SPLIT\",\"runnerGross\":%d}",
+                        dispute.id(), runnerGrossCents), true, null));
+        sideEffect("arbitrate-split-cache-evict", () -> cacheEvict.evictAfterCommit(errand.id()));
+        sideEffect("arbitrate-split-realtime", () -> notifier.errandStatusChanged(errand.id(),
+                errand.publisherId(), errand.grabberId(), ErrandStatus.SETTLED.name(), errand.round()));
+        return Result.SPLIT_SETTLED;
+    }
+
+    /** 全额分支：资金先提交，再补裁决记录；失败只记日志，重放时按终态自愈。 */
+    private void recordFullDecision(DisputeCase dispute, ArbitrationFavor favor,
+                                    long totalCents, String reason, long operatorId) {
+        try {
+            recordStep.complete(dispute, favor, totalCents, reason, operatorId);
+        } catch (RuntimeException e) {
+            log.error("资金已裁决但裁决记录写入失败 disputeId={} errandId={}",
+                    dispute.id(), dispute.errandId(), e);
+        }
+    }
+
+    private void healTerminalRecord(DisputeCase dispute, Errand errand, String reason, long operatorId) {
+        ArbitrationFavor favor = errand.status() == ErrandStatus.SETTLED
+                ? ArbitrationFavor.RUNNER : ArbitrationFavor.PUBLISHER;
+        recordFullDecision(dispute, favor, escrowTotal(errand), reason, operatorId);
+    }
+
+    private long escrowTotal(Errand errand) {
+        return walletRepository.findEscrowByErrandId(errand.campusId(), errand.id())
+                .map(escrow -> escrow.amount().cents())
+                .orElseThrow(() -> new BizException(ErrorCode.ESCROW_NOT_FOUND,
+                        "errandId=" + errand.id()));
     }
 }

@@ -14,6 +14,9 @@ import java.util.List;
  * 设计要点：状态字段没有 public setter，所有状态变更必须走 transitTo()，
  * 于是"必须校验流转合法性""必须带 version"这两条约束在编译期就被固定住，
  * 新人也没法绕过状态机直接改状态。
+ *
+ * 位置与计价字段（pickupBuildingId/...）在发布时一次写入，之后不再变化：
+ * 它们是一次报价的事实快照，详情与广场展示直接复用，不重新计算。
  */
 public class Errand {
 
@@ -24,6 +27,15 @@ public class Errand {
     private final String title;
     private final Money reward;
     private final int slotTotal;
+
+    /** 取送位置与报价快照；legacy 发布（无楼栋）时全部为 null。 */
+    private final Long pickupBuildingId;
+    private final Long deliveryBuildingId;
+    private final Integer pickupFloor;
+    private final Integer deliveryFloor;
+    private final Integer distanceMeters;
+    private final Long pricingRuleId;
+    private final Long quotedFeeCents;
 
     private Long grabberId;
     private ErrandStatus status;
@@ -45,7 +57,10 @@ public class Errand {
     private Errand(long id, long campusId, long publisherId, ErrandType type, String title,
                    Money reward, int slotTotal, Long grabberId, ErrandStatus status,
                    int slotTaken, int round, long version, Instant lockedAt, Instant deliveredAt,
-                   Instant confirmDeadlineAt, Instant autoSettleDeadlineAt, int transferCount) {
+                   Instant confirmDeadlineAt, Instant autoSettleDeadlineAt, int transferCount,
+                   Long pickupBuildingId, Long deliveryBuildingId, Integer pickupFloor,
+                   Integer deliveryFloor, Integer distanceMeters, Long pricingRuleId,
+                   Long quotedFeeCents) {
         this.id = id;
         this.campusId = campusId;
         this.publisherId = publisherId;
@@ -53,6 +68,13 @@ public class Errand {
         this.title = title;
         this.reward = reward;
         this.slotTotal = slotTotal;
+        this.pickupBuildingId = pickupBuildingId;
+        this.deliveryBuildingId = deliveryBuildingId;
+        this.pickupFloor = pickupFloor;
+        this.deliveryFloor = deliveryFloor;
+        this.distanceMeters = distanceMeters;
+        this.pricingRuleId = pricingRuleId;
+        this.quotedFeeCents = quotedFeeCents;
         this.grabberId = grabberId;
         this.status = status;
         this.slotTaken = slotTaken;
@@ -68,14 +90,31 @@ public class Errand {
     /** 新建草稿：此时还没托管资金，所以不能是 PUBLISHED */
     public static Errand draft(long id, long campusId, long publisherId, ErrandType type,
                                String title, Money reward, int slotTotal) {
+        return draft(id, campusId, publisherId, type, title, reward, slotTotal,
+                null, null, null, null, null, null, null);
+    }
+
+    /**
+     * 新建带取送位置与报价快照的草稿。
+     * 报价由服务端计算，quotedFeeCents 必须与托管的 reward 一致。
+     */
+    public static Errand draft(long id, long campusId, long publisherId, ErrandType type,
+                               String title, Money reward, int slotTotal,
+                               Long pickupBuildingId, Long deliveryBuildingId,
+                               Integer pickupFloor, Integer deliveryFloor,
+                               Integer distanceMeters, Long pricingRuleId, Long quotedFeeCents) {
         if (reward.isZero()) {
             throw new IllegalArgumentException("悬赏金额必须大于 0");
         }
         if (slotTotal != 1) {
             throw new IllegalArgumentException("当前任务模型只支持一个名额");
         }
+        validateLocation(pickupBuildingId, deliveryBuildingId, pickupFloor, deliveryFloor,
+                distanceMeters, pricingRuleId, quotedFeeCents);
         return new Errand(id, campusId, publisherId, type, title, reward, slotTotal,
-                null, ErrandStatus.DRAFT, 0, 0, 0L, null, null, null, null, 0);
+                null, ErrandStatus.DRAFT, 0, 0, 0L, null, null, null, null, 0,
+                pickupBuildingId, deliveryBuildingId, pickupFloor, deliveryFloor,
+                distanceMeters, pricingRuleId, quotedFeeCents);
     }
 
     /** 从存储重建聚合，不做业务校验（数据已经是既成事实） */
@@ -84,7 +123,8 @@ public class Errand {
                                    ErrandStatus status, int slotTaken, int round, long version,
                                    Instant lockedAt) {
         return new Errand(id, campusId, publisherId, type, title, reward, slotTotal, grabberId,
-                status, slotTaken, round, version, lockedAt, null, null, null, 0);
+                status, slotTaken, round, version, lockedAt, null, null, null, 0,
+                null, null, null, null, null, null, null);
     }
 
     /** 从存储重建（带送达时间），自动结算扫描需要 deliveredAt */
@@ -102,7 +142,7 @@ public class Errand {
                                    ErrandStatus status, int slotTaken, int round, long version,
                                    Instant lockedAt, Instant deliveredAt,
                                    Instant confirmDeadlineAt, Instant autoSettleDeadlineAt) {
-        return new Errand(id, campusId, publisherId, type, title, reward, slotTotal, grabberId,
+        return rehydrate(id, campusId, publisherId, type, title, reward, slotTotal, grabberId,
                 status, slotTaken, round, version, lockedAt, deliveredAt,
                 confirmDeadlineAt, autoSettleDeadlineAt, 0);
     }
@@ -114,9 +154,59 @@ public class Errand {
                                    Instant lockedAt, Instant deliveredAt,
                                    Instant confirmDeadlineAt, Instant autoSettleDeadlineAt,
                                    int transferCount) {
+        return rehydrate(id, campusId, publisherId, type, title, reward, slotTotal, grabberId,
+                status, slotTaken, round, version, lockedAt, deliveredAt,
+                confirmDeadlineAt, autoSettleDeadlineAt, transferCount,
+                null, null, null, null, null, null, null);
+    }
+
+    /** 从存储重建（带取送位置与报价快照）。 */
+    public static Errand rehydrate(long id, long campusId, long publisherId, ErrandType type,
+                                   String title, Money reward, int slotTotal, Long grabberId,
+                                   ErrandStatus status, int slotTaken, int round, long version,
+                                   Instant lockedAt, Instant deliveredAt,
+                                   Instant confirmDeadlineAt, Instant autoSettleDeadlineAt,
+                                   int transferCount, Long pickupBuildingId,
+                                   Long deliveryBuildingId, Integer pickupFloor,
+                                   Integer deliveryFloor, Integer distanceMeters,
+                                   Long pricingRuleId, Long quotedFeeCents) {
         return new Errand(id, campusId, publisherId, type, title, reward, slotTotal, grabberId,
                 status, slotTaken, round, version, lockedAt, deliveredAt,
-                confirmDeadlineAt, autoSettleDeadlineAt, transferCount);
+                confirmDeadlineAt, autoSettleDeadlineAt, transferCount,
+                pickupBuildingId, deliveryBuildingId, pickupFloor, deliveryFloor,
+                distanceMeters, pricingRuleId, quotedFeeCents);
+    }
+
+    /**
+     * 位置字段要么整组为 null（legacy 发布，客户端自报金额），要么整组完整。
+     * 只允许"全部为空"或"取送楼栋 + 楼层 + 距离 + 规则 + 报价"齐备，
+     * 避免出现"半套位置"让详情页展示一半、资金按另一套算。
+     */
+    private static void validateLocation(Long pickupBuildingId, Long deliveryBuildingId,
+                                         Integer pickupFloor, Integer deliveryFloor,
+                                         Integer distanceMeters, Long pricingRuleId,
+                                         Long quotedFeeCents) {
+        boolean anyPresent = pickupBuildingId != null || deliveryBuildingId != null
+                || pickupFloor != null || deliveryFloor != null || distanceMeters != null
+                || pricingRuleId != null || quotedFeeCents != null;
+        if (!anyPresent) {
+            return;
+        }
+        if (pickupBuildingId == null || deliveryBuildingId == null) {
+            throw new IllegalArgumentException("带位置的任务必须同时提供取件楼栋与送达楼栋");
+        }
+        if (pickupFloor == null || pickupFloor < 1 || deliveryFloor == null || deliveryFloor < 1) {
+            throw new IllegalArgumentException("取送楼层必须从 1 开始");
+        }
+        if (distanceMeters == null || distanceMeters < 0) {
+            throw new IllegalArgumentException("取送距离不能为负");
+        }
+        if (pricingRuleId == null || pricingRuleId <= 0) {
+            throw new IllegalArgumentException("带位置的任务必须记录计价规则");
+        }
+        if (quotedFeeCents == null || quotedFeeCents <= 0) {
+            throw new IllegalArgumentException("带位置的任务必须记录服务端报价");
+        }
     }
 
     /**
@@ -314,6 +404,11 @@ public class Errand {
         return slotTaken < slotTotal;
     }
 
+    /** 是否为带取送楼栋/报价的新发布路径（legacy 任务为 false）。 */
+    public boolean hasLocation() {
+        return quotedFeeCents != null;
+    }
+
     public long id() { return id; }
     public long campusId() { return campusId; }
     public long publisherId() { return publisherId; }
@@ -331,6 +426,13 @@ public class Errand {
     public Instant deliveredAt() { return deliveredAt; }
     public Instant confirmDeadlineAt() { return confirmDeadlineAt; }
     public Instant autoSettleDeadlineAt() { return autoSettleDeadlineAt; }
+    public Long pickupBuildingId() { return pickupBuildingId; }
+    public Long deliveryBuildingId() { return deliveryBuildingId; }
+    public Integer pickupFloor() { return pickupFloor; }
+    public Integer deliveryFloor() { return deliveryFloor; }
+    public Integer distanceMeters() { return distanceMeters; }
+    public Long pricingRuleId() { return pricingRuleId; }
+    public Long quotedFeeCents() { return quotedFeeCents; }
     public List<ErrandStatusChanged> changes() { return List.copyOf(changes); }
 
     /** 领域事件：状态流转记录，落 errand_status_log 做事件溯源 */

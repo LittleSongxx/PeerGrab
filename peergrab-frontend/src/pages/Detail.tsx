@@ -1,18 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { api, STATUS_TEXT, BizError } from '../api';
+import type { StatusChange } from '../api';
+import {
+  useDisputeQuery,
+  useErrandDetailQuery,
+  useErrandReviewsQuery,
+  useTimelineQuery,
+} from '../api/queries';
+import { useEvidenceMutation, useReviewMutation, useUploadMutation } from '../api/mutations';
 import { formatCents } from '../utils/money';
 import { showToast } from '../utils/toast';
 import LoadingSkeleton from '../components/LoadingSkeleton';
-import type { ErrandCard, StatusChange } from '../api';
 import ActionButtons from '../components/ActionButtons';
+import QuotePanel from '../components/QuotePanel';
+import ReviewDialog from '../components/ReviewDialog';
 import { recoverPendingGrab } from '../grabRequests';
-import { subscribeWs } from '../ws';
 
 interface Props {
   errandId: string;
 }
 
-const TERMINAL = new Set(['SETTLED', 'CANCELLED', 'REFUNDED']);
 const ROLE_TEXT: Record<string, string> = {
   PUBLISHER: '发单人', CURRENT_RUNNER: '当前跑腿', ARBITRATOR: '仲裁员', VIEWER: '访客',
 };
@@ -31,8 +39,6 @@ const STATUS_HINT: Record<string, string> = {
   DISPUTED: '任务正在仲裁，资金暂时保持托管。',
   REFUNDED: '任务已退款，悬赏已退回发单人。',
 };
-
-/** 仲裁成功的两种结果；其他值（ALREADY_DONE / CONFLICT 等）按未完成提示 */
 const ARBITRATE_RESULT_TEXT: Record<string, string> = {
   SETTLED_TO_RUNNER: '支持跑腿，资金已结算',
   REFUNDED_TO_PUBLISHER: '支持发单人，资金已退回',
@@ -43,126 +49,149 @@ const ARBITRATE_UNFINISHED_TEXT: Record<string, string> = {
 };
 
 export default function Detail({ errandId }: Props) {
-  const [card, setCard] = useState<ErrandCard | null>(null);
-  const [timeline, setTimeline] = useState<StatusChange[]>([]);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [timelineError, setTimelineError] = useState<string | null>(null);
-  const [actionNotice, setActionNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const queryClient = useQueryClient();
+  const detailQuery = useErrandDetailQuery(errandId);
+  const timelineQuery = useTimelineQuery(errandId);
+  const reviewsQuery = useErrandReviewsQuery(errandId);
+  const card = detailQuery.data ?? null;
+  const timeline: StatusChange[] = timelineQuery.data ?? [];
+  const reviews = reviewsQuery.data ?? [];
+  const canSeeDispute =
+    !!card &&
+    (card.status === 'DISPUTED' ||
+      card.availableActions.includes('DISPUTE') ||
+      card.availableActions.includes('ARBITRATE'));
+  const disputeQuery = useDisputeQuery(errandId, canSeeDispute);
+  const dispute = disputeQuery.data ?? null;
+
   const [arbitrating, setArbitrating] = useState(false);
   const [arbitrationBusy, setArbitrationBusy] = useState(false);
-  // 迟到响应守卫：切换到另一个任务后，旧任务的响应不能覆盖当前页面。
-  const requestVersion = useRef(0);
-  // v2 抢单恢复每个任务只尝试一次，避免详情页 10s 轮询反复查询。
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [evidenceText, setEvidenceText] = useState('');
+  const [evidenceFileUrl, setEvidenceFileUrl] = useState<string | null>(null);
+  const [evidenceFileName, setEvidenceFileName] = useState<string | null>(null);
+
+  const reviewMutation = useReviewMutation(errandId);
+  const evidenceMutation = useEvidenceMutation(errandId);
+  const uploadMutation = useUploadMutation();
   const grabRecoveryDone = useRef(false);
 
-  const load = useCallback(() => {
-    const version = ++requestVersion.current;
-    api.detail(errandId)
-      .then((item) => {
-        if (version !== requestVersion.current) return;
-        setCard(item);
-        setDetailError(null);
-      })
-      .catch((e: Error) => {
-        if (version === requestVersion.current) setDetailError(e.message);
-      });
-    api.timeline(errandId)
-      .then((items) => {
-        if (version !== requestVersion.current) return;
-        setTimeline(items);
-        setTimelineError(null);
-      })
-      .catch((e: Error) => {
-        if (version === requestVersion.current) setTimelineError(e.message);
-      });
-  }, [errandId]);
+  const reload = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['errands'] });
+    void queryClient.invalidateQueries({ queryKey: ['wallet'] });
+  }, [queryClient]);
 
   useEffect(() => {
-    setCard(null);
-    setTimeline([]);
-    setDetailError(null);
-    setTimelineError(null);
-    setActionNotice(null);
     setArbitrating(false);
+    setReviewOpen(false);
+    setEvidenceText('');
+    setEvidenceFileUrl(null);
+    setEvidenceFileName(null);
     grabRecoveryDone.current = false;
-    requestVersion.current += 1;
-    return () => { requestVersion.current += 1; };
   }, [errandId]);
 
+  // v2 抢单恢复：202/网络中断后重新进入详情页时，用持久化的同一 requestId 查询终态。
   useEffect(() => {
-    load();
-    // P5：WS 推送驱动刷新（worker 触发的变更推不到，靠低频轮询兜底）
-    const unsub = subscribeWs((event) => {
-      if (event.type === 'errand.status'
-          && String(event.payload.errandId) === String(errandId)) {
-        load();
-      }
-    });
-    // 非终态时保留低频轮询（10s）：覆盖 worker 触发的流转/自动结算
-    let t: number | undefined;
-    if (card && !TERMINAL.has(card.status)) {
-      t = window.setInterval(load, 10000);
-    }
-    return () => { unsub(); if (t) window.clearInterval(t); };
-  }, [load, card?.status, errandId]);
-
-  // v2 抢单恢复：202/网络中断后用户重新进入详情页时，用持久化的同一 requestId
-  // 查询终态，避免出现「其实已抢中、页面却还显示可抢」的误导。
-  useEffect(() => {
-    if (grabRecoveryDone.current) return;
-    // 只要这个用户在当前任务上存在未终结请求键就恢复一次；不要求卡片仍可抢——
-    // “已抢中但响应丢失”时卡片通常已是 LOCKED，按 PUBLISHED+GRAB 过滤会永远不恢复。
-    if (!card) return;
+    if (!card || grabRecoveryDone.current) return;
     grabRecoveryDone.current = true;
     recoverPendingGrab(card.id, card.round)
       .then((outcome) => {
         if (!outcome) return;
         if (outcome.kind === 'success') {
           showToast('success', '上次抢单已成功，正在刷新任务状态。');
-          load();
+          reload();
         } else if (outcome.kind === 'failure') {
           showToast(outcome.retryable ? 'info' : 'error', `${outcome.message}（${outcome.code}）`);
-          if (!outcome.retryable) load();
-        } else if (outcome.kind === 'processing') {
+          if (!outcome.retryable) reload();
+        } else {
           showToast('info', outcome.message);
         }
       })
       .catch(() => {
-        // 恢复查询失败不阻断详情加载；用户手动抢单时会复用同一 requestId 再次收敛。
+        // 恢复失败不阻断详情加载。
       });
-  }, [card, load]);
+  }, [card, reload]);
 
   const arbitrate = async (favor: 'RUNNER' | 'PUBLISHER') => {
     setArbitrationBusy(true);
-    setActionNotice(null);
     try {
-      const r = await api.arbitrate(errandId, favor);
+      const result = await api.arbitrate(errandId, favor);
       window.dispatchEvent(new Event('peergrab:wallet-changed'));
-      const outcome = ARBITRATE_RESULT_TEXT[r.result];
+      const outcome = ARBITRATE_RESULT_TEXT[result.result];
       if (outcome) {
-        setActionNotice({ kind: 'success', text: `仲裁完成：${outcome}` });
         showToast('success', `仲裁完成：${outcome}`);
         setArbitrating(false);
       } else {
-        // 非成功结果按错误展示，避免把“未生效”误报成仲裁完成
-        const message = `仲裁未完成：${ARBITRATE_UNFINISHED_TEXT[r.result] || r.result || '未知结果'}`;
-        setActionNotice({ kind: 'error', text: message });
-        showToast('error', message);
+        showToast('error', `仲裁未完成：${ARBITRATE_UNFINISHED_TEXT[result.result] || result.result || '未知结果'}`);
       }
-      load();
-    } catch (e) {
-      setActionNotice({ kind: 'error', text: e instanceof BizError ? `${e.message}（${e.code}）` : '网络错误，请稍后重试。' });
+      reload();
+    } catch (error) {
+      showToast('error', error instanceof BizError ? `${error.message}（${error.code}）` : '网络错误，请稍后重试。');
     } finally {
       setArbitrationBusy(false);
     }
   };
 
+  const submitReview = async (payload: { rating: number; comment: string; tags: string[] }) => {
+    try {
+      await reviewMutation.mutateAsync(payload);
+      showToast('success', '评价已提交，感谢你的反馈。');
+      setReviewOpen(false);
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : '评价提交失败');
+    }
+  };
+
+  const uploadEvidence = async (file: File) => {
+    try {
+      const uploaded = await uploadMutation.mutateAsync(file);
+      setEvidenceFileUrl(uploaded.url);
+      setEvidenceFileName(uploaded.fileName);
+      showToast('success', '证据文件已上传');
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : '上传失败');
+    }
+  };
+
+  const submitEvidence = async () => {
+    if (!evidenceText.trim()) {
+      showToast('error', '请填写证据说明');
+      return;
+    }
+    try {
+      await evidenceMutation.mutateAsync({
+        description: evidenceText.trim(),
+        fileUrl: evidenceFileUrl ?? undefined,
+        fileName: evidenceFileName ?? undefined,
+      });
+      showToast('success', '证据已提交，等待仲裁员审核。');
+      setEvidenceText('');
+      setEvidenceFileUrl(null);
+      setEvidenceFileName(null);
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : '证据提交失败');
+    }
+  };
+
+  const isParty = card?.role === 'PUBLISHER' || card?.role === 'CURRENT_RUNNER';
+  const isTerminal = !!card && ['SETTLED', 'REFUNDED', 'CANCELLED'].includes(card.status);
+  const canReview =
+    !!card && isTerminal && card.hasReviewed === false &&
+    (card.availableActions.includes('REVIEW') || isParty);
+  const reviewActionCard = useMemo(() => {
+    if (!card) return null;
+    if (!canReview) return card;
+    return card.availableActions.includes('REVIEW')
+      ? card
+      : { ...card, availableActions: [...card.availableActions, 'REVIEW'] };
+  }, [card, canReview]);
+
   if (!card) {
-    return detailError ? (
+    return detailQuery.isError ? (
       <div className="empty-state detail-empty" role="status">
         <h2>暂时无法打开任务</h2>
-        <p>{detailError}</p>
-        <button type="button" className="btn btn-secondary" onClick={load}>重试</button>
+        <p>{detailQuery.error instanceof Error ? detailQuery.error.message : '网络错误'}</p>
+        <button type="button" className="btn btn-secondary" onClick={() => void detailQuery.refetch()}>重试</button>
       </div>
     ) : (
       <div className="detail-page" data-testid="detail-page">
@@ -170,6 +199,8 @@ export default function Detail({ errandId }: Props) {
       </div>
     );
   }
+
+  const targetName = card.role === 'CURRENT_RUNNER' ? '发单人' : '跑腿伙伴';
 
   return (
     <div className="detail-page" data-testid="detail-page">
@@ -183,11 +214,7 @@ export default function Detail({ errandId }: Props) {
         <span className={`status status-${card.status}`}>{STATUS_TEXT[card.status] ?? card.status}</span>
       </header>
 
-      {detailError && <div className="banner warn" role="alert">更新任务失败：{detailError}</div>}
-      {actionNotice && (
-        <div className={`banner ${actionNotice.kind === 'error' ? 'warn' : 'info'}`}
-          role={actionNotice.kind === 'error' ? 'alert' : 'status'}>{actionNotice.text}</div>
-      )}
+      {detailQuery.isError && <div className="banner warn" role="alert">更新任务失败</div>}
 
       <section className="detail-summary" aria-label="任务概览">
         <div className="detail-summary__reward">
@@ -220,8 +247,15 @@ export default function Detail({ errandId }: Props) {
                 <p>页面会根据任务进度和你的身份显示可用操作。</p>
               </div>
             </div>
-            {card.availableActions.length > 0
-              ? <ActionButtons card={card} onChanged={load} onRequestArbitration={() => setArbitrating(true)} />
+            {reviewActionCard && reviewActionCard.availableActions.length > 0
+              ? (
+                <ActionButtons
+                  card={reviewActionCard}
+                  onChanged={reload}
+                  onRequestArbitration={() => setArbitrating(true)}
+                  onRequestReview={() => setReviewOpen(true)}
+                />
+              )
               : <p className="detail-actions__idle">当前无需你操作；有新进度时，这里会显示下一步。</p>}
 
             {arbitrating && card.availableActions.includes('ARBITRATE') && (
@@ -233,9 +267,9 @@ export default function Detail({ errandId }: Props) {
                 <p>请核对事实后选择托管资金去向。提交后将完成本次仲裁。</p>
                 <div className="arbitrate-choose">
                   <button type="button" className="btn btn-deliver" disabled={arbitrationBusy}
-                    onClick={() => arbitrate('RUNNER')}>支持跑腿 · 结算悬赏</button>
+                    onClick={() => void arbitrate('RUNNER')}>支持跑腿 · 结算悬赏</button>
                   <button type="button" className="btn btn-cancel" disabled={arbitrationBusy}
-                    onClick={() => arbitrate('PUBLISHER')}>支持发单人 · 全额退款</button>
+                    onClick={() => void arbitrate('PUBLISHER')}>支持发单人 · 全额退款</button>
                 </div>
               </div>
             )}
@@ -247,10 +281,111 @@ export default function Detail({ errandId }: Props) {
             </div>
             <dl className="detail-facts__list">
               <div><dt>任务编号</dt><dd>#{card.id}</dd></div>
-              <div><dt>发单人</dt><dd>#{String(card.publisherId).slice(-6)}</dd></div>
-              <div><dt>当前跑腿</dt><dd>{card.grabberId && card.grabberId !== '-1' ? `#${String(card.grabberId).slice(-6)}` : '等待接单'}</dd></div>
+              <div><dt>发单人</dt><dd><a href={`#/users/${card.publisherId}`}>#{String(card.publisherId).slice(-6)}</a></dd></div>
+              <div><dt>当前跑腿</dt><dd>{card.grabberId && card.grabberId !== '-1'
+                ? <a href={`#/users/${card.grabberId}`}>#{String(card.grabberId).slice(-6)}</a> : '等待接单'}</dd></div>
+              <div><dt>取件地点</dt><dd>{card.pickupBuilding ? `${card.pickupBuilding.name} · ${card.pickupFloor ?? 1} 层` : '—'}</dd></div>
+              <div><dt>送达地点</dt><dd>{card.deliveryBuilding ? `${card.deliveryBuilding.name} · ${card.deliveryFloor ?? 1} 层` : '—'}</dd></div>
+              <div><dt>路线距离</dt><dd>{card.distanceText ?? (card.distanceMeters ? `${card.distanceMeters} 米` : '—')}</dd></div>
               <div><dt>流转轮次</dt><dd>第 {card.round + 1} 轮</dd></div>
             </dl>
+            {card.quote && (
+              <div className="detail-quote">
+                <QuotePanel quote={card.quote} compact />
+              </div>
+            )}
+          </section>
+
+          {dispute && (
+            <section className="section-card dispute-panel" aria-labelledby="dispute-title" data-testid="dispute-panel">
+              <div className="section-heading">
+                <div>
+                  <span className="section-heading__eyebrow">DISPUTE</span>
+                  <h2 id="dispute-title">争议与证据</h2>
+                  <p>争议期间托管资金保持冻结，由仲裁员根据双方证据裁决。</p>
+                </div>
+                <span className={dispute.status === 'OPEN' ? 'tag amber' : 'tag green'}>
+                  {dispute.status === 'OPEN' ? '待仲裁' : '已裁决'}
+                </span>
+              </div>
+              <p className="muted">发起原因：{dispute.reason || '未填写'}</p>
+              <ul className="evidence-list">
+                {dispute.evidence.map((item) => (
+                  <li key={item.id} className="evidence-item">
+                    <strong>{item.uploaderId === String(card.publisherId) ? '发单人' : '跑腿'}</strong>
+                    <p>{item.description}</p>
+                    {item.fileUrl && <a href={item.fileUrl} target="_blank" rel="noreferrer">{item.fileName ?? '查看附件'}</a>}
+                    <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('zh-CN')}</time>
+                  </li>
+                ))}
+                {dispute.evidence.length === 0 && <li className="muted">暂无证据。</li>}
+              </ul>
+              {dispute.status === 'OPEN' && isParty && (
+                <div className="evidence-form" data-testid="dispute-evidence-form">
+                  <label htmlFor="evidence-desc">补充证据说明</label>
+                  <textarea id="evidence-desc" data-testid="dispute-evidence-text" rows={3} maxLength={300}
+                    value={evidenceText} onChange={(event) => setEvidenceText(event.target.value)}
+                    placeholder="例如：约定地点无人、沟通记录、送达凭证说明…" />
+                  <div className="evidence-form__actions">
+                    <label className="btn btn-secondary upload-btn">
+                      {uploadMutation.isPending ? '上传中…' : (evidenceFileName ?? '上传附件')}
+                      <input type="file" accept="image/*,.pdf" hidden
+                        data-testid="dispute-evidence-file"
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          if (file) void uploadEvidence(file);
+                        }} />
+                    </label>
+                    <button type="button" className="btn btn-primary" data-testid="dispute-evidence-submit"
+                      disabled={evidenceMutation.isPending}
+                      onClick={() => void submitEvidence()}>
+                      {evidenceMutation.isPending ? '提交中…' : '提交证据'}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {dispute.status === 'DECIDED' && (
+                <p className="banner info">
+                  裁决结果：{dispute.favor === 'RUNNER' ? '支持跑腿' : dispute.favor === 'PUBLISHER' ? '支持发单人' : '分摊'}
+                  {dispute.reasonOfDecision ? ` · ${dispute.reasonOfDecision}` : ''}
+                </p>
+              )}
+            </section>
+          )}
+
+          <section className="section-card review-panel" aria-labelledby="review-title" data-testid="review-panel">
+            <div className="section-heading">
+              <div>
+                <span className="section-heading__eyebrow">REVIEWS</span>
+                <h2 id="review-title">交易评价</h2>
+                <p>任务进入终态后，双方可以互相评价；评价会影响信用与排序。</p>
+              </div>
+              {canReview && (
+                <button type="button" className="btn btn-secondary" data-testid="open-review"
+                  onClick={() => setReviewOpen(true)}>
+                  {card.hasReviewed ? '已评价' : '评价本次交易'}
+                </button>
+              )}
+            </div>
+            {reviews.length === 0 ? (
+              <p className="muted">还没有评价。</p>
+            ) : (
+              <ul className="review-list">
+                {reviews.map((review) => (
+                  <li key={review.id} className="review-item">
+                    <div className="review-item__head">
+                      <strong>{review.fromDisplayName ?? `用户 #${String(review.fromUserId).slice(-6)}`}</strong>
+                      <span className="review-stars-static">{'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)}</span>
+                      <time dateTime={review.createdAt}>{new Date(review.createdAt).toLocaleDateString('zh-CN')}</time>
+                    </div>
+                    <p>{review.comment}</p>
+                    {review.tags.length > 0 && (
+                      <div className="review-tags">{review.tags.map((tag) => <span key={tag} className="tag-chip">{tag}</span>)}</div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </div>
 
@@ -259,10 +394,10 @@ export default function Detail({ errandId }: Props) {
             <div><span className="section-heading__eyebrow">ACTIVITY</span><h2 id="detail-timeline-title">任务进度</h2>
               <p>每一步状态变化都会记录在这里。</p></div>
           </div>
-          {timelineError && (
+          {timelineQuery.isError && (
             <div className="banner warn" role="alert">
-              进度加载失败：{timelineError}{" "}
-              <button type="button" className="link-btn" onClick={load}>重试</button>
+              进度加载失败{" "}
+              <button type="button" className="link-btn" onClick={() => void timelineQuery.refetch()}>重试</button>
             </div>
           )}
           {timeline.length === 0 ? <p className="detail-timeline__empty">暂无进度记录。</p> : (
@@ -286,6 +421,14 @@ export default function Detail({ errandId }: Props) {
           <p className="detail-timeline__hint">抢单后若未及时确认，系统会自动释放名额并重新开放任务。</p>
         </aside>
       </div>
+
+      <ReviewDialog
+        open={reviewOpen}
+        targetName={targetName}
+        busy={reviewMutation.isPending}
+        onClose={() => setReviewOpen(false)}
+        onSubmit={(payload) => void submitReview(payload)}
+      />
     </div>
   );
 }

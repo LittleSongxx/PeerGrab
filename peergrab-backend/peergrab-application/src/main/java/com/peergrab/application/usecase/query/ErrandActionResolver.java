@@ -2,11 +2,12 @@ package com.peergrab.application.usecase.query;
 
 import com.peergrab.domain.errand.model.Errand;
 import com.peergrab.domain.errand.model.ErrandStatus;
-import org.springframework.beans.factory.annotation.Value;
+import com.peergrab.domain.identity.model.Role;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 计算"当前请求者对这个任务能做什么"（availableActions）。
@@ -19,37 +20,50 @@ import java.util.List;
  *
  * ── 如何不产生第二份状态机 ──
  * 本类不重写"哪些状态能流转"，而是复用领域层的 allowedTargets() 做候选过滤，
- * 只在其上叠加"谁有资格"的身份判断。流转规则变了，这里自动跟着变。
+ * 只在其上叠加"谁有资格"的角色/身份判断。流转规则变了，这里自动跟着变。
  */
 @Component
 public class ErrandActionResolver {
 
-    /** 平台仲裁员的固定用户 id，由配置给定。真实系统里是角色系统，本项目简化 */
-    private final long arbitratorId;
+    /** 兼容旧单测的固定仲裁员 id；生产 Bean 不设置它。 */
+    private final Long fixedArbitratorId;
 
-    public ErrandActionResolver(@Value("${peergrab.auth.arbitrator-id:9001}") long arbitratorId) {
-        this.arbitratorId = arbitratorId;
+    @org.springframework.beans.factory.annotation.Autowired
+    public ErrandActionResolver() {
+        this.fixedArbitratorId = null;
     }
 
-    public record Resolved(List<String> actions, String role) {}
+    /**
+     * @deprecated 仅用于不启动 Spring 的旧单元测试；新代码请传 viewer 的角色集合。
+     */
+    @Deprecated
+    public ErrandActionResolver(long arbitratorId) {
+        this.fixedArbitratorId = arbitratorId;
+    }
 
-    public Resolved resolve(Errand errand, long viewerId) {
-        return resolve(errand.status(), errand.publisherId(), errand.grabberId(), viewerId);
+    public record Resolved(List<String> actions, String role) {
+    }
+
+    public Resolved resolve(Errand errand, long viewerId, Set<Role> roles) {
+        return resolve(errand.status(), errand.publisherId(), errand.grabberId(), viewerId, roles);
     }
 
     /** Cached detail carries these fields, so action resolution needs no extra DB read. */
-    public Resolved resolve(ErrandStatus status, long publisherId, Long grabberId, long viewerId) {
+    public Resolved resolve(ErrandStatus status, long publisherId, Long grabberId,
+                            long viewerId, Set<Role> roles) {
+        Set<Role> safeRoles = roles == null ? Set.of() : roles;
         List<String> actions = new ArrayList<>();
 
         boolean isPublisher = publisherId == viewerId;
         boolean isCurrentRunner = grabberId != null && grabberId == viewerId;
-        boolean isArbitrator = viewerId == arbitratorId;
+        boolean isArbitrator = safeRoles.contains(Role.ARBITRATOR);
+        boolean isAdmin = safeRoles.contains(Role.ADMIN);
+        boolean tradable = safeRoles.contains(Role.USER) && !isArbitrator && !isAdmin;
 
-        // 抢单：任何非发单人、非仲裁员的跑腿都可以（仲裁员不参与交易，避免自裁）
-        if (status.grabbable() && !isPublisher && !isArbitrator) {
+        // 抢单：纯 USER 角色、非发单人；管理员/仲裁员不参与交易（避免自裁）。
+        if (status.grabbable() && !isPublisher && tradable) {
             actions.add("GRAB");
         }
-        // 确认接单：只有当前抢中者
         if (status == ErrandStatus.LOCKED && isCurrentRunner) {
             actions.add("CONFIRM");
         }
@@ -65,10 +79,6 @@ public class ErrandActionResolver {
             actions.add("SETTLE");
         }
         // 取消：发单人，仅限没人接单的早期状态。
-        // 注意这里比状态机更严：canTransitTo 允许 LOCKED->CANCELLED（P1 定义），
-        // 但领域聚合 cancelByPublisher 要求 DRAFT/PUBLISHED——已有人抢中就不可无偿取消。
-        // 两处规则不一致时 Resolver 必须跟随更严的领域规则，否则前端给了按钮、
-        // 点下去却被业务层拒绝（ApiEndpointIT 的 LOCKED 状态期望就是被这个坑揪出来的）
         if (isPublisher && (status == ErrandStatus.DRAFT || status == ErrandStatus.PUBLISHED)) {
             actions.add("CANCEL");
         }
@@ -82,11 +92,41 @@ public class ErrandActionResolver {
         if (isArbitrator && status == ErrandStatus.DISPUTED) {
             actions.add("ARBITRATE");
         }
+        // 评价：终态且是这笔交易的当事人（发单人 / 当前或历史抢中者）。
+        if ((status == ErrandStatus.SETTLED || status == ErrandStatus.REFUNDED)
+                && (isPublisher || isCurrentRunner)) {
+            actions.add("REVIEW");
+        }
 
         String role = isArbitrator ? "ARBITRATOR"
+                : isAdmin ? "ADMIN"
                 : isPublisher ? "PUBLISHER"
                 : isCurrentRunner ? "CURRENT_RUNNER"
                 : "VIEWER";
         return new Resolved(actions, role);
+    }
+
+    // ---------------------------------------------------------------- legacy
+
+    /**
+     * @deprecated 旧接口：没有角色上下文，只能按固定仲裁员 id 推断。请改用带 roles 的重载。
+     */
+    @Deprecated
+    public Resolved resolve(Errand errand, long viewerId) {
+        return resolve(errand.status(), errand.publisherId(), errand.grabberId(), viewerId,
+                legacyRoles(viewerId));
+    }
+
+    /**
+     * @deprecated 旧接口：没有角色上下文，只能按固定仲裁员 id 推断。请改用带 roles 的重载。
+     */
+    @Deprecated
+    public Resolved resolve(ErrandStatus status, long publisherId, Long grabberId, long viewerId) {
+        return resolve(status, publisherId, grabberId, viewerId, legacyRoles(viewerId));
+    }
+
+    private Set<Role> legacyRoles(long viewerId) {
+        return fixedArbitratorId != null && fixedArbitratorId == viewerId
+                ? Set.of(Role.ARBITRATOR) : Set.of(Role.USER);
     }
 }

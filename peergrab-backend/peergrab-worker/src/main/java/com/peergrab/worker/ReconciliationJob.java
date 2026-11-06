@@ -18,6 +18,8 @@ import java.util.List;
  *       说明"账目对但余额显示错了"，用户会看到错误余额。
  *   L3 托管闭环：每张 RELEASED/REFUNDED 的托管单都有对应的结算/退款流水；
  *       任务已结算/退款但托管单仍 HELD 也是差异。
+ *   L4 冻结口径：USER 账户 frozen 必须等于该用户所有 HELD 冻结记录金额之和
+ *       （提现申请冻结 / 审核拒绝解冻 / 超时取消解冻）。
  *
  * recon_diff 有记录就说明代码有 bug——不是"允许存在的小误差"。
  * 用 uk_date_type_subject 保证同一天重复跑不产生重复记录。
@@ -77,7 +79,19 @@ public class ReconciliationJob {
             log.error("L3 失败：errandId={} reason={}", d.errandId(), d.reason());
         }
 
-        int total = (delta != 0 ? 1 : 0) + snapshotDiffs.size() + userDiffs.size() + escrowDiffs.size();
+        // L4
+        List<ReconRepository.HoldDiff> holdDiffs = reconRepository.findHoldDiffs();
+        for (var d : holdDiffs) {
+            reconRepository.recordDiff(date, "HOLD_SNAPSHOT", String.valueOf(d.accountId()),
+                    d.heldCents(), d.frozenCents(),
+                    "owner=" + d.ownerId() + " frozen=" + d.frozenCents()
+                            + " held=" + d.heldCents());
+            log.error("L4 失败：account={} owner={} frozen={} held={}",
+                    d.accountId(), d.ownerId(), d.frozenCents(), d.heldCents());
+        }
+
+        int total = (delta != 0 ? 1 : 0) + snapshotDiffs.size() + userDiffs.size()
+                + escrowDiffs.size() + holdDiffs.size();
         log.info("对账完成 date={} diffs={}", date, total);
         return total;
     }

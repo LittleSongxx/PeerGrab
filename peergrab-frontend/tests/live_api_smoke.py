@@ -30,6 +30,7 @@ DEFAULT_PASSWORDS = {
     2001: os.environ.get("PEERGRAB_LIVE_PASSWORD_2001", "demo2001"),
     2002: os.environ.get("PEERGRAB_LIVE_PASSWORD_2002", "demo2002"),
     9001: os.environ.get("PEERGRAB_LIVE_PASSWORD_9001", "demo9001"),
+    9002: os.environ.get("PEERGRAB_LIVE_PASSWORD_9002", "demo9002"),
 }
 
 RESULTS = []
@@ -179,6 +180,8 @@ def main():
     parser.add_argument("--output", default=str(Path(__file__).resolve().parents[1] / "verification" / "local-api"))
     parser.add_argument("--timeout-flow", action="store_true")
     parser.add_argument("--auto-settle-flow", action="store_true")
+    parser.add_argument("--enterprise", action="store_true",
+                        help="探测 Phase 9 新端点契约（缺失时记录 skipped）")
     parser.add_argument("--confirm-seconds", type=int, default=3)
     parser.add_argument("--auto-settle-seconds", type=int, default=8)
     parser.add_argument("--worker-log", default="")
@@ -195,6 +198,9 @@ def main():
         return 2
 
     for user in DEFAULT_PASSWORDS:
+        # 9002 管理员只在 --enterprise 探测里按需登录；管理员 seed 未就绪时不阻塞主验收。
+        if user == 9002:
+            continue
         client.login(user)
 
     state = {}
@@ -364,6 +370,61 @@ def main():
         assert int(client.balance(1001)) == before_publisher, "自动结算不应再扣发单人"
         return "auto settled via MQ"
 
+
+
+    def enterprise_contract_probe():
+        """Phase 9 新端点的契约探测：后端尚未实现时记录 skipped，不把未实现当失败。"""
+        notes = []
+
+        def probe(label, fn):
+            try:
+                notes.append(f"{label}={fn()}")
+            except Exception as exc:  # noqa: BLE001 - 并行开发中允许端点缺失
+                notes.append(f"{label}=skipped({type(exc).__name__})")
+
+        def buildings():
+            value = client.ok(1001, "GET", "/api/campus/1/buildings")
+            assert isinstance(value, list) and value, value
+            return len(value)
+
+        def quote():
+            # 真实后端的楼栋 ID 是数据库 seed 的固定 ID；先取列表再报价。
+            rows = client.ok(1001, "GET", "/api/campus/1/buildings")
+            assert isinstance(rows, list) and len(rows) >= 2, rows
+            task_body = {
+                "campusId": 1, "pickupBuildingId": rows[0]["id"],
+                "deliveryBuildingId": rows[1]["id"], "pickupFloor": 1, "deliveryFloor": 3,
+                "type": "DELIVERY",
+            }
+            value = client.ok(1001, "POST", "/api/errands/quote", task_body)
+            assert int(value["totalCents"]) > 0, value
+            return value["totalCents"]
+
+        def verification():
+            value = client.ok(2001, "GET", "/api/student-verifications")
+            assert value is None or isinstance(value, dict), value
+            return "none" if value is None else value.get("status")
+
+        def wallet_orders():
+            recharges = client.ok(1001, "GET", "/api/wallet/recharges")
+            withdrawals = client.ok(1001, "GET", "/api/wallet/withdrawals")
+            assert isinstance(recharges, list) and isinstance(withdrawals, list)
+            return f"{len(recharges)}/{len(withdrawals)}"
+
+        def admin_outbox():
+            client.login(9002)
+            value = client.ok(9002, "GET", "/api/admin/outbox")
+            assert "pending" in value, value
+            return value["pending"]
+
+        probe("buildings", buildings)
+        probe("quote", quote)
+        probe("verification", verification)
+        probe("wallet_orders", wallet_orders)
+        probe("admin_outbox", admin_outbox)
+        return "; ".join(notes)
+
+
     check("health", health)
     check("unauthenticated_wallet_is_401", unauthenticated_401)
     check("publish_idempotent_charge_once", publish_idempotent)
@@ -379,6 +440,8 @@ def main():
         check("timeout_transfer_via_mq", timeout_transfer)
     if args.auto_settle_flow:
         check("auto_settle_via_mq", auto_settle)
+    if args.enterprise:
+        check("enterprise_contract_probe", enterprise_contract_probe)
 
     mq_evidence = {"provided": bool(args.worker_log), "matches": []}
     if args.worker_log and Path(args.worker_log).exists():

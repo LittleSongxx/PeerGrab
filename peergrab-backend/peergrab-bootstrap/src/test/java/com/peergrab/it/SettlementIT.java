@@ -157,6 +157,7 @@ class SettlementIT {
         pickUpUseCase.pickUp(errandId, 2001L);
         deliverUseCase.deliver(errandId, 2001L);
 
+
         // 截止时间未到的自动结算早到消息返回 NOT_DUE：消费者 ACK、扫描兜底，不记为并发冲突。
         assertEquals(SettleErrandUseCase.Result.NOT_DUE,
                 settleUseCase.settle(errandId, Errand.SYSTEM_OPERATOR));
