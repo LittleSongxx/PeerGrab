@@ -4,7 +4,7 @@
 >
 > 口径：本文只写仓库里能核对到的代码、配置、提交与报告。**不新造性能数字**；引用到的数字都注明来源文件。2026-11-04 清理后，旧轮次数字只作演进背景，当前基线统一以[最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md)为准；历史报告与旧工具手册已删除。
 >
-> 基线：P1–P13 的已提交代码基线为 `5c1ecec`（2026-10-28）。**P14“企业化增强”是分支 `feature/enterprise-hardening` 上的未提交工作区改动：未上线、未在 ECS 复测、测试总数未重算**，本文把它单列为一期，不与已部署能力混写。仓库公开历史从 2026-09-26 的 `4e7729d` 开始；更早的 P1–P7 只能从源码注释、模块结构和文档修复轮次归纳，**不是官方路线图，也不能按本仓库提交时间排序**。
+> 基线：P1–P13 的已提交代码基线为 `5c1ecec`（2026-10-28）。**P14“企业化增强”已在分支 `feature/enterprise-hardening` 完成，并部署到 ECS 验证：Flyway V1→V10（含旧卷 grab_request 补建）、465 项测试/42 IT 全绿；2026-11-06 完成 VPC 跨机 S2/S4/S5/S6 复测**，本文把它单列为一期，不与改造前能力混写。仓库公开历史从 2026-09-26 的 `4e7729d` 开始；更早的 P1–P7 只能从源码注释、模块结构和文档修复轮次归纳，**不是官方路线图，也不能按本仓库提交时间排序**。
 
 ## 1. 文档定位：四份文档各回答什么
 
@@ -119,7 +119,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 
 - 现行 `SettleConcurrencyIT.concurrent_settle_same_errand`：200 并发结算同一任务，恰好 1 次成功，`settle:{id}` 流水恰好 3 条，跑腿余额只增加 1900 分。
 - 现行 `AutoSettleBatchIT`：2 个到期任务批量结算，2/2 成功；重复调用返回 `(0, 2)`，不重复入账；L1/L2/L3 全绿。
-- 当前 S4（2026-11-04，隔离 bench、多跑腿、生产同款池）：200/32 短批次 **218.6 TPS、P99 247.8ms**；500/64 **387.7 TPS、P99 254.7ms**；均为同机短批次，不是稳态 QPS（[最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md)）。
+- 当前 S4（2026-11-06，VPC 私网、64 个独立跑腿钱包）：500/64 **304.2 TPS、P99 328.6ms、0 错误**；200/32 同机 257.9 TPS、P99 193.7ms；均为短批次，不是稳态 QPS（[根 README](../../README.md#实测与边界)）。历史 218.6/387.7 是改造前基线。
 
 ### P4：鉴权与实时
 
@@ -355,13 +355,13 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 - 2026-10-28 隔离 MySQL/Redis 全量运行：`mvn -B -ntp -Dpeergrab.it=true test` 合计 **342 项、0 失败、0 错误、0 跳过，其中 88 项 IT 真实执行**；交付前审查补强后最终为 **350 项、0 失败、0 错误、0 跳过，其中 93 项 IT 真实执行（34 个 IT 报表文件）**。
 - 真实栈联调（独立库 `peer_grab_live` + 独立 Redis DB）：`bench/scripts/verify_grab_v2_live.py` 8 步全过；前端 `live_api_smoke.py` 对同一 API 11/11 通过，证明 v2 幂等/限流在真实 HTTP 链路上的契约成立。
 
-### P14：2026-11 企业化增强（未上线）
+### P14：2026-11 企业化增强（已提交并部署验证）
 
-> 状态：`feature/enterprise-hardening` 工作区改动，**未提交、未上线**；schema 由 Flyway V1–V9 管理，测试数字尚未按新测试集重算（见 §7）。本节只记录已落地代码与取舍，不做性能承诺。
+> 状态：`feature/enterprise-hardening` 已提交并部署到 ECS 验证；schema 由 Flyway V1–V10 管理，全量测试 **465 项/42 IT/0 失败**，2026-11-06 完成 VPC 跨机 S2/S4/S5/S6 复测。本节记录已落地代码与取舍。
 
 **交付内容**
 
-- **schema 版本化**：Flyway V1 基线（原 23 张表）+ V2–V9 增量（17 张新表）；`docker/init.sql` 改为由 `scripts/generate_init_sql.py` 从 V1 生成，`scripts/generate_init_sql.py --check` 进 CI。旧 `docker/migrate-*.sql` 降级为历史脚本。
+- **schema 版本化**：Flyway V1 基线（原 23 张表）+ V2–V10 增量（17 张新表；V10 补建旧卷 grab_request）；`docker/init.sql` 改为由 `scripts/generate_init_sql.py` 从 V1 生成，`scripts/generate_init_sql.py --check` 进 CI。旧 `docker/migrate-*.sql` 降级为历史脚本。
 - **身份/RBAC/学生认证**：`app_user`/`user_credential`/`user_role`/`student_verification`/`stored_file`；BCrypt、自助注册、`USER`/`ARBITRATOR`/`ADMIN` 职责分离、学生认证人工审核、GPS 半径校验；抢单要求认证 `APPROVED`。
 - **争议与仲裁**：`dispute_case`/`dispute_evidence`/`arbitration_record`；证据文件上传、`RUNNER`/`PUBLISHER`/`SPLIT` 三种裁决，SPLIT 按比例分账且金额守恒。
 - **评价与信用**：`review`（一人一任务一评），好评/差评写 `credit_event`（`biz_no=review:{reviewId}`），评分聚合与评价同事务。
@@ -383,7 +383,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 **验证与边界**
 
 - 新增/更新 IT：`IdentityIT`、`RegisterIT`、`StudentVerificationIT`、`ReviewCreditIT`、`DisputeArbitrationIT`、`PricingPublishIT`、`FileAuthIT`、`FlywayMigrationIT`；单测覆盖 `ArbitrationSplitCalculator`、`PricingCalculator`、`PaymentUseCasesTest`、`JdbcAccountArchiveRepositoryTest`、`AccountArchiveJobTest` 等。
-- **未做**：本期未在 ECS 复测性能；企业化增强后全量口径为 **465 项/42 个 IT 报表/0 失败**（2026-11-06）；350 项/93 IT 是 P13（2026-10-28）旧测试集口径，不能拿旧数字当“改造后测试数”。
+- **已做有限复测**：2026-11-06 VPC 跨机 S2/S4/S5/S6 + S1；企业化增强后全量口径为 **465 项/42 个 IT 报表/0 失败**（2026-11-06）；350 项/93 IT 是 P13（2026-10-28）旧测试集口径。
 - 边界：真实支付/银行存管/KYC/OSS/短信未接；无生产级 tracing 后端；高可用/分片/微服务仍不做。
 
 ## 5. 基础设施替换指引
@@ -555,17 +555,17 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 
 | 项 | 当前状态 | 证据 |
 | --- | --- | --- |
-| 代码基线 | 已提交基线 `5c1ecec`（2026-10-28）；**P14 企业化增强为 `feature/enterprise-hardening` 未提交工作区改动** | `git log --oneline`、`git status --short` |
-| 工作区 | 分支 `feature/enterprise-hardening`：约 160 个改动（含并行任务，后端/前端/迁移/CI）+ 2 篇新文档，未提交 | `git status --short` |
-| schema 版本 | Flyway `V1__baseline`（23 表）+ `V2–V9`（17 表）= **40 表**；`init.sql` 由 V1 生成 | `peergrab-infrastructure/src/main/resources/db/migration/`、`scripts/generate_init_sql.py --check` |
+| 代码基线 | 改造前基线 `5c1ecec`（2026-10-28）；P14 企业化增强已提交到 `feature/enterprise-hardening` 并部署验证（V10 修复旧卷 grab_request） | `git log --oneline`、`git status --short` |
+| 工作区 | 分支 `feature/enterprise-hardening`：改动已提交，工作区干净；最新性能数据提交见 `f217d9b`、迁移修复 `V10` | `git status --short` |
+| schema 版本 | Flyway `V1__baseline`（23 表）+ `V2–V10`（17 张新表 + V10 补建）= **40 张业务表**；`init.sql` 由 V1 生成 | `peergrab-infrastructure/src/main/resources/db/migration/`、`scripts/generate_init_sql.py --check` |
 | 账户拓扑 | 每单 `ESCROW`/`COMMISSION`（`owner_id=errandId`）+ `PLATFORM(owner_id=0)` 运营户；`wallet_hold` 冻结、`wallet_account_archive` 归档 | `WalletRepository`、`AccountArchiveJob`、[ADR](../architecture/wallet-account-topology.md) |
 | 后端测试 | **465 项/42 个 IT 报表/0 失败（2026-11-06）**；350 项/93 IT 是 P13 旧测试集口径 | [README](../../README.md)、`tools/summarize_tests.py` |
 | 前端构建 | 改造中：新增 React Router / TanStack Query 等依赖，`npm run build` 需按最终状态复核 | `peergrab-frontend/package.json` |
-| 生产版本 | `5ace500`（2026-09-28 部署）；已提交基线与企业化增强均未上线 | [后端 README](../../peergrab-backend/README.md) |
+| 生产版本 | 企业化增强已在 ECS 部署；Flyway V1→V10（含 grab_request 补建），旧镜像保留 rollback 标签 | [后端 README](../../peergrab-backend/README.md) |
 | HTTP 压测工具 | 2026-11-04 最终评测：Vegeta 固定到达率 + Java 客户端，代码基线 `5c1ecec`（**改造前**） | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) |
 | 自动结算测量 | `AutoSettleTimelineProbe`，scan-only profile，无 HTTP 替代物 | 同上 |
 | 可观测 | Prometheus/Grafana + 11 条告警；新增可选 Micrometer Tracing + Zipkin overlay（默认关）；仍无日志聚合/Alertmanager | observability overlay、[config-reference](../architecture/config-reference.md) |
-| 容量结论 | 只有有限窗口；**企业化增强未在 ECS 复测**；无全站容量/SLA | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) |
+| 容量结论 | 有 2026-11-06 VPC 跨机有限窗口；无全站容量/SLA | [根 README](../../README.md#实测与边界) |
 
 ### 测试数为什么有多个版本
 
@@ -593,20 +593,20 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 7. **可观测有可选 tracing，但不闭环**：Micrometer Tracing + Zipkin overlay 默认关闭，无生产 Collector、日志聚合与 Alertmanager；生产未部署持续看板。
 8. **身份真值已进库，但仍不是生产身份体系**：`app_user`/RBAC/学生认证已落地；没有 KYC/短信/OSS，演示口令与 9001/9002 仅用于演示，生产必须关闭 demo。
 9. **S6 故障口径**：2026-11-04 基线 Broker 暂停 30s 时结算约 180ms 返回、DB 已 SETTLED、恢复后 outbox 约 3s 投递；但仍是单节点单次冒烟，不是持续积压/排空或 HA 证明。
-10. **无长期稳态容量**：读容量是 60 秒窗口；S1/S4 是短批次/尖峰；改造后未在 ECS 复测，不能外推全天候 QPS/TPS。
+10. **无长期稳态容量**：读容量是 60 秒窗口；S1/S4 是短批次/尖峰；2026-11-06 有 VPC 有限复测，但仍不能外推全天候 QPS/TPS。
 11. **v1 抢单端点仍在**：`/grab` 与 `/grab-v2` 并存，跑腿预算只覆盖 v2 入口；切换完成后应删除 v1。
 12. **归档后查询面变大**：账户查询与 L2 需同时考虑 `wallet_account` 与 `wallet_account_archive`；大账户量下的对账耗时仍 `[待补充]`。
 
 ### 8.2 后续路线（按收益/风险排序）
 
 1. **先修 S6 默认配置的提交后阻塞**：把延迟双删/首轮超时消息全部改为有界后台投递（部分已做），用 Broker 暂停 + 持续结算复测，直到客户端不再超时。
-2. **结算热点专项（P11 已实现，已于 2026-11-04 复测）**：每单 `ESCROW`/`COMMISSION` 账户 + 多跑腿钱包后，隔离 bench 500/64 达到 **387.7 TPS、P99 254.7ms**（同机短批次）；剩余边界是长稳态、多机与账户行增长的对账成本，不能把短批次当稳态容量。
+2. **结算热点专项（P11 已实现，2026-11-06 当前 HEAD 复测）**：每单 `ESCROW`/`COMMISSION` 账户 + 64 个独立跑腿钱包后，VPC 500/64 达到 **304.2 TPS、P99 328.6ms、0 错误**；200/32 同机 257.9 TPS、P99 193.7ms。剩余边界是长稳态、多机与账户行增长的对账成本，不能把短批次当稳态容量；旧 387.7 为改造前基线。
 3. **长稳态与混合负载**：按 [多用户混合负载](../../peergrab-backend/bench/MIXED_WORKLOAD.md) 跑 30 分钟，补多游标页、多用户、读写混合；当前样例是“待执行方案”，不是已实测。
 4. **S6 连续故障窗口**：Broker 故障下持续结算 + outbox 积压/排空曲线；Redis 网络延迟与主从切换；MySQL 连接受限；Worker 强杀。
 5. **测试基础设施**：IT 仍依赖固定端口/常驻中间件，无 Testcontainers；本地 `mvn test` 会跳过 IT，必须靠 CI 的 `-Dpeergrab.it=true` 与报告断言。
 6. **可观测闭环**：tracing、日志聚合、Alertmanager；把“超卖计数/资金差异/到期未处理”做成可告警指标。
 7. **身份与风控**：RBAC/学生认证已落地（Enterprise-aligned）；剩余真实 KYC/短信/OSS、登录限速多实例化、设备/IP 风控；生产禁用 demo。
-8. **企业化增强上线**：先评审/合并分支，跑全量 IT 与隔离 bench（含 tune/scan-only），再走发布窗口、Flyway baseline 演练与回滚；未上线前不得写“已部署”。
+8. **企业化增强上线**：已完成 ECS 部署与 Flyway V10 修复验证；后续合并主分支前仍需评审、回滚演练，并把 V10 纳入发布清单。
 9. **P14 性能复测**：改造后链路（身份/计价/支付/追踪/DB 候选）必须在 ECS 隔离栈重跑 S1/S2/S4/S5/S6，并把 2026-11-04 明确标为“改造前基线”。
 
 ### 8.3 不应该再出现的表述
@@ -619,7 +619,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 - 把不同工具、不同链路、不同窗口的数字直接算“优化提升百分比”。
 - 把“Sentinel 单机热点限流”说成抢单主防线（已退役，当前是跨副本 Redis 令牌桶）。
 - 把旧 MQ-vs-扫描数字（9.512s / 25.100s）当成当前自动结算口径（已退役，当前是 scan-only P99 11.3s）。
-- 说“企业化增强后性能与改造前持平”（本期未在 ECS 复测，没有证据）。
+- 说“企业化增强后性能与改造前持平”（只有 2026-11-06 有限场景证据，不能外推全站/长期）。
 - 说“已接入真实支付/银行存管/KYC/OSS”（全部是 Mock/本地适配器，属 Demo stub 边界）。
 
 ## 9. 核对入口

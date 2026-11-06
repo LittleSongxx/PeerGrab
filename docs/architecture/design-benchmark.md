@@ -5,7 +5,7 @@
 > 对应代码：`peergrab-backend/` 工作区（10 个 Maven 模块，其中 `peergrab-bench`、`peergrab-sharding-lab`、`peergrab-txmsg-lab` 为不进入运行包的离线模块；事务消息协议仿真见 [messaging-consistency.md](messaging-consistency.md)）。
 > **2026-11-06 当前 HEAD 性能复测**：同 VPC 跨机 S2 2,600 RPS×60s×3 零错误（单 token P99 173–249ms；100 token P99 296ms；2,800 探针 P99 405ms）、S4 500/64 VPC 304.2 TPS（P99 328.6ms）、S5 1,000 单 P99 11.06s、S6 Redis/Broker 暂停冒烟通过；旧 2026-11-04 数字为改造前历史基线。
 >
-> 2026-11 企业化增强已合入本文：schema 由 Flyway V1–V9 管理（23 张基线 + 17 张增量 = 40 张表），新增身份/RBAC/学生认证、争议证据与 SPLIT 分账、双向评价、楼栋计价、模拟支付、DB 候选队列、账户归档、链路追踪；README 配置的 `docker-compose.tune.yaml` / `docker-compose.scan-only.yaml` 是性能口径覆盖层。组件分级与对外表述边界见 [decision-register.md](decision-register.md)，schema 版本化见 [database-migrations.md](database-migrations.md)。
+> 2026-11 企业化增强已合入本文：schema 由 Flyway V1–V10 管理（23 张基线 + 17 张增量 + V10 补建旧卷 grab_request = 40 张业务表），新增身份/RBAC/学生认证、争议证据与 SPLIT 分账、双向评价、楼栋计价、模拟支付、DB 候选队列、账户归档、链路追踪；README 配置的 `docker-compose.tune.yaml` / `docker-compose.scan-only.yaml` 是性能口径覆盖层。组件分级与对外表述边界见 [decision-register.md](decision-register.md)，schema 版本化见 [database-migrations.md](database-migrations.md)。
 
 ## 0. 文档定位与阅读约定
 
@@ -32,7 +32,7 @@ PeerGrab 已有三类文档：架构结论（[架构设计与技术选型.md](�
 | [设计演进](../engineering/design-evolution.md) | 方案是怎么一步步变成现在这样的 | 本文给"当前态 + 候选方案"，演进叙事在那篇 |
 | [wallet-account-topology.md](wallet-account-topology.md) | 每单 ESCROW/COMMISSION 账户、PLATFORM 运营户、冻结与归档、对账 L4 的动机与迁移 | 本文 §5.1–§5.6 的账户口径以该 ADR 为决策记录 |
 | [decision-register.md](decision-register.md) | Core / Enterprise-aligned / Demo stub / Lab 四级分级与对外表述边界 | 本文每个能力的描述都必须能对上分级 |
-| [database-migrations.md](database-migrations.md) | Flyway V1–V9、旧卷 baseline、升级/回滚 | 本文 §8 表清单与 §12.1 事实源的 schema 依据 |
+| [database-migrations.md](database-migrations.md) | Flyway V1–V10、旧卷 baseline、升级/回滚 | 本文 §8 表清单与 §12.1 事实源的 schema 依据 |
 
 ### 0.3 四条写作纪律
 
@@ -44,7 +44,7 @@ PeerGrab 已有三类文档：架构结论（[架构设计与技术选型.md](�
 ### 0.4 事实核查方法（可复现）
 
 ```bash
-# 1) 表与唯一索引：40 张表（V1 基线 23 + V2–V9 增量 17）
+# 1) 表与唯一索引：40 张业务表（V1 基线 23 + V2–V10 增量 17 张新表，V10 为旧卷补建 grab_request）
 ls peergrab-backend/peergrab-infrastructure/src/main/resources/db/migration/
 grep -n "CREATE TABLE\|UNIQUE KEY" peergrab-backend/peergrab-infrastructure/src/main/resources/db/migration/*.sql
 # 1b) init.sql 由 V1 生成，校验一致：python3 scripts/generate_init_sql.py --check
@@ -206,7 +206,7 @@ flowchart LR
 | 调度池 | 无 Spring 调度池 | `fast`/`maintenance`/`mqConsumer`/`mqSend` 四池 |
 | readiness | `readinessState,db,redis,snowflakeLease` | 追加 `workerScheduler` |
 | 连接池 | Hikari 20 | Hikari 10 |
-| 数据库迁移 | Flyway 自动执行 V1–V9 | worker 禁用 Flyway，只由 API 执行，避免空库并发交错 |
+| 数据库迁移 | Flyway 自动执行 V1–V10 | worker 禁用 Flyway，只由 API 执行，避免空库并发交错 |
 | 链路追踪 | 默认关闭；observability overlay 打开 `PEERGRAB_TRACING_ENABLED` + Zipkin | 同左（MQ 消费侧需要同开关才能串成一条链） |
 
 两个进程复用同一套 application/domain，只换适配器与调度器。这带来一个必须守住的纪律：**共享键必须两边一致**，例如 `settle.commission-rate`、`timeout.confirm-seconds`、`mq.topic.*`。门禁是 `SharedConfigConsistencyTest`（解析两份 yaml、对交集键做值相等断言），说明见 [config-reference.md](config-reference.md)。
@@ -559,7 +559,7 @@ stateDiagram-v2
 | DISPUTED→SETTLED/REFUNDED | `casSettleFromDispute` / `casRefundFromDispute` | `status='DISPUTED' AND version=?` | `version+1` |
 | HELD→RELEASED/REFUNDED | `casEscrowStatus` | `campus_id=? AND errand_id=? AND status='HELD'` | `status` |
 
-### 8.3 40 张表的分类（V1 基线 23 + V2–V9 增量 17）
+### 8.3 40 张业务表的分类（V1 基线 23 + V2–V10 增量 17；V10 补建 grab_request）
 
 | 分组 | 表 | 作用 |
 | --- | --- | --- |
@@ -607,20 +607,20 @@ CHECK 约束是"代码写错时数据库也拒绝"的底线，现有：`errand.c
 - **金额**：`BIGINT` 分，恒为正；方向由 `direction` 表达；佣金用 `BigDecimal` 十进制乘后 `RoundingMode.DOWN`，跑腿得余数。
 - **时间**：`DATETIME(3)`；截止时间一律用数据库时钟写入（`NOW(3)`），CAS 也用 `NOW(3)` 比较，避免应用时钟漂移导致"早到/晚到"。
 - **ID**：雪花 ID，JSON 序列化为字符串防 JS 精度丢失；节点号来自 `snowflake_node_lease` 租约 + `safe_after_ms` 时间栅栏。
-- **schema 版本**：Flyway `V1–V9` 是唯一版本化事实源；`docker/init.sql` 由 `scripts/generate_init_sql.py` 从 `V1__baseline.sql` 生成，不得手改；`docker/migrate-*.sql` 是 Flyway 之前的历史脚本，仅供审计。
+- **schema 版本**：Flyway `V1–V10` 是唯一版本化事实源；`docker/init.sql` 由 `scripts/generate_init_sql.py` 从 `V1__baseline.sql` 生成，不得手改；`docker/migrate-*.sql` 是 Flyway 之前的历史脚本，仅供审计。
 
 ## 9. 指标口径
 
-所有数字只从 README 与 `peergrab-backend/bench/reports/` 引用，保留工具、环境与窗口；不同工具的数字**不合并**，未测的写 `[待补充]`。**当前唯一性能基线是 [2026-11-04 最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md)（代码基线 `5c1ecec`）——它早于 2026-11 企业化增强；本期身份/计价/支付/追踪等改造未在 ECS 复测，新功能不得借用该报告的数字做容量承诺。**
+所有数字只从 README 与 `peergrab-backend/bench/reports/` 引用，保留工具、环境与窗口；不同工具的数字**不合并**，未测的写 `[待补充]`。**当前 HEAD 的性能结果（2026-11-06，含身份/计价/支付/追踪企业化改造）见[根 README“实测与边界”](../../README.md#实测与边界)：S2 2,600 RPS×60s×3 零错误、S4 500/64 304.2 TPS、S5 P99 11.06s、S6 Redis/Broker 冒烟通过。2026-11-04 最终评测是改造前历史基线，仅作方法对照；旧数字不得当当前 HEAD 或算提升。**
 
 | 指标 | 口径定义 | 数据来源 | 当前值 |
 | --- | --- | --- | --- |
-| 零超卖（同单尖峰） | 单任务 `slot_total=1`，2,000 个客户端同刻抢；成功数 = 1，且 SQL 复核 `slot_taken=1`、当前轮 `grab_record` 恰好 1 行 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md)、[后端 README](../../peergrab-backend/README.md#实验记录与边界) | 1 成功、1,996 名额满、3 冲突、0 系统错误；DB `slot_taken=1`；同机 P99 2.702s（只证明正确性，不是稳态容量） |
-| 读容量（HTTP 热页） | 异机固定到达率，10k PUBLISHED、`campus=1`、`size=20` 首屏、200 workers；60s × 3 轮；客户端 P99 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **2,600 RPS × 60s × 3 轮 0 错误**，单 token P50 7.9–9.5ms、P99 173–249ms；100 token P99 296ms；同 VPC 跨机、发压机 4C；2,800 探针 P99 405ms；旧 2450 RPS 为改造前历史基线 |
-| 结算短批次吞吐（每单账户 + 多跑腿） | 200/32 与 500/64，HTTP 履约准备不计时；分子是数据库持久 `SETTLED` 数，分母是批次耗时 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **200/32：257.9 TPS、P99 193.7ms、0 错误**；同机短批次、32 个独立跑腿钱包；旧 218.6/387.7 为改造前历史基线 |
-| 自动结算 | 1,000 单同刻到期；1s 扫描、500/批；到期 → 事务内状态日志 P99 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | **P50 3.2s / P95 11.3s / P99 11.3s**；1000/1000、0 重复、资金差 0 |
-| Redis 故障读降级 | 暂停 Redis 25s，Python 10 RPS 详情读；100ms 超时 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | 250 次读 0 错误、**P95 107.5ms**；抢单由 DB CAS 裁决，资金差 0 |
-| Broker 故障下资金正确性 | 暂停 Broker 30s 时发起单笔结算，比对 HTTP、DB、outbox 与通知 | [最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) | 结算 **180ms** 返回、DB 已 SETTLED；恢复后 outbox 约 **3s** 投递、2 条通知、3 条流水、资金差 0 |
+| 零超卖（同单尖峰） | 单任务 `slot_total=1`，2,000 个客户端同刻抢；成功数 = 1，且 SQL 复核 `slot_taken=1`、当前轮 `grab_record` 恰好 1 行 | [后端 README](../../peergrab-backend/README.md#实验记录与边界) | 2,000 线程：1 成功、0 系统错误；DB `slot_taken=1`（只证明正确性，不是稳态容量） |
+| 读容量（HTTP 热页） | 同 VPC 跨机固定到达率，10k PUBLISHED、`campus=1`、`size=20`；60s × 3 轮；客户端 P99 | [根 README](../../README.md#实测与边界) | **2,600 RPS × 60s × 3 轮 0 错误**，单 token P50 7.9–9.5ms、P99 173–249ms；100 token P99 296ms；2,800 探针 P99 405ms；旧 2450 为改造前历史基线 |
+| 结算短批次吞吐（每单账户 + 多跑腿） | 500/64 VPC 与 200/32 同机，HTTP 履约准备不计时；分子是数据库持久 `SETTLED` 数 | [根 README](../../README.md#实测与边界) | **500/64：304.2 TPS、P99 328.6ms、0 错误**；200/32 同机 257.9 TPS、P99 193.7ms；旧 218.6/387.7 为改造前历史基线 |
+| 自动结算 | 1,000 单统一到期；Worker 1s 扫描、500/批；到期 → 状态日志 P99 | [根 README](../../README.md#实测与边界) | **P50 10.33s / P95 11.0s / P99 11.06s**；1,000/1,000 SETTLED；两批 24.1s 排空 |
+| Redis 故障读降级 | 暂停 Redis 20s，Python 10 RPS 详情读 | [根 README](../../README.md#实测与边界) | 314 次读 **0 错误**、P95 13.48ms、P99 512.75ms（默认 500ms 超时） |
+| Broker 故障下资金正确性 | 暂停 Broker 约 8s 时发起单笔结算，比对 HTTP、DB、outbox | [根 README](../../README.md#实测与边界) | 结算 **65.8ms** 返回 HTTP 200、DB SETTLED；恢复后 outbox **SENT** |
 
 旧 2026-08/09/10 的 JMeter/Vegeta/ECS 轮次与旧共享系统户数字已清理，不再作为当前指标；需要历史对照时以最终报告中的“已退役数字”一节为准。
 ## 10. 微服务演进路径
@@ -672,7 +672,7 @@ peergrab-monolith
 冲突时的裁决顺序（从高到低）：
 
 1. **运行代码**：`peergrab-backend/**/src/main/java/**`。
-2. **schema 与迁移**：`peergrab-infrastructure/src/main/resources/db/migration/V1–V9`（Flyway 唯一版本化事实源）；`docker/init.sql` 由 V1 生成，`docker/migrate-*.sql` 是 Flyway 之前的历史脚本，仅供审计。
+2. **schema 与迁移**：`peergrab-infrastructure/src/main/resources/db/migration/V1–V10`（Flyway 唯一版本化事实源）；`docker/init.sql` 由 V1 生成，`docker/migrate-*.sql` 是 Flyway 之前的历史脚本，仅供审计。
 3. **配置**：`peergrab-bootstrap`/`peergrab-worker` 的 `application.yaml` 与代码内默认值。
 4. **本文与架构结论**：`design-benchmark.md`、`架构设计与技术选型.md`、`config-reference.md`。
 5. **分析/教学/评测叙事**：analysis、tutorial、bench 报告。它们可以简化，但不能改写事实。

@@ -5,7 +5,7 @@
 
 > 个人教程、架构图与本地验收证据不纳入仓库；截图仍作为 README 展示资产保留在 `docs/assets/screenshots/`。
 >
-> 当前工作区分支 eature/enterprise-hardening 含 2026-11 企业化增强（身份/计价/支付/追踪等，**未上线、未 ECS 复测**）；组件分级见 [decision-register](architecture/decision-register.md)，schema 版本见 [database-migrations](architecture/database-migrations.md)。
+> 分支 `feature/enterprise-hardening` 的 2026-11 企业化增强（身份/计价/支付/追踪等）**已提交并在 ECS 部署验证**：Flyway V1→V10、465 项测试/42 IT 全绿、VPC 跨机 S2/S4/S5/S6 复测完成；组件分级见 [decision-register](architecture/decision-register.md)，schema 版本见 [database-migrations](architecture/database-migrations.md)。
 
 ## 1. 按目的找文档
 

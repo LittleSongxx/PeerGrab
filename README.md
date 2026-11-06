@@ -92,7 +92,7 @@
 | **评价与信用联动** | 双向评价一人一次；4–5 星 +1、1–2 星 -2、3 星中性；信用事件与评价同事务、30 天校准窗口、幂等业务号。 |
 | **位置与计价** | 校区楼栋表 + Haversine 距离 + 楼层/里程规则；服务端报价作为托管金额，客户端不能篡改。 |
 | **模拟支付** | 平台户 + 用户户复式记账；充值走 Mock 网关，提现先冻结再管理员审核；真实渠道用端口替换适配器。 |
-| **数据库迁移与追踪** | Flyway V1 基线 + V2–V9 增量；Micrometer Tracing + Brave/Zipkin，HTTP 与 MQ 头传播，Worker 消费链路可见。 |
+| **数据库迁移与追踪** | Flyway V1 基线 + V2–V10 增量（V10 补建旧卷 grab_request）；Micrometer Tracing + Brave/Zipkin，HTTP 与 MQ 头传播，Worker 消费链路可见。 |
 
 ## 架构
 
@@ -159,7 +159,7 @@ docker compose -f docker-compose.yaml -f docker-compose.full.yaml --env-file .en
 
 API 健康检查：<http://127.0.0.1:28080/api/health>。
 
-数据库 schema 由 **Flyway** 管理：新库由 `init.sql` 建 V1 基线后自动执行 V2–V9；已有旧卷启动时会 baseline 到 V1 再执行增量迁移。不要手改 `init.sql`（它由 V1 生成），升级/回滚步骤见[数据库迁移](docs/architecture/database-migrations.md)。
+数据库 schema 由 **Flyway** 管理：新库由 `init.sql` 建 V1 基线后自动执行 V2–V10；已有旧卷启动时会 baseline 到 V1 再执行增量迁移。不要手改 `init.sql`（它由 V1 生成），升级/回滚步骤见[数据库迁移](docs/architecture/database-migrations.md)。
 
 性能口径可用覆盖层显式启用：`docker-compose.tune.yaml`（生产 tune：Hikari 50 / Tomcat 400 / Redis 100ms / settle 1s+500）与 `docker-compose.scan-only.yaml`（关闭 MQ、验证扫描兜底；资金事件通知由 outbox fallback 直接落库）。
 

@@ -108,8 +108,8 @@ PROCESSING ──(抢中/确定失败)──> SUCCEEDED / REJECTED
 
 ## 7. 迁移与回滚
 
-- 新库：`docker/init.sql` 已包含 `grab_request`；
-- 旧库：停写 → 备份 → 执行 `docker/migrate-grab-request-v2.sql`（幂等建表）→ 启动新版本；
+- 新库：`docker/init.sql` 已包含 `grab_request`（V1 基线）；旧卷必须由 **V10** 补建，否则 `/grab-v2` 与恢复 Worker 会报缺表。
+- 旧库：停写 → 备份 → 部署含 **V10** 的镜像（`CREATE TABLE IF NOT EXISTS grab_request`）→ 启动新版本；
 - 灰度：前端可先切 v2，v1 端点保留；观察 `grab_request` 中 PROCESSING 残留与 202 比例；
 - 回滚：前端切回 v1 + 停用 v2 端点；`grab_request` 表保留（不影响旧链路），不做反向迁移；
 - **禁止 v1/v2 写进程混跑**：两套协议对“同一 requestId”的持久化位置不同，混跑会导致重放口径不一致。

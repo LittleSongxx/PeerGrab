@@ -19,6 +19,7 @@
 | V7 | 候选队列持久化 | DB 权威，Redis 可选 |
 | V8 | 订单级账户归档 | 控制 wallet_account 行数 |
 | V9 | 后台操作审计 | admin_audit_log |
+| V10 | 旧卷 grab_request 补建 | V1 基线里的 P13 表在旧卷 baseline 时未执行；`CREATE TABLE IF NOT EXISTS` 修复 Worker 恢复扫描与 `/grab-v2` |
 
 ## 3. 启动行为
 
@@ -35,14 +36,14 @@ spring.flyway:
 ```
 
 - **新库**（空 schema）：执行 V1 再执行 V2+。
-- **旧卷**（已有 23 张表、无 `flyway_schema_history`）：baseline 到 V1，再执行 V2+；不会重跑 V1。
+- **旧卷**（已有 23 张表、无 `flyway_schema_history`）：baseline 到 V1，再执行 V2+；**不会重跑 V1**。因此 V1 里新增的表必须另建补建迁移：V10 就是 `grab_request` 的补建；部署后必须用 `SHOW TABLES LIKE 'grab_request'` 验证。
 - **迁移 owner**：只允许 API 进程执行 Flyway；worker 的 `spring.flyway.enabled=false`，compose 中 worker 等 app healthy 后再启动，避免两个进程在空库上并发建 history/交错版本。
 - **不要多进程同时迁移**：worker 已禁用 Flyway；只由 API 进程执行，避免空库上并发建 history/交错版本。
 - **已有库的旧卷**必须备份；Flyway 只做前滚，不做自动回滚（`clean-disabled`）。
 
 ## 4. 新增迁移规则
 
-1. 文件命名 `V{n}__{short_description}.sql`，版本号连续递增，禁止修改已应用文件。
+1. 文件命名 `V{n}__{short_description}.sql`，版本号连续递增，禁止修改已应用文件。**V1 不可变**：V1 里新增的表/列不能让旧卷 baseline 跳过，必须新增 Vn 补建迁移。
 2. 只做加法：新表/新列/新索引/seed；删除列、改类型必须先做兼容迁移并单独评审。
 3. 金额用 `BIGINT` 分；时间用 `DATETIME(3)`；不加外键（沿用项目约定，应用层约束 + 唯一索引兜底）。
 4. Seed 用 `INSERT IGNORE`/幂等写法；演示数据必须能重复执行不报错。
@@ -53,7 +54,7 @@ spring.flyway:
 
 1. 停写（停 app/worker），`./backup-mysql.sh` 备份并验证可恢复。
 2. 部署新镜像；先启动 app 触发 Flyway，worker 等 app healthy 后再启动；观察日志 `Successfully applied N migrations`。
-3. 跑 smoke：登录、发布、抢单、结算、对账；检查 `flyway_schema_history` 无 failed 记录。
+3. 跑 smoke：登录、发布、`/grab-v2` 抢单、结算、对账；检查 `flyway_schema_history` 无 failed 记录，并确认 `grab_request` 表存在。
 4. 失败：停止新镜像，恢复备份；不要手工改 `flyway_schema_history`，确认修复后重新发布。
 5. 回滚应用版本不回滚数据库：旧应用必须兼容新 schema（加列/加表默认兼容；不做破坏性变更）。
 
@@ -75,6 +76,8 @@ mysql -h 127.0.0.1 -P 13307 -uroot -p peer_grab \
 ## 7. 与旧手工迁移脚本的关系
 
 `docker/migrate-*.sql` 是 Flyway 引入前的历史脚本，已由 V1 基线 + V2+ 迁移取代；旧卷升级请走 Flyway，不要重复执行这些脚本。保留文件仅供审计/历史对照，后续可删除。
+
+**V10 事故记录**：旧卷 baseline 到 V1 时不会执行 V1；`grab_request` 被加在 V1 中，旧库因此缺表，Worker 恢复扫描与 `/grab-v2` 报错。V10 用 `CREATE TABLE IF NOT EXISTS` 补建，生产已验证 Flyway latest=10、Worker 无报错、`/grab-v2` 返回 200。后续禁止把新表只加进 V1。
 
 ## 8. 证据
 
