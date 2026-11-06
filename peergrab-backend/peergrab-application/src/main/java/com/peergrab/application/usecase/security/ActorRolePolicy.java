@@ -87,10 +87,17 @@ public class ActorRolePolicy {
         }
     }
 
-    /** 仲裁动作只允许 ARBITRATOR。 */
+    /** 仲裁动作：日常由 ARBITRATOR 处理；ADMIN 作为平台兜底可执行（仍不得裁决自己的争议）。 */
     public void requireArbitrator(long userId) {
         if (!isArbitrator(userId)) {
             throw new BizException(ErrorCode.UNAUTHORIZED, "仲裁员身份不匹配 actor=" + userId);
+        }
+    }
+
+    /** 平台兜底：ADMIN 或 ARBITRATOR；业务用例仍会校验当事人回避。 */
+    public void requireArbitratorOrAdmin(long userId) {
+        if (!isArbitrator(userId) && !isAdmin(userId)) {
+            throw new BizException(ErrorCode.UNAUTHORIZED, "需要仲裁员或管理员身份 actor=" + userId);
         }
     }
 }

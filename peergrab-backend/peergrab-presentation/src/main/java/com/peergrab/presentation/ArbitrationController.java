@@ -66,7 +66,7 @@ public class ArbitrationController {
     public Result<Map<String, Object>> decide(@PathVariable long disputeId,
                                               @RequestBody(required = false) DecideRequest req) {
         long actor = CurrentUser.get();
-        rolePolicy.requireArbitrator(actor);
+        rolePolicy.requireArbitratorOrAdmin(actor);
         if (req == null || req.favor() == null || req.favor().isBlank()) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "favor 必填（RUNNER/PUBLISHER/SPLIT）");
         }

@@ -132,7 +132,7 @@ public class ArbitrateErrandUseCase {
      * SPLIT 需要 runnerAmountCents，必须走争议维度的新入口。
      */
     public Result arbitrate(long errandId, ArbitrationFavor favor, long operatorId) {
-        rolePolicy.requireArbitrator(operatorId);
+        rolePolicy.requireArbitratorOrAdmin(operatorId);
         if (favor == ArbitrationFavor.SPLIT) {
             throw new BizException(ErrorCode.ARBITRATION_SPLIT_INVALID,
                     "SPLIT 必须指定 runnerAmountCents，请使用 POST /api/arbitration/disputes/{id}/decide");
@@ -235,7 +235,7 @@ public class ArbitrateErrandUseCase {
      */
     public Result decideByDisputeId(long disputeId, ArbitrationFavor favor, Long runnerAmountCents,
                                     String reason, long operatorId) {
-        rolePolicy.requireArbitrator(operatorId);
+        rolePolicy.requireArbitratorOrAdmin(operatorId);
         if (favor == null) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "favor 不能为空");
         }
