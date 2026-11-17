@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>超时扫描与 CAS 都依赖 {@code confirm_deadline_at}/{@code auto_settle_deadline_at}；
  * 历史脏数据或人工修数若把时间列写成 NULL，任务会永远不进入超时/自动结算，
- * 托管资金静默冻结而对账也发现不了。这里按领域层的回退口径
+ * 托管资金静默冻结而对账也发现不了。这里按业务模型的回退口径
  * （locked_at/delivered_at + 配置时限）补回时间列，并持续暴露仍无法修复的行数。</p>
  */
 @Component

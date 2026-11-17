@@ -13,13 +13,13 @@ import java.util.Set;
  * 计算"当前请求者对这个任务能做什么"（availableActions）。
  *
  * ── 为什么要这个东西 ──
- * 状态机（ErrandStatus.allowedTargets + 聚合方法里的身份校验）是本项目核心资产。
+ * 状态机（ErrandStatus.allowedTargets + 模型方法里的身份校验）是本项目核心资产。
  * 如果前端按"status === 'DELIVERED' && isPublisher"自己渲染按钮，
  * 就是状态机的第二份副本——状态一改、前端漏改，两边必然漂移。
  * 所以前端只负责"后端给了哪个 action 就渲染哪个按钮"，判断逻辑集中在这里。
  *
  * ── 如何不产生第二份状态机 ──
- * 本类不重写"哪些状态能流转"，而是复用领域层的 allowedTargets() 做候选过滤，
+ * 本类不重写"哪些状态能流转"，而是复用业务模型的 allowedTargets() 做候选过滤，
  * 只在其上叠加"谁有资格"的角色/身份判断。流转规则变了，这里自动跟着变。
  */
 @Component

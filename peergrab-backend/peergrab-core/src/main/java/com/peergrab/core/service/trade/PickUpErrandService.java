@@ -37,7 +37,7 @@ public class PickUpErrandService {
                 .orElseThrow(() -> new BizException(ErrorCode.ERRAND_NOT_FOUND, "id=" + errandId));
         long versionBefore = errand.version();
 
-        // 领域层校验"必须是当前跑腿本人"与流转合法性
+        // 业务模型校验"必须是当前跑腿本人"与流转合法性
         errand.pickUp(runnerId, versionBefore);
 
         int updated = errandRepository.casPickUp(errandId, runnerId, versionBefore);

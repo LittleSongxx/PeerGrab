@@ -117,7 +117,7 @@ public class Errand {
                 distanceMeters, pricingRuleId, quotedFeeCents);
     }
 
-    /** 从存储重建聚合，不做业务校验（数据已经是既成事实） */
+    /** 从存储重建任务模型，不做业务校验（数据已经是既成事实） */
     public static Errand rehydrate(long id, long campusId, long publisherId, ErrandType type,
                                    String title, Money reward, int slotTotal, Long grabberId,
                                    ErrandStatus status, int slotTaken, int round, long version,
@@ -213,7 +213,7 @@ public class Errand {
      * 状态流转的唯一入口。
      *
      * @param expectedVersion 调用方读到的版本号，用于乐观锁校验。
-     *        领域层先做一次内存校验尽早失败，真正的并发裁决仍在数据库的 CAS SQL。
+     *        业务模型先做一次内存校验尽早失败，真正的并发裁决仍在数据库的 CAS SQL。
      */
     public void transitTo(ErrandStatus target, long expectedVersion) {
         if (this.version != expectedVersion) {
@@ -234,7 +234,7 @@ public class Errand {
 
     /**
      * 抢中：PUBLISHED -> LOCKED。
-     * 名额与并发裁决由 Redis Lua + DB CAS 完成，这里只维护聚合内的一致性。
+     * 名额与并发裁决由 Redis Lua + DB CAS 完成，这里只维护模型内的一致性。
      */
     public void lockBy(long runnerId, long expectedVersion, Instant now) {
         if (!status.grabbable()) {
@@ -382,7 +382,7 @@ public class Errand {
         }
     }
 
-    /** 领域层展示性判断；并发裁决仍以数据库时钟与 CAS 为准。 */
+    /** 业务模型展示性判断；并发裁决仍以数据库时钟与 CAS 为准。 */
     public boolean autoSettleDue(Instant now, long autoSettleSeconds) {
         return status == ErrandStatus.DELIVERED
                 && (autoSettleDeadlineAt != null
@@ -390,7 +390,7 @@ public class Errand {
                     : deliveredAt != null && !deliveredAt.plusSeconds(autoSettleSeconds).isAfter(now));
     }
 
-    /** 领域层展示性判断；并发裁决仍以数据库时钟与 CAS 为准。 */
+    /** 业务模型展示性判断；并发裁决仍以数据库时钟与 CAS 为准。 */
     public boolean confirmTimeout(Instant now, long timeoutSeconds) {
         return status == ErrandStatus.LOCKED
                 && (confirmDeadlineAt != null

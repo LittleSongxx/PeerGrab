@@ -58,7 +58,7 @@ public class DeliverErrandService {
             // 弱网/双击重试：已送达且仍是当前跑腿，按幂等成功处理（自动结算消息也已登记）。
             return;
         }
-        // 领域校验
+        // 模型校验
         errand.deliver(runnerId, errand.version(), Instant.now());
 
         int updated = errandRepository.casDeliver(errandId, runnerId, errand.version() - 1);

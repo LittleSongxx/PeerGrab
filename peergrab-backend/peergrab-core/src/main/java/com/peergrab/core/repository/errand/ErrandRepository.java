@@ -8,8 +8,8 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 任务仓储端口。定义在领域层，由 infrastructure 提供适配器实现（依赖倒置）。
- * 领域层不知道底层是 MySQL 还是别的东西。
+ * 任务数据访问接口，由同包 JDBC 实现负责查询、CAS 与持久化。
+ * 调用方通过接口表达数据访问需求，不直接组织 SQL。
  */
 public interface ErrandRepository {
 

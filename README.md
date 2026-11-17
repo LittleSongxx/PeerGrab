@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/RocketMQ-5-D77310?style=flat-square" />
   <img src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=white" />
   <img src="https://img.shields.io/badge/Docker%20Compose-9%20services-2496ED?style=flat-square&logo=docker&logoColor=white" />
-  <img src="https://img.shields.io/badge/tests-465%20passed-2ea44f?style=flat-square" />
+  <img src="https://img.shields.io/badge/tests-485%20passed-2ea44f?style=flat-square" />
 </p>
 
 <p align="center">
@@ -80,7 +80,7 @@
 | **发布即托管** | 任务、托管单、账户扣款与复式记账在同一 MySQL 本地事务提交；金额以整数分存储，不引入浮点误差。 |
 | **一单一户** | 每个任务拥有独立的托管户与佣金户，把资金锁粒度从“全局系统户”降到任务级；结算、退款、仲裁和批量结算只读写本任务账户。 |
 | **抢单防超卖** | Redis Lua 原子预占削峰，MySQL 状态/版本 CAS 与唯一索引最终裁决；Redis 不可用时数据库仍能兜底。 |
-| **状态机驱动交互** | 领域层约束任务状态，后端按状态和身份计算 `availableActions`，前端只渲染后端允许的动作，不另写一套规则。 |
+| **状态机驱动交互** | 任务模型统一校验状态，后端按状态和身份计算 `availableActions`，前端只渲染后端允许的动作，不另写一套规则。 |
 | **持久幂等抢单请求** | 抢单先落 `grab_request`（requestId、payload hash、租约、轮次），同键重放返回同一终态；崩溃后 Worker 按 `grab_record` 复核收敛为成功或过期，不靠猜。 |
 | **可靠异步** | 超时递补、自动结算、资金事件先与业务同事务写入本地消息表 / Outbox，再由 Worker 投递或扫描补偿；消费端幂等。 |
 | **缓存只加速** | 详情读使用 Cache Aside + 逻辑过期 + 互斥回填 + 布隆过滤防穿透；缓存不参与抢单与资金裁决，故障时回源或返回旧值。 |
@@ -91,7 +91,7 @@
 | **争议证据与分账** | DISPUTED 生成争议单，双方提交证据，仲裁员支持跑腿/发单人/按比例 SPLIT；部分分账按佣金规则拆分并写仲裁记录。 |
 | **评价与信用联动** | 双向评价一人一次；4–5 星 +1、1–2 星 -2、3 星中性；信用事件与评价同事务、30 天校准窗口、幂等业务号。 |
 | **位置与计价** | 校区楼栋表 + Haversine 距离 + 楼层/里程规则；服务端报价作为托管金额，客户端不能篡改。 |
-| **模拟支付** | 平台户 + 用户户复式记账；充值走 Mock 网关，提现先冻结再管理员审核；真实渠道用端口替换适配器。 |
+| **模拟支付** | 平台户 + 用户户复式记账；充值走 Mock 网关，提现先冻结再管理员审核；真实渠道通过网关接口接入。 |
 | **数据库迁移与追踪** | Flyway V1 基线 + V2–V10 增量（V10 补建旧卷 grab_request）；Micrometer Tracing + Brave/Zipkin，HTTP 与 MQ 头传播，Worker 消费链路可见。 |
 
 ## 架构
@@ -188,15 +188,15 @@ cd ..
 python3 peergrab-backend/bench/scripts/verify_grab_v2_live.py --base http://127.0.0.1:28080
 ```
 
-当前基线：**465 项后端测试，0 失败、0 错误、0 跳过；其中 42 个 IT 报表文件真实执行**（`mvn -B -ntp -Dpeergrab.it=true clean test`，2026-11-06 企业化增强后口径；比 P13 的 350/93 旧口径多出身份、评价、计价、争议、支付、Flyway、追踪等测试）。测试数量由 [`tools/summarize_tests.py`](peergrab-backend/tools/summarize_tests.py) 从同一批 surefire 报表汇总。
+当前基线：**485 项后端测试，0 失败、0 错误、0 跳过；其中 43 个 IT 报表真实执行**（2026-11-17，`mvn -B -ntp -Dpeergrab.it=true clean package`）。本轮包含 SPLIT/历史账户对账及架构边界新增测试；迁移前基线为 465 项/42 个 IT。数量由 [`tools/summarize_tests.py`](peergrab-backend/tools/summarize_tests.py) 汇总，完整验收见[实施记录](docs/architecture/传统分层改造实施路线.md)。
 
 ## 实测与边界
 
 以下性能数字属于 **2026-11-06 的历史版本**，不作为 2026-11-17 架构改造后的全站容量声明；本轮回归口径见实施记录。
 
-2026-11-06 企业化增强后，在 8 vCPU / 14 GiB 单 ECS 上做了一轮当前 HEAD 复测；S2 走两台同 VPC 的**跨机内网**（发压机 4C / 目标 8C），不再受公网流量限制。**旧 2026-11-04 最终评测是改造前基线，旧 `/bench` 路径在当前 Nginx/前端镜像中不可复现为 API，不能与新数字混算或算提升。** 本轮不是全站 SLA；S4/S5 的部分准备步骤使用了隔离压测配置，边界见下表。
+2026-11-06 企业化增强后，在 8 vCPU / 14 GiB 单 ECS 上做了一轮当时版本复测；S2 走两台同 VPC 的**跨机内网**（发压机 4C / 目标 8C），不再受公网流量限制。**旧 2026-11-04 最终评测是改造前基线，旧 `/bench` 路径在当前 Nginx/前端镜像中不可复现为 API，不能与新数字混算或算提升。** 本轮不是全站 SLA；S4/S5 的部分准备步骤使用了隔离压测配置，边界见下表。
 
-| 场景 | 当前 HEAD 结果 | 口径与边界 |
+| 场景 | 2026-11-06 结果 | 口径与边界 |
 |---|---|---|
 | S2 读容量 | **2,600 RPS × 60s × 3 轮，三轮 0 错误**；P50 7.9–9.5ms、P95 74.7–137.4ms、P99 173.5–248.9ms | 同 VPC 跨机内网（发压机 4C、目标 8C ECS）、10k PUBLISHED 热页（campus=1、size=20）、Vegeta；0 transport error；发压端 CPU 32–52%。2,800 RPS 60s 仍 100% 但 P99 405ms，属极限探针 |
 | S2 多用户 | **100 个不同 JWT：2,600 RPS×60s 0 错误，P99 296.2ms；2,400 RPS P99 103.2ms；2,000 RPS P99 160.1ms** | 同 VPC 跨机、100 个 token、10k 热页；用户目录/JWT 缓存非单 token 全命中 |
@@ -209,7 +209,7 @@ python3 peergrab-backend/bench/scripts/verify_grab_v2_live.py --base http://127.
 
 - **Hikari/Tomcat 调参**：本轮企业化代码默认 Hikari 20 / Tomcat 200 下 S2 表现优于 Hikari 50 / Tomcat 400 的试验；当前瓶颈不是连接数，保持默认。楼栋列表与学生认证查询已加短 TTL 缓存。
 - **旧口径已退役**：500 RPS / 269,608 请求、100–120 TPS、45.7→17.3s、18,000 发布/30min、单跑腿 90.2/77.4 TPS 等，不再作为当前数字。
-- **旧正确性指标当前 HEAD 复验**：`PublishIdempotencyIT` 1/1、`SettleConcurrencyIT` 2/2 通过；12 并发、200 线程同单、500 任务三层对账仍成立。
+- **当时版本的正确性复验**：`PublishIdempotencyIT` 1/1、`SettleConcurrencyIT` 2/2 通过；12 并发、200 线程同单、500 任务三层对账仍成立。
 - **边界**：S2 是跨 VPC 单接口读热页；S4 是短批次且部分使用隔离压测配置；S5 是单轮到到期实验；S6 是单节点暂停冒烟；均不是稳态全站 QPS、HA 或 SLA。2,600 是已验证档位，2,800 已接近极限，不能外推。
 
 ## 这个仓库里没有什么

@@ -38,7 +38,7 @@ public class PaymentController {
 
     public record RechargeRequest(long amountCents, String requestId) {}
 
-    /** 与领域模型 {@link WithdrawRequest} 区分：这是 HTTP 入参 DTO。 */
+    /** 与业务模型 {@link WithdrawRequest} 区分：这是 HTTP 入参 DTO。 */
     public record WithdrawApplyRequest(long amountCents, String requestId) {}
 
     @PostMapping("/recharges")

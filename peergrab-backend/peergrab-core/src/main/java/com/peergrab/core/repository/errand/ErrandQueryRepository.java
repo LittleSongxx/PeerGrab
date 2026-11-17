@@ -11,13 +11,8 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * 任务读模型端口——与写仓储 ErrandRepository 分开。
- *
- * 读写分离不是为了架构好看：写路径（CAS、状态流转）的方法签名越窄越好，
- * 查询路径要分页、要关联、要时间线，两者混在一个接口里会互相拉扯。
- *
- * 分页这里用 LIMIT/OFFSET。深分页（OFFSET 很大）时 MySQL 要先扫再扔，
- * 量级到十万级要改游标分页（WHERE created_at < ? LIMIT n），见 P6 改造计划。
+ * 任务列表、分页和时间线查询接口；状态条件更新由 ErrandRepository 完成。
+ * 同时支持页码与游标分页，深页优先使用游标，避免大 OFFSET 扫描。
  */
 public interface ErrandQueryRepository {
 
@@ -37,7 +32,7 @@ public interface ErrandQueryRepository {
     /** 我抢中的（历史所有轮次都算）。走 grab_record.idx_runner 反查 */
     List<Errand> listByRunner(long runnerId, int page, int size);
 
-    /** 状态时间线：事件溯源的展示面 */
+    /** 状态审计时间线 */
     List<ErrandStatusChange> statusLog(long campusId, long errandId);
 
     /**

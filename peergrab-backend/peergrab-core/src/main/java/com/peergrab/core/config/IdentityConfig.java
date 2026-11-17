@@ -8,10 +8,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import com.peergrab.core.integration.auth.PasswordHasher;
 
 /**
- * 身份基础设施装配：BCrypt 密码哈希。
- *
- * <p>application 层只认识 {@link PasswordHasher}，把 spring-security-crypto
- * 关在基础设施层，领域/用例不依赖具体哈希算法。</p>
+ * 身份组件装配：通过 PasswordHasher 接口封装 BCrypt，
+ * 业务服务不依赖具体哈希算法。
  */
 @Configuration
 public class IdentityConfig {

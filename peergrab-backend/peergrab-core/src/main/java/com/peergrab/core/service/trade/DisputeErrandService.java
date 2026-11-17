@@ -76,7 +76,7 @@ public class DisputeErrandService {
         ErrandStatus from = errand.status();
         long versionBefore = errand.version();
 
-        // 领域层校验"必须是当事双方之一"
+        // 业务模型校验"必须是当事双方之一"
         errand.raiseDispute(operatorId, versionBefore);
 
         int updated = errandRepository.casDispute(errandId, versionBefore);

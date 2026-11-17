@@ -114,7 +114,7 @@ export PEERGRAB_TEST_DB_PASSWORD='<独立测试 MySQL 密码>'
 mvn -Dpeergrab.it=true test
 ```
 
-当前基线为 **465 项后端测试、0 失败、0 错误、0 跳过；其中 42 个 IT 报表文件真实执行**（2026-11-06 企业化增强后同一口径；P13 旧口径 350 项/93 IT 已退役）。测试数量以 [`tools/summarize_tests.py`](tools/summarize_tests.py) 汇总为唯一口径，CI backend job 输出该汇总并按 failures/errors/IT 未跳过门禁。
+当前基线为 **485 项后端测试，0 失败、0 错误、0 跳过；43 个 IT 报表真实执行**（2026-11-17 传统分层改造后；迁移前为 465 项/42 IT）。测试数量由 [`tools/summarize_tests.py`](tools/summarize_tests.py) 汇总，新增项目与实栈验收见[实施记录](../docs/architecture/传统分层改造实施路线.md)。
 
 在可丢弃的本地演示库上可运行 `python3 bench/scripts/smoke_e2e.py --env-file docker/.env`；脚本验证发布、抢单、结算、退款、仲裁和通知，**会创建任务并改变演示账户余额**。只读资金不变式检查可执行：
 
@@ -126,9 +126,11 @@ docker compose -f docker/docker-compose.yaml --env-file docker/.env exec -T mysq
 
 ## 实验记录与边界
 
-2026-11-06 企业化增强后，在 8 vCPU / 14 GiB 单 ECS 上复测当前 HEAD：S2 走同 VPC 跨机内网（发压机 4C / 目标 8C），S4 仍是同机短批次。旧 2026-11-04 最终评测是改造前基线，旧 `/bench` 路径当前不可复现为 API，旧数字仅作历史参考。
+以下为 2026-11-06 历史版本的 ECS 记录；本轮架构改造没有复跑该容量评测，当前本地回归见实施记录。
 
-| 场景 | 当前 HEAD 结果 | 口径与边界 |
+2026-11-06 企业化增强后，在 8 vCPU / 14 GiB 单 ECS 上复测当时版本：S2 走同 VPC 跨机内网（发压机 4C / 目标 8C），S4 仍是同机短批次。旧 2026-11-04 最终评测是改造前基线，旧 `/bench` 路径当前不可复现为 API，旧数字仅作历史参考。
+
+| 场景 | 2026-11-06 结果 | 口径与边界 |
 |---|---|---|
 | S2 读容量 | **2,600 RPS×60s×3 轮 0 错误**；P50 7.9–9.5ms、P95 74.7–137.4ms、P99 173.5–248.9ms | 同 VPC 跨机内网（发压机 4C / 目标 8C）、10k 热页、Vegeta；发压端 CPU 32–52%；2,800 RPS 60s 仍 100% 但 P99 405ms，为极限探针 |
 | S2 多用户 | **100 个不同 JWT：2,600 RPS×60s 0 错误，P99 296.2ms；2,400 P99 103.2ms** | 同 VPC 跨机、100 token；不是单 token 全缓存命中 |

@@ -6,7 +6,7 @@ import java.util.Locale;
 
 /**
  * 平台用户档案。登录凭证、角色分别存放于 user_credential / user_role，
- * 聚合根只表达“这个人是谁、是否可用、口碑如何”。
+ * 业务模型只表达“这个人是谁、是否可用、口碑如何”。
  */
 public record UserProfile(
         long id,

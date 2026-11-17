@@ -54,7 +54,7 @@ public class ConfirmErrandService {
             throw new BizException(ErrorCode.NOT_CURRENT_GRABBER, "actor=" + cmd.runnerId());
         }
 
-        // 领域层先校验"是不是当前抢中者"，尽早失败并给出明确错误
+        // 业务模型先校验"是不是当前抢中者"，尽早失败并给出明确错误
         errand.acceptByRunner(cmd.runnerId(), errand.version());
 
         int affected = errandRepository.casAccept(cmd.errandId(), cmd.runnerId(), errand.version() - 1);

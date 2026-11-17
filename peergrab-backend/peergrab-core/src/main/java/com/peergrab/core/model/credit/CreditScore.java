@@ -1,7 +1,7 @@
 package com.peergrab.core.model.credit;
 
 /**
- * 信用分聚合。
+ * 信用分模型。
  *
  * apply 负责把分数限制在 [MIN_SCORE, MAX_SCORE]：
  * 下限防止一次失误把用户打进负分深渊（抢单资格门槛是绝对值，

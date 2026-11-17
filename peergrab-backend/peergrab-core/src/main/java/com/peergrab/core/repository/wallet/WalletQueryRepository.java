@@ -9,10 +9,8 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 钱包读模型端口。
- *
- * "我的任务""钱包流水"这类读需求不经过聚合根，直接走读模型——
- * CQRS 的最小形态：写走聚合（状态机、CAS），读走查询。
+ * 钱包只读查询接口，返回余额和流水视图。
+ * 余额变更由 WalletRepository 及对应业务 Service 处理。
  */
 public interface WalletQueryRepository {
 
@@ -24,12 +22,4 @@ public interface WalletQueryRepository {
 
     /** 按流水归属用户、时间和 ID 游标分页，走 idx_ledger_user_time。 */
     List<WalletLedgerView> ledgerByCursor(long ownerId, Instant beforeCreatedAt, Long beforeId, int size);
-
-
-
-    /**
-     * @param accountType 该笔流水所在账户的类型（USER/ESCROW/COMMISSION）；
-     *                    托管/佣金账户的流水也归到当事人名下，前端需要区分展示。
-     */
-
 }
