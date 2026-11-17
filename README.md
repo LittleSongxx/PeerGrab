@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/RocketMQ-5-D77310?style=flat-square" />
   <img src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=white" />
   <img src="https://img.shields.io/badge/Docker%20Compose-9%20services-2496ED?style=flat-square&logo=docker&logoColor=white" />
-  <img src="https://img.shields.io/badge/tests-485%20passed-2ea44f?style=flat-square" />
+  <img src="https://img.shields.io/badge/tests-500%20passed-2ea44f?style=flat-square" />
 </p>
 
 <p align="center">
@@ -188,7 +188,7 @@ cd ..
 python3 peergrab-backend/bench/scripts/verify_grab_v2_live.py --base http://127.0.0.1:28080
 ```
 
-当前基线：**485 项后端测试，0 失败、0 错误、0 跳过；其中 43 个 IT 报表真实执行**（2026-11-17，`mvn -B -ntp -Dpeergrab.it=true clean package`）。本轮包含 SPLIT/历史账户对账及架构边界新增测试；迁移前基线为 465 项/42 个 IT。数量由 [`tools/summarize_tests.py`](peergrab-backend/tools/summarize_tests.py) 汇总，完整验收见[实施记录](docs/architecture/传统分层改造实施路线.md)。
+当前基线：**500 项后端测试，0 失败、0 错误、0 跳过；其中 44 个 IT 报表真实执行**（2026-11-17，自查后执行 `mvn -B -ntp -Dpeergrab.it=true clean package`）。另有 7 项 Python 测试汇总校验。迁移前为 465 项/42 IT，首次改造验收为 485 项/43 IT。数量由 [`tools/summarize_tests.py`](peergrab-backend/tools/summarize_tests.py) 汇总，修复与验证见[实施记录](docs/architecture/传统分层改造实施路线.md#9-全面自查与追加修复)。
 
 ## 实测与边界
 

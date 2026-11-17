@@ -114,7 +114,7 @@ export PEERGRAB_TEST_DB_PASSWORD='<独立测试 MySQL 密码>'
 mvn -Dpeergrab.it=true test
 ```
 
-当前基线为 **485 项后端测试，0 失败、0 错误、0 跳过；43 个 IT 报表真实执行**（2026-11-17 传统分层改造后；迁移前为 465 项/42 IT）。测试数量由 [`tools/summarize_tests.py`](tools/summarize_tests.py) 汇总，新增项目与实栈验收见[实施记录](../docs/architecture/传统分层改造实施路线.md)。
+当前基线为 **500 项后端测试，0 失败、0 错误、0 跳过；44 个 IT 报表真实执行**（2026-11-17，自查后；首次改造验收为 485 项/43 IT）。另有 7 项 Python 汇总器校验。测试数量由 [`tools/summarize_tests.py`](tools/summarize_tests.py) 按当前 Maven 模块汇总，严格模式拒绝损坏报告，详见[实施与自查记录](../docs/architecture/传统分层改造实施路线.md#9-全面自查与追加修复)。
 
 在可丢弃的本地演示库上可运行 `python3 bench/scripts/smoke_e2e.py --env-file docker/.env`；脚本验证发布、抢单、结算、退款、仲裁和通知，**会创建任务并改变演示账户余额**。只读资金不变式检查可执行：
 
