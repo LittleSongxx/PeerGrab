@@ -40,7 +40,7 @@ public class TimeoutTransferConsumer {
 
     private final ClientServiceProvider provider;
     private final ClientConfiguration configuration;
-    private final TimeoutTransferService timeoutTransferUseCase;
+    private final TimeoutTransferService timeoutTransferService;
     private final String topic;
     private final String group;
 
@@ -56,12 +56,12 @@ public class TimeoutTransferConsumer {
 
     public TimeoutTransferConsumer(ClientServiceProvider provider,
                                    ClientConfiguration configuration,
-                                   TimeoutTransferService timeoutTransferUseCase,
+                                   TimeoutTransferService timeoutTransferService,
                                    @Value("${peergrab.mq.topic.confirm-timeout:errand-confirm-timeout}") String topic,
                                    @Value("${peergrab.mq.group.confirm-timeout:peergrab-timeout-consumer}") String group) {
         this.provider = provider;
         this.configuration = configuration;
-        this.timeoutTransferUseCase = timeoutTransferUseCase;
+        this.timeoutTransferService = timeoutTransferService;
         this.topic = topic;
         this.group = group;
     }
@@ -103,7 +103,7 @@ public class TimeoutTransferConsumer {
         try {
             long errandId = payload.errandId();
             int round = payload.round();
-            var outcome = timeoutTransferUseCase.handleTimeout(errandId, round);
+            var outcome = timeoutTransferService.handleTimeout(errandId, round);
             log.debug("超时消息处理完成 errandId={} round={} outcome={}", errandId, round, outcome);
             // 无论 TRANSFERRED / REVERTED / SKIPPED 都要 ACK：
             // SKIPPED 是幂等生效的正常结果，不 ACK 会导致消息无限重投

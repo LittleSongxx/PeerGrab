@@ -24,11 +24,11 @@ public class BloomRebuildService {
     private static final Logger log = LoggerFactory.getLogger(BloomRebuildService.class);
     private static final int BATCH_SIZE = 1000;
 
-    private final ErrandQueryRepository queryPort;
+    private final ErrandQueryRepository queryRepository;
     private final ErrandCache cache;
 
-    public BloomRebuildService(ErrandQueryRepository queryPort, ErrandCache cache) {
-        this.queryPort = queryPort;
+    public BloomRebuildService(ErrandQueryRepository queryRepository, ErrandCache cache) {
+        this.queryRepository = queryRepository;
         this.cache = cache;
     }
 
@@ -39,7 +39,7 @@ public class BloomRebuildService {
         int total = 0;
         long cursor = Long.MIN_VALUE;
         while (true) {
-            List<Long> ids = queryPort.scanIdsAfter(cursor, BATCH_SIZE);
+            List<Long> ids = queryRepository.scanIdsAfter(cursor, BATCH_SIZE);
             if (ids.isEmpty()) break;
             for (Long id : ids) {
                 if (!cache.registerExisting(id)) {

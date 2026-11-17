@@ -19,17 +19,17 @@ public class PendingWithdrawExpiryJob {
 
     private static final Logger log = LoggerFactory.getLogger(PendingWithdrawExpiryJob.class);
 
-    private final ExpirePendingWithdrawService useCase;
+    private final ExpirePendingWithdrawService service;
     private final boolean enabled;
     private final int pendingDays;
     private final int batchSize;
 
     @Autowired
-    public PendingWithdrawExpiryJob(ExpirePendingWithdrawService useCase,
+    public PendingWithdrawExpiryJob(ExpirePendingWithdrawService service,
                                     @Value("${peergrab.retention.enabled:true}") boolean enabled,
                                     @Value("${peergrab.retention.pending-withdraw-days:7}") int pendingDays,
                                     @Value("${peergrab.retention.batch-size:500}") int batchSize) {
-        this.useCase = useCase;
+        this.service = service;
         this.enabled = enabled;
         this.pendingDays = Math.max(1, pendingDays);
         this.batchSize = Math.max(1, batchSize);
@@ -48,7 +48,7 @@ public class PendingWithdrawExpiryJob {
         }
         int expired;
         try {
-            expired = useCase.expireOlderThan(pendingDays, batchSize);
+            expired = service.expireOlderThan(pendingDays, batchSize);
         } catch (RuntimeException e) {
             log.warn("超时提现清理失败，下一轮重试 days={}", pendingDays, e);
             return 0;

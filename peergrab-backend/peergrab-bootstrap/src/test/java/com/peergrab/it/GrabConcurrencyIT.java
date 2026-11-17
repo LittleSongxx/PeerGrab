@@ -33,10 +33,10 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class GrabConcurrencyIT {
 
-    @Autowired PublishErrandService publishUseCase;
-    @Autowired GrabErrandService grabUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
     @Autowired ErrandRepository errandRepository;
-    @Autowired GrabSlotStore grabSlotPort;
+    @Autowired GrabSlotStore grabSlotStore;
     @Autowired JdbcTemplate jdbc;
 
     private static BenchRun run;
@@ -64,7 +64,7 @@ class GrabConcurrencyIT {
     }
 
     private long publishOneSlotErrand() {
-        var result = publishUseCase.publish(new PublishErrandService.Command(
+        var result = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, "bench_取快递到3号楼", 800L, 1));
         assertEquals(ErrandStatus.PUBLISHED, result.status());
         run.track(result.errandId());
@@ -94,7 +94,7 @@ class GrabConcurrencyIT {
                         // 所有线程在这里对齐，fire 一开闸就是真正的瞬时并发，
                         // 比"逐个启动线程"更接近秒杀式抢单，也更容易暴露并发 bug
                         fire.await();
-                        var r = grabUseCase.grab(new GrabErrandService.Command(
+                        var r = grabService.grab(new GrabErrandService.Command(
                                 errandId, runnerId, UUID.randomUUID().toString(), 60));
                         if (r.grabbed()) {
                             success.incrementAndGet();
@@ -141,7 +141,7 @@ class GrabConcurrencyIT {
         // 校验五：Redis 剩余名额与 DB 一致（检测名额泄漏）。
         // DB 兜底抢中会主动 invalidate 陈旧名额快照，此时 remaining=-1 表示
         // “快照缺失、以 DB 为准”，不是名额泄漏；DB 结果已在上方断言。
-        long remaining = grabSlotPort.remainingSlot(errandId);
+        long remaining = grabSlotStore.remainingSlot(errandId);
         long expectedRemaining = errand.slotTotal() - errand.slotTaken();
         assertTrue(remaining == expectedRemaining || remaining == -1L,
                 "Redis 名额与 DB 不一致，可能发生名额泄漏：expected="
@@ -157,8 +157,8 @@ class GrabConcurrencyIT {
         long errandId = publishOneSlotErrand();
         String requestId = UUID.randomUUID().toString();
 
-        var first = grabUseCase.grab(new GrabErrandService.Command(errandId, 3001L, requestId, 60));
-        var second = grabUseCase.grab(new GrabErrandService.Command(errandId, 3001L, requestId, 60));
+        var first = grabService.grab(new GrabErrandService.Command(errandId, 3001L, requestId, 60));
+        var second = grabService.grab(new GrabErrandService.Command(errandId, 3001L, requestId, 60));
 
         assertTrue(first.grabbed(), "首次抢单应成功");
         assertTrue(second.grabbed(), "重复请求应返回首次的成功结果");
@@ -174,9 +174,9 @@ class GrabConcurrencyIT {
     void request_id_cannot_be_replayed_by_another_runner() {
         long errandId = publishOneSlotErrand();
         String requestId = UUID.randomUUID().toString();
-        assertTrue(grabUseCase.grab(new GrabErrandService.Command(errandId, 3001L, requestId)).grabbed());
+        assertTrue(grabService.grab(new GrabErrandService.Command(errandId, 3001L, requestId)).grabbed());
 
-        var replay = grabUseCase.grab(new GrabErrandService.Command(errandId, 3002L, requestId));
+        var replay = grabService.grab(new GrabErrandService.Command(errandId, 3002L, requestId));
         assertFalse(replay.grabbed());
         assertEquals(ErrorCode.DUPLICATE_REQUEST, replay.code());
     }
@@ -185,12 +185,12 @@ class GrabConcurrencyIT {
     @DisplayName("Redis 名额键丢失时开放任务仍能由数据库 CAS 抢中")
     void missing_redis_slot_falls_back_to_database_cas() {
         long errandId = publishOneSlotErrand();
-        grabSlotPort.invalidate(errandId);
-        assertEquals(-1L, grabSlotPort.remainingSlot(errandId));
+        grabSlotStore.invalidate(errandId);
+        assertEquals(-1L, grabSlotStore.remainingSlot(errandId));
 
-        var first = grabUseCase.grab(new GrabErrandService.Command(
+        var first = grabService.grab(new GrabErrandService.Command(
                 errandId, 3001L, UUID.randomUUID().toString()));
-        var second = grabUseCase.grab(new GrabErrandService.Command(
+        var second = grabService.grab(new GrabErrandService.Command(
                 errandId, 3002L, UUID.randomUUID().toString()));
 
         assertTrue(first.grabbed());
@@ -203,14 +203,14 @@ class GrabConcurrencyIT {
     @Test
     @DisplayName("INV-2：同一用户换 requestId 再抢，被 ALREADY_GRABBED 拦住")
     void same_user_cannot_grab_twice() {
-        var result = publishUseCase.publish(new PublishErrandService.Command(
+        var result = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.BUY, "bench_单名额重抢", 1000L, 1));
         long errandId = result.errandId();
         run.track(errandId);
 
-        var first = grabUseCase.grab(new GrabErrandService.Command(
+        var first = grabService.grab(new GrabErrandService.Command(
                 errandId, 4001L, UUID.randomUUID().toString(), 60));
-        var second = grabUseCase.grab(new GrabErrandService.Command(
+        var second = grabService.grab(new GrabErrandService.Command(
                 errandId, 4001L, UUID.randomUUID().toString(), 60));
 
         assertTrue(first.grabbed());
@@ -223,8 +223,8 @@ class GrabConcurrencyIT {
     void losers_enter_candidate_queue() {
         long errandId = publishOneSlotErrand();
 
-        grabUseCase.grab(new GrabErrandService.Command(errandId, 5001L, UUID.randomUUID().toString(), 60));
-        var loser = grabUseCase.grab(new GrabErrandService.Command(errandId, 5002L, UUID.randomUUID().toString(), 80));
+        grabService.grab(new GrabErrandService.Command(errandId, 5001L, UUID.randomUUID().toString(), 60));
+        var loser = grabService.grab(new GrabErrandService.Command(errandId, 5002L, UUID.randomUUID().toString(), 80));
 
         assertFalse(loser.grabbed());
         assertEquals(ErrorCode.SLOT_FULL, loser.code());

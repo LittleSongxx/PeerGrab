@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class PublishEscrowIT {
 
-    @Autowired PublishErrandService publishUseCase;
+    @Autowired PublishErrandService publishService;
     @Autowired WalletRepository walletRepository;
     @Autowired JdbcTemplate jdbc;
 
@@ -51,7 +51,7 @@ class PublishEscrowIT {
     void publish_freezes_reward_with_balanced_ledger() {
         long before = walletRepository.findByOwner(1001L, AccountType.USER).orElseThrow().available().cents();
 
-        var result = publishUseCase.publish(new PublishErrandService.Command(
+        var result = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, "bench_托管测试", 1500L, 1));
         run.track(result.errandId());
 
@@ -93,7 +93,7 @@ class PublishEscrowIT {
         Integer errandsBefore = jdbc.queryForObject("SELECT COUNT(*) FROM errand", Integer.class);
 
         BizException ex = assertThrows(BizException.class, () ->
-                publishUseCase.publish(new PublishErrandService.Command(
+                publishService.publish(new PublishErrandService.Command(
                         1L, 1001L, ErrandType.BUY, "bench_超额悬赏", 999999999L, 1)));
         assertEquals(ErrorCode.INSUFFICIENT_BALANCE, ex.code());
 

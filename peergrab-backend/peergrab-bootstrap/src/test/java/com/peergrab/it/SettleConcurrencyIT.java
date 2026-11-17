@@ -44,7 +44,7 @@ class SettleConcurrencyIT {
     private static final long RUNNER = 2001L;
     private static final long PUBLISHER = 1001L;
 
-    @Autowired SettleErrandService settleUseCase;
+    @Autowired SettleErrandService settleService;
     @Autowired WalletRepository walletRepository;
     @Autowired ReconRepository reconRepository;
     @Autowired JdbcTemplate jdbc;
@@ -167,7 +167,7 @@ class SettleConcurrencyIT {
             final long errandId = BASE + n;
             pool.submit(() -> {
                 try {
-                    var r = settleUseCase.settle(errandId, PUBLISHER);
+                    var r = settleService.settle(errandId, PUBLISHER);
                     if (r == SettleErrandService.Result.SETTLED) settled.incrementAndGet();
                     else conflict.incrementAndGet();
                 } catch (Exception e) {
@@ -256,7 +256,7 @@ class SettleConcurrencyIT {
                 ready.countDown();
                 try {
                     fire.await();
-                    var r = settleUseCase.settle(errandId, PUBLISHER);
+                    var r = settleService.settle(errandId, PUBLISHER);
                     if (r == SettleErrandService.Result.SETTLED) settled.incrementAndGet();
                     else already.incrementAndGet();
                 } catch (Exception ignored) {

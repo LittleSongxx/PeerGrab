@@ -40,9 +40,9 @@ class GrabErrandServiceTest {
     void grab_returns_rate_limited_before_downstream_calls() {
         RejectingRateLimiter rateLimiter = new RejectingRateLimiter();
         CountingCreditRepository creditRepository = new CountingCreditRepository();
-        CountingGrabSlotPort grabSlotPort = new CountingGrabSlotPort();
-        GrabErrandService useCase = new GrabErrandService(
-                grabSlotPort,
+        CountingGrabSlotPort grabSlotStore = new CountingGrabSlotPort();
+        GrabErrandService service = new GrabErrandService(
+                grabSlotStore,
                 new EmptyGrabRecordRepository(),
                 new NoopCandidateQueue(),
                 new EmptyErrandRepository(),
@@ -57,34 +57,34 @@ class GrabErrandServiceTest {
                 new NoopRealtimeNotifier(),
                 rateLimiter, metrics());
 
-        GrabErrandService.Result result = useCase.grab(
+        GrabErrandService.Result result = service.grab(
                 new GrabErrandService.Command(10001L, 2001L, "req-limited"));
 
         assertFalse(result.grabbed());
         assertEquals(ErrorCode.GRAB_RATE_LIMITED, result.code());
         assertEquals(1, rateLimiter.calls);
         assertEquals(0, creditRepository.scoreCalls, "限流后不应查询信用分");
-        assertEquals(0, grabSlotPort.tryAcquireCalls, "限流后不应打 Redis Lua");
+        assertEquals(0, grabSlotStore.tryAcquireCalls, "限流后不应打 Redis Lua");
     }
 
     @Test
     @DisplayName("发单人自抢在 Redis 扣名额前被拒绝")
     void publisher_cannot_grab_own_errand() {
         CountingCreditRepository creditRepository = new CountingCreditRepository();
-        CountingGrabSlotPort grabSlotPort = new CountingGrabSlotPort();
+        CountingGrabSlotPort grabSlotStore = new CountingGrabSlotPort();
         Errand ownErrand = Errand.draft(10001L, 1L, 1001L, ErrandType.DELIVERY,
                 "自抢测试", Money.ofCents(100), 1);
-        GrabErrandService useCase = new GrabErrandService(
-                grabSlotPort, new EmptyGrabRecordRepository(), new NoopCandidateQueue(),
+        GrabErrandService service = new GrabErrandService(
+                grabSlotStore, new EmptyGrabRecordRepository(), new NoopCandidateQueue(),
                 new EmptyErrandRepository(ownErrand),
                 null, new SnowflakeIdGenerator(1), null, null, creditRepository,
                 new NoopErrandQueryPort(), 40, 5, new NoopRealtimeNotifier(), (id, runner) -> true,
                 metrics());
 
-        var result = useCase.grab(new GrabErrandService.Command(10001L, 1001L, "self-grab"));
+        var result = service.grab(new GrabErrandService.Command(10001L, 1001L, "self-grab"));
         assertEquals(ErrorCode.SELF_GRAB_FORBIDDEN, result.code());
         assertEquals(0, creditRepository.scoreCalls);
-        assertEquals(0, grabSlotPort.tryAcquireCalls);
+        assertEquals(0, grabSlotStore.tryAcquireCalls);
     }
 
     @Test
@@ -100,7 +100,7 @@ class GrabErrandServiceTest {
                 .thenReturn(Optional.empty());
         when(slot.tryAcquire(errand.id(), 2001L, "same-request")).thenReturn(SlotOutcome.DUPLICATE_REQUEST);
 
-        var result = useCase(slot, records, errands, step).grab(
+        var result = service(slot, records, errands, step).grab(
                 new GrabErrandService.Command(errand.id(), 2001L, "same-request"));
 
         assertFalse(result.grabbed());
@@ -122,7 +122,7 @@ class GrabErrandServiceTest {
                 .thenReturn(Optional.of(com.peergrab.core.model.grab.GrabRecord.grabbed(
                         9L, 1L, errand.id(), 2001L, 1, 0, "used-request")));
 
-        var result = useCase(slot, records, errands, mock(GrabTransactionalStep.class)).grab(
+        var result = service(slot, records, errands, mock(GrabTransactionalStep.class)).grab(
                 new GrabErrandService.Command(errand.id(), 2002L, "used-request"));
 
         assertEquals(ErrorCode.DUPLICATE_REQUEST, result.code());
@@ -146,7 +146,7 @@ class GrabErrandServiceTest {
         when(slot.tryAcquire(reopened.id(), 2002L, "replay-request"))
                 .thenReturn(SlotOutcome.REQUEST_ID_CONFLICT);
 
-        var result = useCase(slot, records, errands, step).grab(
+        var result = service(slot, records, errands, step).grab(
                 new GrabErrandService.Command(reopened.id(), 2002L, "replay-request"));
 
         assertFalse(result.grabbed());
@@ -174,7 +174,7 @@ class GrabErrandServiceTest {
         doThrow(new IllegalStateException("message store unavailable"))
                 .when(timeout).scheduleFirstTimeout(eq(errand.id()), anyInt(), anyLong());
 
-        var result = useCase(slot, records, errands, step, timeout).grab(
+        var result = service(slot, records, errands, step, timeout).grab(
                 new GrabErrandService.Command(errand.id(), 2001L, "fallback-request"));
 
         assertTrue(result.grabbed());
@@ -196,7 +196,7 @@ class GrabErrandServiceTest {
                 anyInt(), anyInt(), anyLong(), any(), eq("stale-slot")))
                 .thenReturn(GrabTransactionalStep.LockResult.GRABBED);
 
-        var result = useCase(slot, records, errands, step).grab(
+        var result = service(slot, records, errands, step).grab(
                 new GrabErrandService.Command(errand.id(), 2001L, "stale-slot"));
 
         assertTrue(result.grabbed());
@@ -217,7 +217,7 @@ class GrabErrandServiceTest {
                 anyInt(), anyInt(), anyLong(), any(), eq("quota-request")))
                 .thenReturn(GrabTransactionalStep.LockResult.QUOTA_FULL);
 
-        var result = useCase(slot, records, errands, step).grab(
+        var result = service(slot, records, errands, step).grab(
                 new GrabErrandService.Command(errand.id(), 2001L, "quota-request"));
 
         assertEquals(ErrorCode.TOO_MANY_ONGOING, result.code());
@@ -240,13 +240,13 @@ class GrabErrandServiceTest {
                 .thenReturn(Optional.empty());
         when(credit.scoreOf(2002L)).thenReturn(60);
         when(queue.offer(eq(errand.id()), eq(2002L), anyDouble())).thenReturn(7L);
-        var useCase = new GrabErrandService(slot, records, queue, errands,
+        var service = new GrabErrandService(slot, records, queue, errands,
                 mock(GrabTransactionalStep.class), new SnowflakeIdGenerator(1),
                 mock(TimeoutTransferService.class), mock(CacheEvictSupport.class),
                 credit, new NoopErrandQueryPort(), 40, 5,
                 new NoopRealtimeNotifier(), (id, runner) -> true, metrics());
 
-        var result = useCase.grab(new GrabErrandService.Command(errand.id(), 2002L, "candidate-request"));
+        var result = service.grab(new GrabErrandService.Command(errand.id(), 2002L, "candidate-request"));
 
         assertEquals(ErrorCode.SLOT_FULL, result.code());
         assertEquals(7L, result.candidateRank());
@@ -279,7 +279,7 @@ class GrabErrandServiceTest {
                 eq(1), eq(1), anyLong(), eq(ErrandStatus.PUBLISHED), eq("reopened-request")))
                 .thenReturn(GrabTransactionalStep.LockResult.GRABBED);
 
-        var result = useCase(slot, records, errands, step).grab(
+        var result = service(slot, records, errands, step).grab(
                 new GrabErrandService.Command(locked.id(), 2002L, "reopened-request"));
 
         assertTrue(result.grabbed());
@@ -300,7 +300,7 @@ class GrabErrandServiceTest {
         when(slot.tryAcquire(published.id(), 2002L, "full-request"))
                 .thenReturn(SlotOutcome.SLOT_FULL);
 
-        var result = useCase(slot, records, errands, mock(GrabTransactionalStep.class)).grab(
+        var result = service(slot, records, errands, mock(GrabTransactionalStep.class)).grab(
                 new GrabErrandService.Command(published.id(), 2002L, "full-request"));
 
         assertEquals(ErrorCode.SLOT_FULL, result.code());
@@ -322,7 +322,7 @@ class GrabErrandServiceTest {
         var errand = publishedErrand();
         when(errands.findById(errand.id())).thenReturn(Optional.of(errand));
 
-        var result = useCase(slot, mock(GrabRecordRepository.class), errands,
+        var result = service(slot, mock(GrabRecordRepository.class), errands,
                 mock(GrabTransactionalStep.class)).grab(
                 new GrabErrandService.Command(errand.id(), 9001L, "arbitrator-grab"));
 
@@ -341,7 +341,7 @@ class GrabErrandServiceTest {
                 .thenReturn(SlotOutcome.ALREADY_GRABBED);
         when(slot.reservationPending(errand.id())).thenReturn(false);
 
-        var result = useCase(slot, mock(GrabRecordRepository.class), errands,
+        var result = service(slot, mock(GrabRecordRepository.class), errands,
                 mock(GrabTransactionalStep.class)).grab(
                 new GrabErrandService.Command(errand.id(), 2001L, "stale-grabbed"));
 
@@ -349,12 +349,12 @@ class GrabErrandServiceTest {
         verify(slot).invalidate(errand.id());
     }
 
-    private static GrabErrandService useCase(GrabSlotStore slot, GrabRecordRepository records,
+    private static GrabErrandService service(GrabSlotStore slot, GrabRecordRepository records,
                                             ErrandRepository errands, GrabTransactionalStep step) {
-        return useCase(slot, records, errands, step, mock(TimeoutTransferService.class));
+        return service(slot, records, errands, step, mock(TimeoutTransferService.class));
     }
 
-    private static GrabErrandService useCase(GrabSlotStore slot, GrabRecordRepository records,
+    private static GrabErrandService service(GrabSlotStore slot, GrabRecordRepository records,
                                             ErrandRepository errands, GrabTransactionalStep step,
                                             TimeoutTransferService timeout) {
         var credit = mock(CreditRepository.class);

@@ -35,12 +35,12 @@ class SettlementAccountAutoProvisionIT {
     private static final long RUNNER = 7001L;
     private static final long BASE = 960_100_000_000L;
 
-    @Autowired PublishErrandService publishUseCase;
-    @Autowired GrabErrandService grabUseCase;
-    @Autowired ConfirmErrandService confirmUseCase;
-    @Autowired PickUpErrandService pickUpUseCase;
-    @Autowired DeliverErrandService deliverUseCase;
-    @Autowired SettleErrandService settleUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
+    @Autowired ConfirmErrandService confirmService;
+    @Autowired PickUpErrandService pickUpService;
+    @Autowired DeliverErrandService deliverService;
+    @Autowired SettleErrandService settleService;
     @Autowired WalletRepository walletRepository;
     @Autowired JdbcTemplate jdbc;
 
@@ -64,23 +64,23 @@ class SettlementAccountAutoProvisionIT {
     @Test
     @DisplayName("无钱包账户的跑腿抢中即自动开通账户，结算不再中毒")
     void grabProvisionsRunnerWalletAndSettlementSucceeds() {
-        var pub = publishUseCase.publish(new PublishErrandService.Command(
+        var pub = publishService.publish(new PublishErrandService.Command(
                 1L, PUBLISHER, ErrandType.DELIVERY, "provision_runner", 1000L, 1));
         long errandId = pub.errandId();
 
-        assertTrue(grabUseCase.grab(new GrabErrandService.Command(
+        assertTrue(grabService.grab(new GrabErrandService.Command(
                 errandId, RUNNER, UUID.randomUUID().toString())).grabbed());
         assertTrue(walletRepository.findByOwner(RUNNER, AccountType.USER).isPresent(),
                 "抢中事务内应幂等开通跑腿收款账户");
 
-        confirmUseCase.confirm(new ConfirmErrandService.Command(errandId, RUNNER));
-        pickUpUseCase.pickUp(errandId, RUNNER);
-        deliverUseCase.deliver(errandId, RUNNER);
+        confirmService.confirm(new ConfirmErrandService.Command(errandId, RUNNER));
+        pickUpService.pickUp(errandId, RUNNER);
+        deliverService.deliver(errandId, RUNNER);
 
         // 模拟历史脏数据：结算前账户缺失，结算路径必须自愈。
         jdbc.update("DELETE FROM wallet_account WHERE owner_id = ? AND owner_type = 'USER'", RUNNER);
 
-        var result = settleUseCase.settle(errandId, PUBLISHER);
+        var result = settleService.settle(errandId, PUBLISHER);
         assertEquals(SettleErrandService.Result.SETTLED, result);
         assertTrue(walletRepository.findByOwner(RUNNER, AccountType.USER).isPresent(),
                 "结算前应补建收款账户");

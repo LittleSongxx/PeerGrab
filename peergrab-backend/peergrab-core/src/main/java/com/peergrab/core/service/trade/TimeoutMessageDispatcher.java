@@ -29,14 +29,14 @@ public class TimeoutMessageDispatcher implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(TimeoutMessageDispatcher.class);
 
-    private final DelayMessageSender delayMessagePort;
+    private final DelayMessageSender delayMessageSender;
     private final LocalMessageRepository localMessageRepository;
     private final ThreadPoolExecutor sender;
     private final Counter failed;
     private final Counter deferred;
     private final AtomicLong deferredCount = new AtomicLong();
 
-    public TimeoutMessageDispatcher(DelayMessageSender delayMessagePort,
+    public TimeoutMessageDispatcher(DelayMessageSender delayMessageSender,
                                     LocalMessageRepository localMessageRepository,
                                     MeterRegistry registry,
                                     @Value("${peergrab.timeout.dispatch-sender-threads:4}") int threads,
@@ -44,7 +44,7 @@ public class TimeoutMessageDispatcher implements DisposableBean {
         if (threads < 1 || queueCapacity < 1) {
             throw new IllegalArgumentException("timeout dispatch threads and queue capacity must be positive");
         }
-        this.delayMessagePort = delayMessagePort;
+        this.delayMessageSender = delayMessageSender;
         this.localMessageRepository = localMessageRepository;
         this.sender = new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(queueCapacity), task -> {
@@ -67,7 +67,7 @@ public class TimeoutMessageDispatcher implements DisposableBean {
     public void dispatch(TimeoutTransferStep.PendingSend send) {
         if (send == null) return;
         try {
-            if (!delayMessagePort.available()) return;
+            if (!delayMessageSender.available()) return;
             sender.execute(() -> sendAndMark(send));
         } catch (RejectedExecutionException e) {
             defer(send.msgKey(), "the sender queue is full or stopped");
@@ -81,7 +81,7 @@ public class TimeoutMessageDispatcher implements DisposableBean {
 
     private void sendAndMark(TimeoutTransferStep.PendingSend send) {
         try {
-            delayMessagePort.send(send.topic(), send.msgKey(), send.payload(), send.deliverAt());
+            delayMessageSender.send(send.topic(), send.msgKey(), send.payload(), send.deliverAt());
             localMessageRepository.markSent(send.msgKey());
         } catch (RuntimeException e) {
             // If send succeeded but marking SENT failed, a later retry may duplicate

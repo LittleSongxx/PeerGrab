@@ -30,10 +30,10 @@ import java.util.Map;
 @RequestMapping("/api/files")
 public class FileController {
 
-    private final FileService fileUseCase;
+    private final FileService fileService;
 
-    public FileController(FileService fileUseCase) {
-        this.fileUseCase = fileUseCase;
+    public FileController(FileService fileService) {
+        this.fileService = fileService;
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -49,7 +49,7 @@ public class FileController {
         } catch (IOException e) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "读取上传文件失败");
         }
-        StoredFile stored = fileUseCase.store(CurrentUser.get(), purpose,
+        StoredFile stored = fileService.store(CurrentUser.get(), purpose,
                 file.getOriginalFilename(), file.getContentType(), content);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("id", stored.id());
@@ -67,7 +67,7 @@ public class FileController {
 
     @GetMapping("/{id}")
     public ResponseEntity<byte[]> download(@PathVariable long id) {
-        FileService.Loaded loaded = fileUseCase.load(CurrentUser.get(), CurrentUser.roles(), id);
+        FileService.Loaded loaded = fileService.load(CurrentUser.get(), CurrentUser.roles(), id);
         StoredFile file = loaded.file();
         String filename = file.originalName() == null || file.originalName().isBlank()
                 ? "file-" + file.id() : file.originalName().replace("\"", "'");

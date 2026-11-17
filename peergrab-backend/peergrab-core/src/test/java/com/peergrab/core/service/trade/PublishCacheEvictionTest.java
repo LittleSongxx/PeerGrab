@@ -34,13 +34,13 @@ class PublishCacheEvictionTest {
     void rejectsTrailingSpaceRequestIdBeforeClaimingOrDebiting() {
         PublishRequestRepository requests = mock(PublishRequestRepository.class);
         WalletRepository wallets = mock(WalletRepository.class);
-        PublishErrandService useCase = new PublishErrandService(
+        PublishErrandService service = new PublishErrandService(
                 mock(ErrandRepository.class), requests, wallets, mock(GrabSlotStore.class),
                 new SnowflakeIdGenerator(1), mock(ErrandCache.class),
                 mock(CacheEvictSupport.class), mock(ErrandPricingService.class),
                 mock(ActorRolePolicy.class));
 
-        BizException error = assertThrows(BizException.class, () -> useCase.publish(
+        BizException error = assertThrows(BizException.class, () -> service.publish(
                 new PublishErrandService.Command(1, 1001, ErrandType.DELIVERY,
                         "same key", 100, 1, "request-id ")));
         assertEquals(ErrorCode.INVALID_ARGUMENT, error.code());
@@ -56,7 +56,7 @@ class PublishCacheEvictionTest {
         ErrandCache cache = mock(ErrandCache.class);
         CacheEvictionScheduler delay = mock(CacheEvictionScheduler.class);
         CacheEvictSupport cacheEvict = new CacheEvictSupport(cache, delay, 500, false);
-        PublishErrandService useCase = new PublishErrandService(errands, requests, wallets, slots,
+        PublishErrandService service = new PublishErrandService(errands, requests, wallets, slots,
                 new SnowflakeIdGenerator(1), cache, cacheEvict,
                 mock(ErrandPricingService.class), mock(ActorRolePolicy.class));
 
@@ -99,7 +99,7 @@ class PublishCacheEvictionTest {
         TransactionSynchronizationManager.initSynchronization();
         TransactionSynchronizationManager.setActualTransactionActive(true);
         try {
-            long id = useCase.publish(new PublishErrandService.Command(
+            long id = service.publish(new PublishErrandService.Command(
                     1, 1001, ErrandType.DELIVERY, "cache eviction", 100, 1)).errandId();
             verify(cache, never()).evict(id);
             verify(cache, never()).registerExisting(id);

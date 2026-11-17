@@ -16,25 +16,25 @@ import java.util.List;
 @Service
 public class WalletQueryService {
 
-    private final WalletQueryRepository queryPort;
+    private final WalletQueryRepository queryRepository;
 
-    public WalletQueryService(WalletQueryRepository queryPort) {
-        this.queryPort = queryPort;
+    public WalletQueryService(WalletQueryRepository queryRepository) {
+        this.queryRepository = queryRepository;
     }
 
     public WalletBalanceView balance(long userId) {
-        return queryPort.findBalance(userId)
+        return queryRepository.findBalance(userId)
                 .orElse(new WalletBalanceView(0, 0));
     }
 
     public List<WalletLedgerView> ledger(long userId, int page, int size) {
-        return queryPort.ledger(userId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
+        return queryRepository.ledger(userId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
     }
 
     public CursorPage<WalletLedgerView> ledgerByCursor(long userId, String cursor, int size) {
         int normalizedSize = Math.min(Math.max(size, 1), 50);
         LedgerCursor before = decode(cursor);
-        List<WalletLedgerView> rows = queryPort.ledgerByCursor(
+        List<WalletLedgerView> rows = queryRepository.ledgerByCursor(
                 userId, before.createdAt(), before.id(), normalizedSize + 1);
         boolean hasNext = rows.size() > normalizedSize;
         List<WalletLedgerView> page = hasNext ? rows.subList(0, normalizedSize) : rows;

@@ -27,20 +27,20 @@ import java.util.Map;
 @RequestMapping("/api/errands")
 public class DisputeController {
 
-    private final DisputeQueryService queryUseCase;
-    private final SubmitDisputeEvidenceService evidenceUseCase;
+    private final DisputeQueryService queryService;
+    private final SubmitDisputeEvidenceService evidenceService;
 
-    public DisputeController(DisputeQueryService queryUseCase,
-                             SubmitDisputeEvidenceService evidenceUseCase) {
-        this.queryUseCase = queryUseCase;
-        this.evidenceUseCase = evidenceUseCase;
+    public DisputeController(DisputeQueryService queryService,
+                             SubmitDisputeEvidenceService evidenceService) {
+        this.queryService = queryService;
+        this.evidenceService = evidenceService;
     }
 
     @GetMapping("/{errandId}/dispute")
     public Result<Map<String, Object>> detail(@PathVariable long errandId) {
         try {
             return Result.ok(DisputeViewMapper.fullView(
-                    queryUseCase.byErrand(errandId, CurrentUser.get())));
+                    queryService.byErrand(errandId, CurrentUser.get())));
         } catch (BizException e) {
             if (e.code() == ErrorCode.DISPUTE_NOT_FOUND) {
                 return Result.ok(null);
@@ -62,7 +62,7 @@ public class DisputeController {
             fileId = parseFileId(req.fileUrl());
         }
         String content = req == null ? null : (req.content() != null ? req.content() : req.description());
-        DisputeEvidence evidence = evidenceUseCase.submit(
+        DisputeEvidence evidence = evidenceService.submit(
                 errandId, CurrentUser.get(), fileId, content);
         return Result.ok(DisputeViewMapper.evidenceView(evidence));
     }
@@ -70,7 +70,7 @@ public class DisputeController {
     /** 证据列表：与争议详情返回同一份数据，单独开放给前端证据时间线。 */
     @GetMapping("/{errandId}/dispute/evidence")
     public Result<List<Map<String, Object>>> listEvidence(@PathVariable long errandId) {
-        var view = queryUseCase.byErrand(errandId, CurrentUser.get());
+        var view = queryService.byErrand(errandId, CurrentUser.get());
         return Result.ok(view.evidence().stream().map(DisputeViewMapper::evidenceView).toList());
     }
     private static Long parseFileId(String url) {

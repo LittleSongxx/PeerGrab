@@ -30,10 +30,10 @@ public class PricingController {
 
     private static final double DISPLAY_COMMISSION_RATE = 0.05;
 
-    private final ErrandPricingService quoteUseCase;
+    private final ErrandPricingService quoteService;
 
-    public PricingController(ErrandPricingService quoteUseCase) {
-        this.quoteUseCase = quoteUseCase;
+    public PricingController(ErrandPricingService quoteService) {
+        this.quoteService = quoteService;
     }
 
     public record QuoteRequest(Long campusId, ErrandType type,
@@ -44,7 +44,7 @@ public class PricingController {
     @GetMapping("/campus/{campusId}/buildings")
     public Result<List<Map<String, Object>>> buildings(@PathVariable long campusId) {
         CurrentUser.get();
-        return Result.ok(quoteUseCase.buildings(campusId).stream()
+        return Result.ok(quoteService.buildings(campusId).stream()
                 .map(PricingController::buildingView)
                 .toList());
     }
@@ -60,7 +60,7 @@ public class PricingController {
         if (req.pickupBuildingId() == null || req.deliveryBuildingId() == null) {
             throw new BizException(ErrorCode.QUOTE_REQUIRED, "取件楼栋与送达楼栋必须同时提供");
         }
-        ErrandPricingService.Quoted quoted = quoteUseCase.quote(new ErrandPricingService.Command(
+        ErrandPricingService.Quoted quoted = quoteService.quote(new ErrandPricingService.Command(
                 campusId, type, req.pickupBuildingId(), req.deliveryBuildingId(),
                 req.pickupFloor(), req.deliveryFloor()));
         return Result.ok(quotedView(quoted));

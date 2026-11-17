@@ -30,7 +30,7 @@ import java.util.Set;
 @Component
 public class AuthInterceptor implements HandlerInterceptor {
 
-    private final AuthSessionService authPort;
+    private final AuthSessionService authTokens;
     private final UserQueryService directory;
     private final boolean allowHeaderIdentity;
     private final Timer acceptedResolve;
@@ -38,11 +38,11 @@ public class AuthInterceptor implements HandlerInterceptor {
     private final Timer failedResolve;
 
     @Autowired
-    public AuthInterceptor(AuthSessionService authPort,
+    public AuthInterceptor(AuthSessionService authTokens,
                            UserQueryService directory,
                            @Value("${peergrab.auth.allow-header-identity:false}") boolean allowHeaderIdentity,
                            MeterRegistry registry) {
-        this.authPort = authPort;
+        this.authTokens = authTokens;
         this.directory = directory;
         this.allowHeaderIdentity = allowHeaderIdentity;
         this.acceptedResolve = resolveTimer(registry, "accepted");
@@ -51,8 +51,8 @@ public class AuthInterceptor implements HandlerInterceptor {
     }
 
     /** 单测便捷构造：不查用户目录，解析出的 id 一律视为 ACTIVE USER。 */
-    AuthInterceptor(AuthSessionService authPort, boolean allowHeaderIdentity, MeterRegistry registry) {
-        this(authPort, null, allowHeaderIdentity, registry);
+    AuthInterceptor(AuthSessionService authTokens, boolean allowHeaderIdentity, MeterRegistry registry) {
+        this(authTokens, null, allowHeaderIdentity, registry);
     }
 
     private static Timer resolveTimer(MeterRegistry registry, String outcome) {
@@ -88,7 +88,7 @@ public class AuthInterceptor implements HandlerInterceptor {
                 long started = System.nanoTime();
                 Timer timer = failedResolve;
                 try {
-                    Optional<Long> resolved = authPort.resolve(auth.substring(7).trim());
+                    Optional<Long> resolved = authTokens.resolve(auth.substring(7).trim());
                     userId = resolved.orElse(null);
                     timer = userId == null ? rejectedResolve : acceptedResolve;
                 } finally {

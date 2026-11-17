@@ -32,7 +32,7 @@ public class GrabRequestRecoveryService {
     private final GrabRequestStep step;
     private final GrabCommitSideEffects sideEffects;
     private final ErrandRepository errands;
-    private final GrabSlotStore grabSlotPort;
+    private final GrabSlotStore grabSlotStore;
     private final Counter recoveredCounter;
     private final Counter expiredCounter;
     private final Counter failedCounter;
@@ -41,13 +41,13 @@ public class GrabRequestRecoveryService {
                                       GrabRequestStep step,
                                       GrabCommitSideEffects sideEffects,
                                       ErrandRepository errands,
-                                      GrabSlotStore grabSlotPort,
+                                      GrabSlotStore grabSlotStore,
                                       MeterRegistry registry) {
         this.requests = requests;
         this.step = step;
         this.sideEffects = sideEffects;
         this.errands = errands;
-        this.grabSlotPort = grabSlotPort;
+        this.grabSlotStore = grabSlotStore;
         this.recoveredCounter = registry.counter("peergrab.grab-request.recovery", "outcome", "recovered");
         this.expiredCounter = registry.counter("peergrab.grab-request.recovery", "outcome", "expired");
         this.failedCounter = registry.counter("peergrab.grab-request.recovery", "outcome", "failed");
@@ -93,12 +93,12 @@ public class GrabRequestRecoveryService {
         }
         // 与 v1 的 healStaleRedisReservation 保持一致：别家请求可能刚建立 Redis 占位，
         // 此时整把 invalidate 会清掉它的预占；pending 窗口内交给下一次抢单路径自愈。
-        if (grabSlotPort.reservationPending(request.errandId())) {
+        if (grabSlotStore.reservationPending(request.errandId())) {
             log.debug("存在在途 Redis 预占，跳过陈旧快照清理 errandId={}", request.errandId());
             return;
         }
         try {
-            grabSlotPort.invalidate(request.errandId());
+            grabSlotStore.invalidate(request.errandId());
         } catch (RuntimeException e) {
             log.warn("陈旧 Redis 预占快照清理失败 errandId={}", request.errandId(), e);
         }

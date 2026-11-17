@@ -14,7 +14,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
  * 对账 job 一跑，GC 抖动直接打到抢单的 P99 上。
  *
  * 拆开之后：资源隔离（worker 可单独调堆与 GC）、部署隔离（worker 重启不影响抢单）、
- * 扩缩容独立。业务逻辑复用 peergrab-application，不重复实现。
+ * 扩缩容独立。业务逻辑复用 peergrab-core，不重复实现。
  */
 @SpringBootApplication
 @ComponentScan(basePackages = {

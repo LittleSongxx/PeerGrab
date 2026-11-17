@@ -22,10 +22,10 @@ import java.util.Map;
 @RequestMapping("/api/student-verifications")
 public class StudentVerificationController {
 
-    private final StudentVerificationService useCase;
+    private final StudentVerificationService service;
 
-    public StudentVerificationController(StudentVerificationService useCase) {
-        this.useCase = useCase;
+    public StudentVerificationController(StudentVerificationService service) {
+        this.service = service;
     }
 
     /**
@@ -44,7 +44,7 @@ public class StudentVerificationController {
         if (evidenceFileId == null && req != null && req.evidenceUrl() != null) {
             evidenceFileId = parseFileId(req.evidenceUrl());
         }
-        long id = useCase.submit(CurrentUser.get(), new StudentVerificationService.SubmitCommand(
+        long id = service.submit(CurrentUser.get(), new StudentVerificationService.SubmitCommand(
                 req == null ? null : req.realName(),
                 req == null ? null : req.studentNo(),
                 school,
@@ -75,7 +75,7 @@ public class StudentVerificationController {
     @GetMapping
     public Result<Map<String, Object>> mine() {
         Map<String, Object> data = new LinkedHashMap<>();
-        var mine = useCase.mine(CurrentUser.get());
+        var mine = service.mine(CurrentUser.get());
         if (mine.isEmpty()) {
             data.put("status", "NONE");
             return Result.ok(data);

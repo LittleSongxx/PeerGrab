@@ -39,7 +39,7 @@ class GrabRequestServiceTest {
     private GrabErrandService delegate;
     private GrabCommitSideEffects sideEffects;
     private RunnerRateLimiter runnerLimiter;
-    private GrabRequestService useCase;
+    private GrabRequestService service;
 
     @BeforeEach
     void setUp() {
@@ -51,7 +51,7 @@ class GrabRequestServiceTest {
         runnerLimiter = mock(RunnerRateLimiter.class);
         when(runnerLimiter.checkGrab(anyLong(), anyLong())).thenReturn(RunnerRateLimiter.Decision.allowed());
         when(runnerLimiter.checkQuery(anyLong())).thenReturn(RunnerRateLimiter.Decision.allowed());
-        useCase = new GrabRequestService(errands, requests, step, delegate, sideEffects,
+        service = new GrabRequestService(errands, requests, step, delegate, sideEffects,
                 new SnowflakeIdGenerator(1), runnerLimiter, 10, 30);
     }
 
@@ -64,7 +64,7 @@ class GrabRequestServiceTest {
         when(runnerLimiter.checkGrab(RUNNER_ID, ERRAND_ID))
                 .thenReturn(RunnerRateLimiter.Decision.limited(321));
 
-        var result = useCase.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
+        var result = service.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
 
         assertEquals(ErrorCode.GRAB_RATE_LIMITED, result.code());
         assertEquals(429, result.httpStatus());
@@ -81,7 +81,7 @@ class GrabRequestServiceTest {
         when(runnerLimiter.checkGrab(RUNNER_ID, ERRAND_ID))
                 .thenReturn(RunnerRateLimiter.Decision.unavailable());
 
-        var result = useCase.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
+        var result = service.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
 
         assertEquals(ErrorCode.DEPENDENCY_UNAVAILABLE, result.code());
         assertEquals(503, result.httpStatus());
@@ -94,7 +94,7 @@ class GrabRequestServiceTest {
         when(runnerLimiter.checkQuery(RUNNER_ID))
                 .thenReturn(RunnerRateLimiter.Decision.limited(500));
 
-        var result = useCase.query(ERRAND_ID, RUNNER_ID, REQUEST_ID);
+        var result = service.query(ERRAND_ID, RUNNER_ID, REQUEST_ID);
 
         assertEquals(ErrorCode.GRAB_RATE_LIMITED, result.code());
         assertEquals(429, result.httpStatus());
@@ -114,7 +114,7 @@ class GrabRequestServiceTest {
         when(delegate.grab(any())).thenReturn(new GrabErrandService.Result(ErrorCode.OK, true, null));
         when(step.finish(any(), eq(ErrorCode.OK), eq(200), eq(true))).thenReturn(succeeded);
 
-        var result = useCase.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
+        var result = service.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
 
         assertTrue(result.grabbed());
         assertEquals(ErrorCode.OK, result.code());
@@ -139,7 +139,7 @@ class GrabRequestServiceTest {
         when(step.hasCommitted(any())).thenReturn(true);
         when(step.finish(any(), eq(ErrorCode.OK), eq(200), eq(true))).thenReturn(succeeded);
 
-        var result = useCase.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
+        var result = service.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
 
         assertTrue(result.grabbed());
         assertEquals(ErrorCode.OK, result.code());
@@ -159,7 +159,7 @@ class GrabRequestServiceTest {
         when(step.hasCommitted(any())).thenReturn(false);
         when(requests.databaseNow()).thenReturn(Instant.now());
 
-        var result = useCase.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
+        var result = service.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
 
         assertEquals(ErrorCode.REQUEST_PROCESSING, result.code());
         assertEquals(202, result.httpStatus());
@@ -174,7 +174,7 @@ class GrabRequestServiceTest {
         when(errands.findById(ERRAND_ID)).thenReturn(Optional.of(errand));
         when(requests.find(CAMPUS_ID, RUNNER_ID, REQUEST_ID)).thenReturn(Optional.of(succeeded));
 
-        var result = useCase.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
+        var result = service.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
 
         assertTrue(result.grabbed());
         assertTrue(result.replayed());
@@ -191,7 +191,7 @@ class GrabRequestServiceTest {
         when(errands.findById(ERRAND_ID)).thenReturn(Optional.of(errand));
         when(requests.find(CAMPUS_ID, RUNNER_ID, REQUEST_ID)).thenReturn(Optional.of(existing));
 
-        var result = useCase.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 2);
+        var result = service.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 2);
 
         assertEquals(ErrorCode.REQUEST_CONFLICT, result.code());
         assertEquals(409, result.httpStatus());
@@ -210,7 +210,7 @@ class GrabRequestServiceTest {
         when(step.register(any())).thenReturn(true);
         when(step.finish(any(), eq(ErrorCode.STALE_VERSION), eq(409), eq(false))).thenReturn(rejected);
 
-        var result = useCase.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
+        var result = service.grab(ERRAND_ID, RUNNER_ID, REQUEST_ID, 0);
 
         assertEquals(ErrorCode.STALE_VERSION, result.code());
         assertFalse(result.grabbed());
@@ -226,7 +226,7 @@ class GrabRequestServiceTest {
         when(requests.find(CAMPUS_ID, RUNNER_ID, REQUEST_ID)).thenReturn(Optional.of(processing));
         when(requests.databaseNow()).thenReturn(processing.leaseUntil().minusMillis(500));
 
-        var result = useCase.query(ERRAND_ID, RUNNER_ID, REQUEST_ID);
+        var result = service.query(ERRAND_ID, RUNNER_ID, REQUEST_ID);
 
         assertEquals(ErrorCode.REQUEST_PROCESSING, result.code());
         assertEquals(202, result.httpStatus());
@@ -240,7 +240,7 @@ class GrabRequestServiceTest {
         when(errands.findById(ERRAND_ID)).thenReturn(Optional.of(errand));
         when(requests.find(CAMPUS_ID, RUNNER_ID, REQUEST_ID)).thenReturn(Optional.empty());
 
-        var result = useCase.query(ERRAND_ID, RUNNER_ID, REQUEST_ID);
+        var result = service.query(ERRAND_ID, RUNNER_ID, REQUEST_ID);
 
         assertEquals(ErrorCode.REQUEST_NOT_FOUND, result.code());
         assertEquals(404, result.httpStatus());

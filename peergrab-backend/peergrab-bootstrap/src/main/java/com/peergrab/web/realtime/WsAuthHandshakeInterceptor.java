@@ -24,18 +24,18 @@ import java.util.Optional;
 @ConditionalOnProperty(name = "peergrab.ws.enabled", havingValue = "true", matchIfMissing = true)
 public class WsAuthHandshakeInterceptor implements HandshakeInterceptor {
 
-    private final AuthSessionService authPort;
+    private final AuthSessionService authTokens;
     private final UserQueryService directory;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public WsAuthHandshakeInterceptor(AuthSessionService authPort, UserQueryService directory) {
-        this.authPort = authPort;
+    public WsAuthHandshakeInterceptor(AuthSessionService authTokens, UserQueryService directory) {
+        this.authTokens = authTokens;
         this.directory = directory;
     }
 
     /** 单测便捷构造：不校验账号禁用状态。 */
-    WsAuthHandshakeInterceptor(AuthSessionService authPort) {
-        this.authPort = authPort;
+    WsAuthHandshakeInterceptor(AuthSessionService authTokens) {
+        this.authTokens = authTokens;
         this.directory = null;
     }
 
@@ -44,7 +44,7 @@ public class WsAuthHandshakeInterceptor implements HandshakeInterceptor {
                                    WebSocketHandler wsHandler, Map<String, Object> attributes) {
         if (request instanceof ServletServerHttpRequest servletRequest) {
             String token = servletRequest.getServletRequest().getParameter("token");
-            Optional<Long> userId = authPort.resolve(token);
+            Optional<Long> userId = authTokens.resolve(token);
             if (userId.isPresent()) {
                 if (directory != null && directory.findById(userId.get())
                         .map(profile -> !profile.active()).orElse(false)) {

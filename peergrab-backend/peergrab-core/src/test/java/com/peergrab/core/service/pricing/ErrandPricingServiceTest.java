@@ -27,7 +27,7 @@ class ErrandPricingServiceTest {
 
     private final Map<Long, CampusBuilding> buildings = new LinkedHashMap<>();
     private PricingRule rule;
-    private ErrandPricingService useCase;
+    private ErrandPricingService service;
 
     @BeforeEach
     void setUp() {
@@ -37,7 +37,7 @@ class ErrandPricingServiceTest {
         buildings.put(5104L, new CampusBuilding(5104L, CAMPUS, "已停用楼", LAT, LNG, 3, false));
         rule = new PricingRule(5201L, CAMPUS, ErrandType.DELIVERY, 200, 100, 50, 200, 2000, true);
 
-        CampusBuildingRepository buildingPort = new CampusBuildingRepository(org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class), 0) {
+        CampusBuildingRepository buildingRepository = new CampusBuildingRepository(org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class), 0) {
             @Override
             public List<CampusBuilding> listByCampus(long campusId) {
                 return buildings.values().stream().filter(b -> b.campusId() == campusId).toList();
@@ -48,14 +48,14 @@ class ErrandPricingServiceTest {
                 return Optional.ofNullable(buildings.get(buildingId));
             }
         };
-        PricingRuleRepository rulePort = new PricingRuleRepository() {
+        PricingRuleRepository ruleRepository = new PricingRuleRepository() {
             @Override
             public Optional<PricingRule> findActive(long campusId, ErrandType errandType) {
                 return campusId == rule.campusId() && errandType == rule.errandType()
                         ? Optional.of(rule) : Optional.empty();
             }
         };
-        useCase = new ErrandPricingService(buildingPort, rulePort);
+        service = new ErrandPricingService(buildingRepository, ruleRepository);
     }
 
     private ErrandPricingService.Command command(Long pickup, Long delivery,
@@ -68,7 +68,7 @@ class ErrandPricingServiceTest {
     @Test
     @DisplayName("同校区楼栋产出完整报价与楼栋快照")
     void quote_returns_breakdown_and_buildings() {
-        ErrandPricingService.Quoted quoted = useCase.quote(command(5101L, 5102L, 1, 3));
+        ErrandPricingService.Quoted quoted = service.quote(command(5101L, 5102L, 1, 3));
 
         Quote quote = quoted.quote();
         assertEquals(5101L, quoted.pickupBuilding().id());
@@ -84,13 +84,13 @@ class ErrandPricingServiceTest {
     void invalid_building_is_rejected() {
         assertEquals(ErrorCode.INVALID_BUILDING,
                 assertThrows(BizException.class,
-                        () -> useCase.quote(command(9999L, 5102L, 1, 1))).code());
+                        () -> service.quote(command(9999L, 5102L, 1, 1))).code());
         assertEquals(ErrorCode.INVALID_BUILDING,
                 assertThrows(BizException.class,
-                        () -> useCase.quote(command(5104L, 5102L, 1, 1))).code());
+                        () -> service.quote(command(5104L, 5102L, 1, 1))).code());
         assertEquals(ErrorCode.INVALID_BUILDING,
                 assertThrows(BizException.class,
-                        () -> useCase.quote(command(5103L, 5102L, 1, 1))).code());
+                        () -> service.quote(command(5103L, 5102L, 1, 1))).code());
     }
 
     @Test
@@ -98,7 +98,7 @@ class ErrandPricingServiceTest {
     void missing_building_requires_quote() {
         assertEquals(ErrorCode.QUOTE_REQUIRED,
                 assertThrows(BizException.class,
-                        () -> useCase.quote(command(null, 5102L, 1, 1))).code());
+                        () -> service.quote(command(null, 5102L, 1, 1))).code());
     }
 
     @Test
@@ -133,17 +133,17 @@ class ErrandPricingServiceTest {
     void invalid_floor_is_rejected() {
         assertEquals(ErrorCode.INVALID_ARGUMENT,
                 assertThrows(BizException.class,
-                        () -> useCase.quote(command(5101L, 5102L, 1, 6))).code());
+                        () -> service.quote(command(5101L, 5102L, 1, 6))).code());
         assertEquals(ErrorCode.INVALID_ARGUMENT,
                 assertThrows(BizException.class,
-                        () -> useCase.quote(command(5101L, 5102L, 7, 1))).code());
+                        () -> service.quote(command(5101L, 5102L, 7, 1))).code());
     }
 
     @Test
     @DisplayName("楼栋下拉只返回启用楼栋")
     void building_list_filters_inactive() {
         assertEquals(java.util.Set.of("1号教学楼", "图书馆"),
-                useCase.buildings(CAMPUS).stream().map(CampusBuilding::name)
+                service.buildings(CAMPUS).stream().map(CampusBuilding::name)
                         .collect(java.util.stream.Collectors.toSet()));
     }
 }

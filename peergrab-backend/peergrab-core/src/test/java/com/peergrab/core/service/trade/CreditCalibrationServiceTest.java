@@ -17,9 +17,9 @@ class CreditCalibrationServiceTest {
     @DisplayName("信用校准用例会规范化窗口天数和批大小")
     void calibrate_normalizes_arguments() {
         FakeCreditRepository repository = new FakeCreditRepository();
-        CreditCalibrationService useCase = new CreditCalibrationService(repository);
+        CreditCalibrationService service = new CreditCalibrationService(repository);
 
-        int changed = useCase.calibrate(0, 0);
+        int changed = service.calibrate(0, 0);
 
         assertEquals(7, changed);
         assertEquals(1, repository.windowDays);

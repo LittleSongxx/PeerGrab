@@ -30,9 +30,9 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class CacheCheckIT {
 
-    @Autowired PublishErrandService publishUseCase;
-    @Autowired ErrandDetailService detailUseCase;
-    @Autowired CacheConsistencyCheckService checkUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired ErrandDetailService detailService;
+    @Autowired CacheConsistencyCheckService checkService;
     @Autowired ErrandCache cache;
     @Autowired SyncDiffRepository syncDiffRepository;
     @Autowired JdbcTemplate jdbc;
@@ -58,12 +58,12 @@ class CacheCheckIT {
     @Test
     @DisplayName("正常情况：缓存与 DB 一致，校验零差异")
     void no_diff_when_consistent() {
-        var pub = publishUseCase.publish(new PublishErrandService.Command(
+        var pub = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY,
                 "校验_正常_" + UUID.randomUUID().toString().substring(0, 6), 1000L, 1));
-        detailUseCase.detailJson(pub.errandId()); // 回填缓存
+        detailService.detailJson(pub.errandId()); // 回填缓存
 
-        int diffs = checkUseCase.runOnce();
+        int diffs = checkService.runOnce();
         assertEquals(0, diffs, "一致时不应检出差异");
         assertEquals(0, syncDiffRepository.countSince(Instant.now().minusSeconds(60)));
     }
@@ -71,23 +71,23 @@ class CacheCheckIT {
     @Test
     @DisplayName("脏缓存：检出差异、落 sync_diff、删缓存修正")
     void dirty_cache_detected_and_fixed() {
-        var pub = publishUseCase.publish(new PublishErrandService.Command(
+        var pub = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY,
                 "校验_脏_" + UUID.randomUUID().toString().substring(0, 6), 1000L, 1));
         long id = pub.errandId();
-        detailUseCase.detailJson(id); // 回填正确缓存
+        detailService.detailJson(id); // 回填正确缓存
 
         // 手工写入脏值：status 伪造为 SETTLED（DB 里是 PUBLISHED）
         String dirty = "{\"id\":\"" + id + "\",\"status\":\"SETTLED\",\"version\":99,\"rewardCents\":1000}";
         cache.put(id, dirty);
 
-        int diffs = checkUseCase.runOnce();
+        int diffs = checkService.runOnce();
         assertTrue(diffs >= 1, "脏缓存必须被检出");
         assertTrue(syncDiffRepository.countSince(Instant.now().minusSeconds(60)) >= 1,
                 "差异必须落 sync_diff 表");
 
         // 修正动作是删缓存：再读应回源拿到 DB 的真实值
-        String after = detailUseCase.detailJson(id).orElseThrow();
+        String after = detailService.detailJson(id).orElseThrow();
         assertTrue(after.contains("\"status\":\"PUBLISHED\""),
                 "修正后应读到 DB 真实状态，实际: " + after);
     }

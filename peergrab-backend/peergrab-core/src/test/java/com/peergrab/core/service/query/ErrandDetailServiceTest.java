@@ -37,12 +37,12 @@ class ErrandDetailServiceTest {
         when(cache.mightExist(42)).thenReturn(false);
 
         // denominator 取最大值 → 抽样审计恒不命中，判否直接短路
-        var useCase = new ErrandDetailService(repository, cache,
+        var service = new ErrandDetailService(repository, cache,
                 new SimpleMeterRegistry(), Integer.MAX_VALUE);
-        var detail = useCase.detailJson(42);
+        var detail = service.detailJson(42);
 
         assertTrue(detail.isEmpty());
-        assertEquals(1, useCase.bloomShortCircuitCount());
+        assertEquals(1, service.bloomShortCircuitCount());
         verify(repository, never()).findById(42);
         verify(cache, never()).tryAcquireRebuild(42);
     }
@@ -88,11 +88,11 @@ class ErrandDetailServiceTest {
             assertTrue(releaseDb.await(2, TimeUnit.SECONDS));
             return Optional.of(errand(42));
         });
-        ErrandDetailService useCase = new ErrandDetailService(repository, cache);
+        ErrandDetailService service = new ErrandDetailService(repository, cache);
 
-        CompletableFuture<Optional<String>> first = CompletableFuture.supplyAsync(() -> useCase.detailJson(42));
+        CompletableFuture<Optional<String>> first = CompletableFuture.supplyAsync(() -> service.detailJson(42));
         assertTrue(dbEntered.await(2, TimeUnit.SECONDS));
-        CompletableFuture<Optional<String>> second = CompletableFuture.supplyAsync(() -> useCase.detailJson(42));
+        CompletableFuture<Optional<String>> second = CompletableFuture.supplyAsync(() -> service.detailJson(42));
         Thread.sleep(10);
         releaseDb.countDown();
 

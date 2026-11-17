@@ -11,14 +11,14 @@ import org.springframework.stereotype.Component;
 @Component
 public class CacheConsistencyCheckScheduler {
 
-    private final CacheConsistencyCheckService checkUseCase;
+    private final CacheConsistencyCheckService checkService;
 
-    public CacheConsistencyCheckScheduler(CacheConsistencyCheckService checkUseCase) {
-        this.checkUseCase = checkUseCase;
+    public CacheConsistencyCheckScheduler(CacheConsistencyCheckService checkService) {
+        this.checkService = checkService;
     }
 
     @Scheduled(fixedDelayString = "${peergrab.cache.check-interval-ms:300000}", scheduler = "maintenanceTaskScheduler")
     public void check() {
-        checkUseCase.runOnce();
+        checkService.runOnce();
     }
 }

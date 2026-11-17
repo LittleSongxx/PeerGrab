@@ -17,13 +17,13 @@ import java.util.Set;
 @Service
 public class ErrandViewService {
     private final ErrandRepository errands;
-    private final CampusBuildingRepository campusBuildingPort;
+    private final CampusBuildingRepository campusBuildings;
     private final ErrandActionResolver actionResolver;
 
     public ErrandViewService(ErrandRepository errands, CampusBuildingRepository buildings,
                              ErrandActionResolver actionResolver) {
         this.errands = errands;
-        this.campusBuildingPort = buildings;
+        this.campusBuildings = buildings;
         this.actionResolver = actionResolver;
     }
 
@@ -34,7 +34,7 @@ public class ErrandViewService {
 
     public Map<Long, CampusBuilding> buildingIndex(long campusId) {
         Map<Long, CampusBuilding> index = new LinkedHashMap<>();
-        for (CampusBuilding building : campusBuildingPort.listByCampus(campusId)) {
+        for (CampusBuilding building : campusBuildings.listByCampus(campusId)) {
             index.put(building.id(), building);
         }
         return index;
@@ -43,8 +43,7 @@ public class ErrandViewService {
     public Map<Long, CampusBuilding> buildingIndexFor(List<Errand> errands) {
         Map<Long, CampusBuilding> index = new LinkedHashMap<>();
         for (Errand errand : errands) {
-
-            for (CampusBuilding building : campusBuildingPort.listByCampus(errand.campusId())) {
+            for (CampusBuilding building : campusBuildings.listByCampus(errand.campusId())) {
                 index.putIfAbsent(building.id(), building);
             }
         }
@@ -57,7 +56,7 @@ public class ErrandViewService {
         for (String key : List.of("pickupBuildingId", "deliveryBuildingId")) {
             Long buildingId = toLong(card.get(key));
             if (buildingId != null) {
-                campusBuildingPort.findById(buildingId)
+                campusBuildings.findById(buildingId)
                         .ifPresent(building -> index.put(building.id(), building));
             }
         }
@@ -72,12 +71,12 @@ public class ErrandViewService {
         Long pickupId = toLong(card.get("pickupBuildingId"));
         if (pickupId != null && index.containsKey(pickupId)) {
             card.put("pickupBuildingName", index.get(pickupId).name());
-                card.put("pickupBuilding", Map.of("id", String.valueOf(index.get(pickupId).id()), "name", index.get(pickupId).name()));
+            card.put("pickupBuilding", Map.of("id", String.valueOf(index.get(pickupId).id()), "name", index.get(pickupId).name()));
         }
         Long deliveryId = toLong(card.get("deliveryBuildingId"));
         if (deliveryId != null && index.containsKey(deliveryId)) {
             card.put("deliveryBuildingName", index.get(deliveryId).name());
-                card.put("deliveryBuilding", Map.of("id", String.valueOf(index.get(deliveryId).id()), "name", index.get(deliveryId).name()));
+            card.put("deliveryBuilding", Map.of("id", String.valueOf(index.get(deliveryId).id()), "name", index.get(deliveryId).name()));
         }
     }
 
@@ -98,14 +97,13 @@ public class ErrandViewService {
         quote.put("deliveryBuildingId", toLong(card.get("deliveryBuildingId")));
         quote.put("pickupFloor", toInt(card.get("pickupFloor")));
         quote.put("deliveryFloor", toInt(card.get("deliveryFloor")));
-        card.put("quote", quote);
-            quote.put("rewardCents", feeCents);
-            quote.put("totalCents", feeCents);
-            quote.put("platformFeeCents", 0);
-            quote.put("commissionCents", Math.round(feeCents * 0.05));
-            quote.put("distanceText", distanceMeters == null ? null : distanceMeters + " 米");
-            quote.put("lines", List.of());
-            card.put("distanceText", distanceMeters == null ? null : distanceMeters + " 米");
+        quote.put("rewardCents", feeCents);
+        quote.put("totalCents", feeCents);
+        quote.put("platformFeeCents", 0);
+        quote.put("commissionCents", Math.round(feeCents * 0.05));
+        quote.put("distanceText", distanceMeters == null ? null : distanceMeters + " 米");
+        quote.put("lines", List.of());
+        card.put("distanceText", distanceMeters == null ? null : distanceMeters + " 米");
         card.put("quote", quote);
     }
 

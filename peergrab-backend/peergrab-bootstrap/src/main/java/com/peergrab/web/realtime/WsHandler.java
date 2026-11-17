@@ -33,20 +33,20 @@ public class WsHandler extends TextWebSocketHandler {
     public static final String ATTR_TOKEN = "wsToken";
 
     private final WsSessionRegistry registry;
-    private final AuthSessionService authPort;
+    private final AuthSessionService authTokens;
     private final int maxMessagesPerSecond;
     /** sessionId -> 当前秒 + 计数；用于单连接消息频率限制。 */
     private final ConcurrentHashMap<String, MessageWindow> messageWindows = new ConcurrentHashMap<>();
 
-    public WsHandler(WsSessionRegistry registry, AuthSessionService authPort) {
-        this(registry, authPort, 5);
+    public WsHandler(WsSessionRegistry registry, AuthSessionService authTokens) {
+        this(registry, authTokens, 5);
     }
 
     @Autowired
-    public WsHandler(WsSessionRegistry registry, AuthSessionService authPort,
+    public WsHandler(WsSessionRegistry registry, AuthSessionService authTokens,
                      @Value("${peergrab.ws.max-messages-per-second:5}") int maxMessagesPerSecond) {
         this.registry = registry;
-        this.authPort = authPort;
+        this.authTokens = authTokens;
         this.maxMessagesPerSecond = Math.max(1, maxMessagesPerSecond);
     }
 
@@ -87,7 +87,7 @@ public class WsHandler extends TextWebSocketHandler {
         Object token = session.getAttributes().get(ATTR_TOKEN);
         if (!(token instanceof String value) || value.isBlank()) return false;
         try {
-            return authPort.resolve(value).filter(id -> id == userId).isPresent();
+            return authTokens.resolve(value).filter(id -> id == userId).isPresent();
         } catch (RuntimeException e) {
             // No delivery is safe while the session's current identity cannot be verified.
             log.warn("WebSocket 会话复核失败，关闭连接 userId={}", userId, e);

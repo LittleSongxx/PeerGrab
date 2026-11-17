@@ -28,13 +28,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class StudentVerificationServiceTest {
 
     private final FakeVerifications verifications = new FakeVerifications();
-    private final StudentVerificationService useCase = new StudentVerificationService(
+    private final StudentVerificationService service = new StudentVerificationService(
             verifications, new FakeDirectory(), new SnowflakeIdGenerator(1));
 
     @Test
     @DisplayName("首次提交落 PENDING；已有待审核时重复提交被拒")
     void submit_then_reject_duplicate_pending() {
-        long id = useCase.submit(2001L, new StudentVerificationService.SubmitCommand(
+        long id = service.submit(2001L, new StudentVerificationService.SubmitCommand(
                 "张三", "S001", "演示大学", null, null, null));
         assertTrue(id > 0);
         StudentVerification stored = verifications.findByUserId(2001L).orElseThrow();
@@ -42,7 +42,7 @@ class StudentVerificationServiceTest {
         assertEquals("张三", stored.realName());
 
         assertEquals(ErrorCode.VERIFICATION_ALREADY_PENDING, assertThrows(BizException.class,
-                () -> useCase.submit(2001L, new StudentVerificationService.SubmitCommand(
+                () -> service.submit(2001L, new StudentVerificationService.SubmitCommand(
                         "张三", "S001", "演示大学", null, null, null))).code());
     }
 
@@ -50,44 +50,44 @@ class StudentVerificationServiceTest {
     @DisplayName("字段校验：空姓名/超长学号/非法 GPS 被拒")
     void submit_validates_fields() {
         assertEquals(ErrorCode.INVALID_ARGUMENT, assertThrows(BizException.class,
-                () -> useCase.submit(2001L, new StudentVerificationService.SubmitCommand(
+                () -> service.submit(2001L, new StudentVerificationService.SubmitCommand(
                         " ", "S001", "演示大学", null, null, null))).code());
         assertEquals(ErrorCode.INVALID_ARGUMENT, assertThrows(BizException.class,
-                () -> useCase.submit(2001L, new StudentVerificationService.SubmitCommand(
+                () -> service.submit(2001L, new StudentVerificationService.SubmitCommand(
                         "张三", "S".repeat(40), "演示大学", null, null, null))).code());
         assertEquals(ErrorCode.INVALID_ARGUMENT, assertThrows(BizException.class,
-                () -> useCase.submit(2001L, new StudentVerificationService.SubmitCommand(
+                () -> service.submit(2001L, new StudentVerificationService.SubmitCommand(
                         "张三", "S001", "演示大学", null, new BigDecimal("120"), null))).code());
     }
 
     @Test
     @DisplayName("审批：通过后 APPROVED；驳回必须带理由；重复审批被拒")
     void review_state_machine() {
-        long id = useCase.submit(2001L, new StudentVerificationService.SubmitCommand(
+        long id = service.submit(2001L, new StudentVerificationService.SubmitCommand(
                 "张三", "S001", "演示大学", null, null, null));
 
         assertEquals(ErrorCode.INVALID_ARGUMENT, assertThrows(BizException.class,
-                () -> useCase.review(9002L, id, "REJECT", " ")).code());
+                () -> service.review(9002L, id, "REJECT", " ")).code());
 
-        StudentVerification approved = useCase.review(9002L, id, "APPROVE", "材料齐全");
+        StudentVerification approved = service.review(9002L, id, "APPROVE", "材料齐全");
         assertEquals(StudentVerification.Status.APPROVED, approved.status());
         assertEquals(9002L, approved.reviewerId());
 
         assertEquals(ErrorCode.INVALID_ARGUMENT, assertThrows(BizException.class,
-                () -> useCase.review(9002L, id, "REJECT", "再次驳回")).code());
+                () -> service.review(9002L, id, "REJECT", "再次驳回")).code());
         assertEquals(ErrorCode.VERIFICATION_NOT_FOUND, assertThrows(BizException.class,
-                () -> useCase.review(9002L, 999L, "APPROVE", null)).code());
+                () -> service.review(9002L, 999L, "APPROVE", null)).code());
     }
 
     @Test
     @DisplayName("列表默认按 PENDING 过滤，非法 status 返回 INVALID_ARGUMENT")
     void list_by_status() {
-        useCase.submit(2001L, new StudentVerificationService.SubmitCommand(
+        service.submit(2001L, new StudentVerificationService.SubmitCommand(
                 "张三", "S001", "演示大学", null, null, null));
-        assertEquals(1, useCase.listByStatus(null, 0, 20).size());
-        assertEquals(0, useCase.listByStatus("APPROVED", 0, 20).size());
+        assertEquals(1, service.listByStatus(null, 0, 20).size());
+        assertEquals(0, service.listByStatus("APPROVED", 0, 20).size());
         assertEquals(ErrorCode.INVALID_ARGUMENT, assertThrows(BizException.class,
-                () -> useCase.listByStatus("WHATEVER", 0, 20)).code());
+                () -> service.listByStatus("WHATEVER", 0, 20)).code());
     }
 
     // ---------------------------------------------------------------- fakes

@@ -35,16 +35,16 @@ public class BloomRebuildJob {
     private static final Logger log = LoggerFactory.getLogger(BloomRebuildJob.class);
     private static final String REBUILD_LOCK = "bloom:rebuild:lock";
 
-    private final BloomRebuildService rebuildUseCase;
+    private final BloomRebuildService rebuildService;
     private final ErrandCache cache;
     private final RedissonClient redisson;
     private final boolean bloomEnabled;
 
-    public BloomRebuildJob(BloomRebuildService rebuildUseCase,
+    public BloomRebuildJob(BloomRebuildService rebuildService,
                            ErrandCache cache,
                            @Lazy RedissonClient redisson,
                            @Value("${peergrab.cache.bloom-enabled:true}") boolean bloomEnabled) {
-        this.rebuildUseCase = rebuildUseCase;
+        this.rebuildService = rebuildService;
         this.cache = cache;
         this.redisson = redisson;
         this.bloomEnabled = bloomEnabled;
@@ -81,7 +81,7 @@ public class BloomRebuildJob {
             // Redisson watchdog 自动续约，长扫描不会因固定租约到期而并发重建。
             acquired = lock.tryLock(0, TimeUnit.SECONDS);
             if (!acquired) return;
-            int count = rebuildUseCase.rebuild();
+            int count = rebuildService.rebuild();
             log.info("布隆索引重建完成 reason={} count={}", reason, count);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

@@ -38,18 +38,18 @@ public class CacheEvictSupport {
     private static final Logger log = LoggerFactory.getLogger(CacheEvictSupport.class);
 
     private final ErrandCache cache;
-    private final CacheEvictionScheduler delayPort;
+    private final CacheEvictionScheduler delaySender;
     private final long doubleDeleteMillis;
     private final boolean doubleDeleteEnabled;
 
     private final AtomicLong evictFailureCount = new AtomicLong();
 
     public CacheEvictSupport(ErrandCache cache,
-                             CacheEvictionScheduler delayPort,
+                             CacheEvictionScheduler delaySender,
                              @Value("${peergrab.cache.double-delete-ms:500}") long doubleDeleteMillis,
                              @Value("${peergrab.cache.double-delete-enabled:true}") boolean doubleDeleteEnabled) {
         this.cache = cache;
-        this.delayPort = delayPort;
+        this.delaySender = delaySender;
         this.doubleDeleteMillis = doubleDeleteMillis;
         this.doubleDeleteEnabled = doubleDeleteEnabled;
     }
@@ -87,7 +87,7 @@ public class CacheEvictSupport {
             return;
         }
         try {
-            delayPort.scheduleEvict(errandId, Instant.now().plusMillis(doubleDeleteMillis));
+            delaySender.scheduleEvict(errandId, Instant.now().plusMillis(doubleDeleteMillis));
         } catch (RuntimeException e) {
             log.warn("延迟双删登记失败 errandId={}，靠 TTL 与校验 job 兜底", errandId, e);
         }

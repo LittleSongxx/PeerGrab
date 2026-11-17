@@ -19,12 +19,12 @@ import java.util.Map;
 @RequestMapping("/api/admin/disputes")
 public class AdminDisputeController {
 
-    private final DisputeQueryService queryUseCase;
+    private final DisputeQueryService queryService;
     private final ActorRolePolicy rolePolicy;
 
-    public AdminDisputeController(DisputeQueryService queryUseCase,
+    public AdminDisputeController(DisputeQueryService queryService,
                                   ActorRolePolicy rolePolicy) {
-        this.queryUseCase = queryUseCase;
+        this.queryService = queryService;
         this.rolePolicy = rolePolicy;
     }
 
@@ -36,7 +36,7 @@ public class AdminDisputeController {
         String mapped = status == null ? "ALL"
                 : ("DECIDED".equalsIgnoreCase(status) ? "RESOLVED" : status);
         Map<String, Object> data = new java.util.LinkedHashMap<>();
-        data.put("items", queryUseCase.list(mapped, size, actor).stream()
+        data.put("items", queryService.list(mapped, size, actor).stream()
                 .map(DisputeViewMapper::flatView)
                 .toList());
         data.put("status", mapped);
@@ -49,6 +49,6 @@ public class AdminDisputeController {
         long actor = CurrentUser.get();
         rolePolicy.requireAdmin(actor);
         return Result.ok(DisputeViewMapper.fullView(
-                queryUseCase.byDisputeId(disputeId, actor)));
+                queryService.byDisputeId(disputeId, actor)));
     }
 }

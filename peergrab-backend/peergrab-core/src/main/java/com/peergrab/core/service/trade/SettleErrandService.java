@@ -59,13 +59,13 @@ public class SettleErrandService {
 
     private final ErrandRepository errandRepository;
     private final WalletRepository walletRepository;
-    private final FundAuditRepository auditPort;
-    private final FundEventOutboxWriter fundEventPort;
+    private final FundAuditRepository auditRepository;
+    private final FundEventOutboxWriter fundEventOutbox;
     private final SnowflakeIdGenerator idGenerator;
     private final double commissionRate;
     private final CacheEvictSupport cacheEvict;
     private final CreditRepository creditRepository;
-    private final CreditRankingStore creditRankingPort;
+    private final CreditRankingStore creditRankingStore;
     private final TransactionTemplate transactionTemplate;
     private final RealtimeNotifier notifier;
     /** 资金已提交但后置动作（缓存/榜单/审计/推送）失败次数。 */
@@ -74,24 +74,24 @@ public class SettleErrandService {
     @org.springframework.beans.factory.annotation.Autowired
     public SettleErrandService(ErrandRepository errandRepository,
                                WalletRepository walletRepository,
-                               FundAuditRepository auditPort,
-                               FundEventOutboxWriter fundEventPort,
+                               FundAuditRepository auditRepository,
+                               FundEventOutboxWriter fundEventOutbox,
                                SnowflakeIdGenerator idGenerator,
                                CacheEvictSupport cacheEvict,
                                CreditRepository creditRepository,
-                               CreditRankingStore creditRankingPort,
+                               CreditRankingStore creditRankingStore,
                                TransactionTemplate transactionTemplate,
                                RealtimeNotifier notifier,
                                MeterRegistry meterRegistry,
                                @Value("${peergrab.settle.commission-rate:0.05}") double commissionRate) {
         this.errandRepository = errandRepository;
         this.walletRepository = walletRepository;
-        this.auditPort = auditPort;
-        this.fundEventPort = fundEventPort;
+        this.auditRepository = auditRepository;
+        this.fundEventOutbox = fundEventOutbox;
         this.idGenerator = idGenerator;
         this.cacheEvict = cacheEvict;
         this.creditRepository = creditRepository;
-        this.creditRankingPort = creditRankingPort;
+        this.creditRankingStore = creditRankingStore;
         this.transactionTemplate = transactionTemplate;
         this.notifier = notifier;
         this.commissionRate = CommissionCalculator.requireValidRate(commissionRate);
@@ -103,17 +103,17 @@ public class SettleErrandService {
     /** 单测便捷构造：后置动作计数用 SimpleMeterRegistry。 */
     SettleErrandService(ErrandRepository errandRepository,
                         WalletRepository walletRepository,
-                        FundAuditRepository auditPort,
-                        FundEventOutboxWriter fundEventPort,
+                        FundAuditRepository auditRepository,
+                        FundEventOutboxWriter fundEventOutbox,
                         SnowflakeIdGenerator idGenerator,
                         CacheEvictSupport cacheEvict,
                         CreditRepository creditRepository,
-                        CreditRankingStore creditRankingPort,
+                        CreditRankingStore creditRankingStore,
                         TransactionTemplate transactionTemplate,
                         RealtimeNotifier notifier,
                         double commissionRate) {
-        this(errandRepository, walletRepository, auditPort, fundEventPort, idGenerator, cacheEvict,
-                creditRepository, creditRankingPort, transactionTemplate, notifier,
+        this(errandRepository, walletRepository, auditRepository, fundEventOutbox, idGenerator, cacheEvict,
+                creditRepository, creditRankingStore, transactionTemplate, notifier,
                 new io.micrometer.core.instrument.simple.SimpleMeterRegistry(), commissionRate);
     }
 
@@ -186,7 +186,7 @@ public class SettleErrandService {
                         status.setRollbackOnly();
                         return false;
                     }
-                    fundEventPort.append(event);
+                    fundEventOutbox.append(event);
                     return true;
                 })));
 
@@ -206,10 +206,10 @@ public class SettleErrandService {
             final Integer scoreSnapshot = runnerScore;
             sideEffect("ranking", () -> {
                 if (errand.grabberId() != null) {
-                    creditRankingPort.update(errand.campusId(), errand.grabberId(), scoreSnapshot);
+                    creditRankingStore.update(errand.campusId(), errand.grabberId(), scoreSnapshot);
                 }
             });
-            sideEffect("audit", () -> auditPort.record(bizNo, "SETTLE", errandId, operatorId,
+            sideEffect("audit", () -> auditRepository.record(bizNo, "SETTLE", errandId, operatorId,
                     String.format("{\"runner\":%d,\"commission\":%d}", runnerCents, commissionCents),
                     true, null));
             sideEffect("realtime", () -> {
@@ -320,7 +320,7 @@ public class SettleErrandService {
                                 idGenerator.nextId(), CreditEvent.settleBizNo(errand.id()), errand.grabberId(),
                                 CreditEventType.SETTLE, CreditEventType.SETTLE.delta(), "ERRAND", errand.id(),
                                 java.time.Instant.now()));
-                        fundEventPort.append(item.event());
+                        fundEventOutbox.append(item.event());
                     }
                     committed.addAll(applied);
                     return new BatchResult(applied.size(), transactionSkipped);
@@ -341,8 +341,8 @@ public class SettleErrandService {
             }
             final Integer scoreSnapshot = runnerScore;
             sideEffect("batch-ranking", () ->
-                    creditRankingPort.update(errand.campusId(), errand.grabberId(), scoreSnapshot));
-            sideEffect("batch-audit", () -> auditPort.record(item.bizNo(), "SETTLE", errand.id(),
+                    creditRankingStore.update(errand.campusId(), errand.grabberId(), scoreSnapshot));
+            sideEffect("batch-audit", () -> auditRepository.record(item.bizNo(), "SETTLE", errand.id(),
                     Errand.SYSTEM_OPERATOR,
                     String.format("{\"runner\":%d,\"commission\":%d}",
                             item.runnerAmount().cents(), item.commissionAmount().cents()), true, null));

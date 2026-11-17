@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class CursorPaginationIT {
 
     @Autowired JdbcTemplate jdbc;
-    @Autowired ErrandQueryService queryUseCase;
+    @Autowired ErrandQueryService queryService;
 
     @BeforeAll
     static void requireMiddleware() {
@@ -45,12 +45,12 @@ class CursorPaginationIT {
     @Test
     @DisplayName("游标分页连续翻页不重复不遗漏")
     void cursor_pagination_has_no_duplicate_or_gap() {
-        CursorPage<Errand> first = queryUseCase.listByCursor(930L, "PUBLISHED", null, 2);
+        CursorPage<Errand> first = queryService.listByCursor(930L, "PUBLISHED", null, 2);
         assertEquals(List.of(930_000_000_001L, 930_000_000_002L),
                 first.items().stream().map(Errand::id).toList());
         assertNotNull(first.nextCursor(), "第一页未取完时必须返回 nextCursor");
 
-        CursorPage<Errand> second = queryUseCase.listByCursor(930L, "PUBLISHED", first.nextCursor(), 2);
+        CursorPage<Errand> second = queryService.listByCursor(930L, "PUBLISHED", first.nextCursor(), 2);
         assertEquals(List.of(930_000_000_003L), second.items().stream().map(Errand::id).toList());
         assertNull(second.nextCursor(), "最后一页不应再返回 nextCursor");
     }

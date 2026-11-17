@@ -44,8 +44,8 @@ public class RefundErrandService {
 
     private final ErrandRepository errandRepository;
     private final WalletRepository walletRepository;
-    private final FundAuditRepository auditPort;
-    private final FundEventOutboxWriter fundEventPort;
+    private final FundAuditRepository auditRepository;
+    private final FundEventOutboxWriter fundEventOutbox;
     private final SnowflakeIdGenerator idGenerator;
     private final CacheEvictSupport cacheEvict;
     private final TransactionTemplate transactionTemplate;
@@ -56,8 +56,8 @@ public class RefundErrandService {
     @org.springframework.beans.factory.annotation.Autowired
     public RefundErrandService(ErrandRepository errandRepository,
                                WalletRepository walletRepository,
-                               FundAuditRepository auditPort,
-                               FundEventOutboxWriter fundEventPort,
+                               FundAuditRepository auditRepository,
+                               FundEventOutboxWriter fundEventOutbox,
                                SnowflakeIdGenerator idGenerator,
                                CacheEvictSupport cacheEvict,
                                TransactionTemplate transactionTemplate,
@@ -66,8 +66,8 @@ public class RefundErrandService {
                                ActorRolePolicy rolePolicy) {
         this.errandRepository = errandRepository;
         this.walletRepository = walletRepository;
-        this.auditPort = auditPort;
-        this.fundEventPort = fundEventPort;
+        this.auditRepository = auditRepository;
+        this.fundEventOutbox = fundEventOutbox;
         this.idGenerator = idGenerator;
         this.cacheEvict = cacheEvict;
         this.transactionTemplate = transactionTemplate;
@@ -82,15 +82,15 @@ public class RefundErrandService {
     @Deprecated
     public RefundErrandService(ErrandRepository errandRepository,
                                WalletRepository walletRepository,
-                               FundAuditRepository auditPort,
-                               FundEventOutboxWriter fundEventPort,
+                               FundAuditRepository auditRepository,
+                               FundEventOutboxWriter fundEventOutbox,
                                SnowflakeIdGenerator idGenerator,
                                CacheEvictSupport cacheEvict,
                                TransactionTemplate transactionTemplate,
                                RealtimeNotifier notifier,
                                CreditRepository creditRepository,
                                long arbitratorId) {
-        this(errandRepository, walletRepository, auditPort, fundEventPort, idGenerator,
+        this(errandRepository, walletRepository, auditRepository, fundEventOutbox, idGenerator,
                 cacheEvict, transactionTemplate, notifier, creditRepository,
                 new ActorRolePolicy(arbitratorId));
     }
@@ -162,12 +162,12 @@ public class RefundErrandService {
                         status.setRollbackOnly();
                         return false;
                     }
-                    fundEventPort.append(event);
+                    fundEventOutbox.append(event);
                     return true;
                 })));
         if (committed) {
             // 资金已提交：审计最关键，必须排在其它可降级副作用之前且独立兜底。
-            sideEffect("refund-audit", () -> auditPort.record(bizNo, "REFUND", errandId, operatorId,
+            sideEffect("refund-audit", () -> auditRepository.record(bizNo, "REFUND", errandId, operatorId,
                     String.format("{\"amount\":%d}", escrow.amount().cents()), true, null));
             sideEffect("refund-cache-evict", () -> cacheEvict.evictAfterCommit(errandId));
             sideEffect("refund-realtime", () -> notifier.errandStatusChanged(errandId, errand.publisherId(),

@@ -32,12 +32,12 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class AuthControllerTest {
 
-    private final FakeAuthPort authPort = new FakeAuthPort();
+    private final FakeAuthPort authTokens = new FakeAuthPort();
     private final InMemoryIdentity identity = new InMemoryIdentity();
-    private final LoginService loginUseCase = new LoginService(identity, identity, identity);
-    private final RegisterService registerUseCase = new RegisterService(identity, identity, identity);
-    private final AuthController controller = new AuthController(new AuthSessionService(authPort), loginUseCase,
-            registerUseCase, new LoginAttemptGuard(false, 5, 60, 300));
+    private final LoginService loginService = new LoginService(identity, identity, identity);
+    private final RegisterService registerService = new RegisterService(identity, identity, identity);
+    private final AuthController controller = new AuthController(new AuthSessionService(authTokens), loginService,
+            registerService, new LoginAttemptGuard(false, 5, 60, 300));
 
     @Test
     @DisplayName("按用户名或 userId 登录均返回 roles[] 与兼容字段 role")

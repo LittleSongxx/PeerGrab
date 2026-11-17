@@ -54,7 +54,7 @@ class PublishPricingTest {
     private WalletRepository wallets;
     private GrabSlotStore slots;
     private ErrandCache cache;
-    private PublishErrandService useCase;
+    private PublishErrandService service;
 
     @BeforeEach
     void setUp() {
@@ -64,7 +64,7 @@ class PublishPricingTest {
         slots = mock(GrabSlotStore.class);
         cache = mock(ErrandCache.class);
 
-        ErrandPricingService quoteUseCase = new ErrandPricingService(
+        ErrandPricingService quoteService = new ErrandPricingService(
                 new CampusBuildingRepository(org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class), 0) {
                     private final Map<Long, CampusBuilding> byId = Map.of(
                             5101L, new CampusBuilding(5101L, CAMPUS, "图书馆", LAT, LNG, 6, true),
@@ -90,10 +90,10 @@ class PublishPricingTest {
                                 : Optional.empty();
                     }
                 });
-        useCase = new PublishErrandService(errands, requests, wallets, slots,
+        service = new PublishErrandService(errands, requests, wallets, slots,
                 new SnowflakeIdGenerator(7), cache,
                 new CacheEvictSupport(cache, mock(CacheEvictionScheduler.class), 500, false),
-                quoteUseCase, mock(ActorRolePolicy.class));
+                quoteService, mock(ActorRolePolicy.class));
     }
 
     private void stubWalletAndClaim() {
@@ -140,7 +140,7 @@ class PublishPricingTest {
         try {
             ArgumentCaptor<Errand> errandCaptor = ArgumentCaptor.forClass(Errand.class);
             ArgumentCaptor<EscrowOrder> escrowCaptor = ArgumentCaptor.forClass(EscrowOrder.class);
-            PublishErrandService.Result result = useCase.publish(new PublishErrandService.Command(
+            PublishErrandService.Result result = service.publish(new PublishErrandService.Command(
                     CAMPUS, PUBLISHER, ErrandType.DELIVERY, "带楼栋的任务",
                     9_999L, 1, "req-quote-1", 5101L, 5102L, 1, 2));
 
@@ -174,7 +174,7 @@ class PublishPricingTest {
     @Test
     @DisplayName("位置字段半套 → QUOTE_REQUIRED，且在 claim/扣款之前失败")
     void partial_location_fails_before_claim_and_debit() {
-        BizException error = assertThrows(BizException.class, () -> useCase.publish(
+        BizException error = assertThrows(BizException.class, () -> service.publish(
                 new PublishErrandService.Command(CAMPUS, PUBLISHER, ErrandType.DELIVERY,
                         "半套位置", 500, 1, "req-partial", 5101L, null, 1, 1)));
         assertEquals(ErrorCode.QUOTE_REQUIRED, error.code());
@@ -188,7 +188,7 @@ class PublishPricingTest {
         inTransaction();
         try {
             ArgumentCaptor<EscrowOrder> escrowCaptor = ArgumentCaptor.forClass(EscrowOrder.class);
-            PublishErrandService.Result result = useCase.publish(new PublishErrandService.Command(
+            PublishErrandService.Result result = service.publish(new PublishErrandService.Command(
                     CAMPUS, PUBLISHER, ErrandType.DELIVERY, "legacy 任务", 300, 1, "req-legacy-1"));
 
             assertEquals(300, result.frozenCents());

@@ -28,22 +28,22 @@ import java.util.Map;
 @RequestMapping("/api/admin/withdrawals")
 public class AdminPaymentController {
 
-    private final ApproveWithdrawService approveWithdrawUseCase;
-    private final RejectWithdrawService rejectWithdrawUseCase;
-    private final PaymentQueryService queryPaymentsUseCase;
+    private final ApproveWithdrawService approveWithdrawService;
+    private final RejectWithdrawService rejectWithdrawService;
+    private final PaymentQueryService queryPaymentsService;
     private final ActorRolePolicy rolePolicy;
     private final UserQueryService userDirectory;
     private final AdminAuditService audit;
 
-    public AdminPaymentController(ApproveWithdrawService approveWithdrawUseCase,
-                                  RejectWithdrawService rejectWithdrawUseCase,
-                                  PaymentQueryService queryPaymentsUseCase,
+    public AdminPaymentController(ApproveWithdrawService approveWithdrawService,
+                                  RejectWithdrawService rejectWithdrawService,
+                                  PaymentQueryService queryPaymentsService,
                                   ActorRolePolicy rolePolicy,
                                   UserQueryService userDirectory,
                                   AdminAuditService audit) {
-        this.approveWithdrawUseCase = approveWithdrawUseCase;
-        this.rejectWithdrawUseCase = rejectWithdrawUseCase;
-        this.queryPaymentsUseCase = queryPaymentsUseCase;
+        this.approveWithdrawService = approveWithdrawService;
+        this.rejectWithdrawService = rejectWithdrawService;
+        this.queryPaymentsService = queryPaymentsService;
         this.rolePolicy = rolePolicy;
         this.userDirectory = userDirectory;
         this.audit = audit;
@@ -56,7 +56,7 @@ public class AdminPaymentController {
                                             @RequestParam(defaultValue = "50") int size) {
         rolePolicy.requireAdmin(CurrentUser.get());
         WithdrawRequest.Status parsed = parseStatus(status);
-        List<WithdrawRequest> rows = queryPaymentsUseCase.withdrawalsByStatus(parsed, size);
+        List<WithdrawRequest> rows = queryPaymentsService.withdrawalsByStatus(parsed, size);
         List<Map<String, Object>> views = new java.util.ArrayList<>();
         for (WithdrawRequest row : rows) {
             Map<String, Object> view = new LinkedHashMap<>(PaymentController.withdrawView(row));
@@ -78,7 +78,7 @@ public class AdminPaymentController {
                                                @RequestBody(required = false) ReviewRequest body) {
         long adminId = CurrentUser.get();
         rolePolicy.requireAdmin(adminId);
-        ApproveWithdrawService.Result result = approveWithdrawUseCase.approve(
+        ApproveWithdrawService.Result result = approveWithdrawService.approve(
                 adminId, id, body == null ? null : body.comment());
         audit.record(adminId, "WITHDRAW_APPROVE", "WITHDRAW_REQUEST", id,
                 Map.of("status", result.status(), "comment", body == null || body.comment() == null ? "" : body.comment()));
@@ -93,7 +93,7 @@ public class AdminPaymentController {
                                               @RequestBody(required = false) ReviewRequest body) {
         long adminId = CurrentUser.get();
         rolePolicy.requireAdmin(adminId);
-        RejectWithdrawService.Result result = rejectWithdrawUseCase.reject(
+        RejectWithdrawService.Result result = rejectWithdrawService.reject(
                 adminId, id, body == null ? null : body.comment());
         audit.record(adminId, "WITHDRAW_REJECT", "WITHDRAW_REQUEST", id,
                 Map.of("status", result.status(), "comment", body == null || body.comment() == null ? "" : body.comment()));

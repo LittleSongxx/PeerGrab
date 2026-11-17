@@ -25,11 +25,11 @@ import java.util.List;
 @Service
 public class ErrandQueryService {
 
-    private final ErrandQueryRepository queryPort;
+    private final ErrandQueryRepository queryRepository;
     private final ErrandRepository errandRepository;
 
-    public ErrandQueryService(ErrandQueryRepository queryPort, ErrandRepository errandRepository) {
-        this.queryPort = queryPort;
+    public ErrandQueryService(ErrandQueryRepository queryRepository, ErrandRepository errandRepository) {
+        this.queryRepository = queryRepository;
         this.errandRepository = errandRepository;
     }
 
@@ -39,7 +39,7 @@ public class ErrandQueryService {
                 : ErrandStatus.valueOf(status.toUpperCase()).name();
         // 深 offset 会放大排序成本：与钱包游标一样限制到有界页深。
         int boundedPage = Math.min(Math.max(page, 0), 1000);
-        return queryPort.list(campusId, normalized, boundedPage, Math.min(Math.max(size, 1), 50));
+        return queryRepository.list(campusId, normalized, boundedPage, Math.min(Math.max(size, 1), 50));
     }
 
     public CursorPage<Errand> listByCursor(long campusId, String status, String cursor, int size) {
@@ -48,7 +48,7 @@ public class ErrandQueryService {
                 : ErrandStatus.valueOf(status.toUpperCase()).name();
         int normalizedSize = Math.min(Math.max(size, 1), 50);
         Cursor parsed = decode(cursor);
-        List<ErrandQueryRepository.CursorItem> rows = queryPort.listByCursor(
+        List<ErrandQueryRepository.CursorItem> rows = queryRepository.listByCursor(
                 campusId, normalized, parsed.createdAt(), parsed.id(), normalizedSize + 1);
         boolean hasNext = rows.size() > normalizedSize;
         List<ErrandQueryRepository.CursorItem> pageRows = hasNext ? rows.subList(0, normalizedSize) : rows;
@@ -61,17 +61,17 @@ public class ErrandQueryService {
     }
 
     public List<Errand> myPublished(long publisherId, int page, int size) {
-        return queryPort.listByPublisher(publisherId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
+        return queryRepository.listByPublisher(publisherId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
     }
 
     public List<Errand> myGrabbed(long runnerId, int page, int size) {
-        return queryPort.listByRunner(runnerId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
+        return queryRepository.listByRunner(runnerId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
     }
 
     public List<ErrandStatusChange> statusLog(long errandId) {
         Errand errand = errandRepository.findById(errandId)
                 .orElseThrow(() -> new BizException(ErrorCode.ERRAND_NOT_FOUND, "id=" + errandId));
-        return queryPort.statusLog(errand.campusId(), errandId);
+        return queryRepository.statusLog(errand.campusId(), errandId);
     }
 
     private Cursor decode(String cursor) {

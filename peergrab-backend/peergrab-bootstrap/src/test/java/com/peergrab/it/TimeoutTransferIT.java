@@ -43,13 +43,13 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class TimeoutTransferIT {
 
-    @Autowired PublishErrandService publishUseCase;
-    @Autowired GrabErrandService grabUseCase;
-    @Autowired ConfirmErrandService confirmUseCase;
-    @Autowired TimeoutTransferService timeoutUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
+    @Autowired ConfirmErrandService confirmService;
+    @Autowired TimeoutTransferService timeoutService;
     @Autowired ErrandRepository errandRepository;
     @Autowired CandidateQueue candidateQueue;
-    @Autowired GrabSlotStore grabSlotPort;
+    @Autowired GrabSlotStore grabSlotStore;
     @Autowired LocalMessageRepository localMessageRepository;
     @Autowired JdbcTemplate jdbc;
 
@@ -77,10 +77,10 @@ class TimeoutTransferIT {
     }
 
     private long publishAndGrab(long firstRunner) {
-        long errandId = publishUseCase.publish(new PublishErrandService.Command(
+        long errandId = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, "bench_超时流转", 600L, 1)).errandId();
         run.track(errandId);
-        var r = grabUseCase.grab(new GrabErrandService.Command(
+        var r = grabService.grab(new GrabErrandService.Command(
                 errandId, firstRunner, UUID.randomUUID().toString(), 60));
         assertTrue(r.grabbed(), "首个跑腿应抢中");
         return errandId;
@@ -94,10 +94,10 @@ class TimeoutTransferIT {
     @DisplayName("提前到达的超时消息不会领取候选或回退任务")
     void early_timeout_message_cannot_transfer() {
         long errandId = publishAndGrab(2001L);
-        grabUseCase.grab(new GrabErrandService.Command(
+        grabService.grab(new GrabErrandService.Command(
                 errandId, 2002L, UUID.randomUUID().toString(), 60));
         int round = errandRepository.findById(errandId).orElseThrow().round();
-        assertEquals(TimeoutTransferService.Outcome.SKIPPED, timeoutUseCase.handleTimeout(errandId, round));
+        assertEquals(TimeoutTransferService.Outcome.SKIPPED, timeoutService.handleTimeout(errandId, round));
         assertEquals(1L, candidateQueue.size(errandId));
         assertEquals(2001L, errandRepository.findById(errandId).orElseThrow().grabberId());
     }
@@ -107,14 +107,14 @@ class TimeoutTransferIT {
     void timeout_transfers_to_next_candidate() {
         long errandId = publishAndGrab(2001L);
         // 2002 抢不到，进候选队列
-        var loser = grabUseCase.grab(new GrabErrandService.Command(
+        var loser = grabService.grab(new GrabErrandService.Command(
                 errandId, 2002L, UUID.randomUUID().toString(), 60));
         assertFalse(loser.grabbed());
         assertEquals(1L, candidateQueue.size(errandId));
 
         var before = errandRepository.findById(errandId).orElseThrow();
         expireConfirm(errandId);
-        var outcome = timeoutUseCase.handleTimeout(errandId, before.round());
+        var outcome = timeoutService.handleTimeout(errandId, before.round());
 
         assertEquals(TimeoutTransferService.Outcome.TRANSFERRED, outcome);
         var after = errandRepository.findById(errandId).orElseThrow();
@@ -134,18 +134,18 @@ class TimeoutTransferIT {
     void timeout_reverts_when_no_candidate() {
         long errandId = publishAndGrab(2011L);
         assertEquals(0L, candidateQueue.size(errandId));
-        assertEquals(0L, grabSlotPort.remainingSlot(errandId), "抢中后名额已扣为 0");
+        assertEquals(0L, grabSlotStore.remainingSlot(errandId), "抢中后名额已扣为 0");
 
         var before = errandRepository.findById(errandId).orElseThrow();
         expireConfirm(errandId);
-        var outcome = timeoutUseCase.handleTimeout(errandId, before.round());
+        var outcome = timeoutService.handleTimeout(errandId, before.round());
 
         assertEquals(TimeoutTransferService.Outcome.REVERTED, outcome);
         var after = errandRepository.findById(errandId).orElseThrow();
         assertEquals(ErrandStatus.PUBLISHED, after.status());
         assertNull(after.grabberId());
         assertEquals(0, after.slotTaken(), "名额必须归还");
-        assertEquals(1L, grabSlotPort.remainingSlot(errandId),
+        assertEquals(1L, grabSlotStore.remainingSlot(errandId),
                 "回退后应重建名额键（1 个名额），抢单重新走 Redis 预占 + DB CAS");
         assertEquals(1, jdbc.queryForObject("""
                 SELECT COUNT(*) FROM credit_event
@@ -154,7 +154,7 @@ class TimeoutTransferIT {
                 "超时扣分事件必须随回退一起提交");
 
         // 回退后新的跑腿确实能抢到
-        var regrab = grabUseCase.grab(new GrabErrandService.Command(
+        var regrab = grabService.grab(new GrabErrandService.Command(
                 errandId, 2012L, UUID.randomUUID().toString(), 60));
         assertTrue(regrab.grabbed(), "回退后应可被重新抢单");
     }
@@ -163,14 +163,14 @@ class TimeoutTransferIT {
     @DisplayName("已确认的任务不会被流转：version 变了，超时消息的 CAS 必然失败")
     void confirmed_errand_is_not_transferred() {
         long errandId = publishAndGrab(2021L);
-        grabUseCase.grab(new GrabErrandService.Command(
+        grabService.grab(new GrabErrandService.Command(
                 errandId, 2022L, UUID.randomUUID().toString(), 60));
 
         var beforeConfirm = errandRepository.findById(errandId).orElseThrow();
-        confirmUseCase.confirm(new ConfirmErrandService.Command(errandId, 2021L));
+        confirmService.confirm(new ConfirmErrandService.Command(errandId, 2021L));
 
         // 用确认之前的 round 模拟"迟到的超时消息"
-        var outcome = timeoutUseCase.handleTimeout(errandId, beforeConfirm.round());
+        var outcome = timeoutService.handleTimeout(errandId, beforeConfirm.round());
         assertEquals(TimeoutTransferService.Outcome.SKIPPED, outcome);
 
         var after = errandRepository.findById(errandId).orElseThrow();
@@ -182,8 +182,8 @@ class TimeoutTransferIT {
     @DisplayName("幂等：同一条超时消息重复投递 5 次，只流转一次")
     void duplicate_timeout_message_transfers_once() {
         long errandId = publishAndGrab(2031L);
-        var firstLoser = grabUseCase.grab(new GrabErrandService.Command(errandId, 2032L, UUID.randomUUID().toString(), 60));
-        var secondLoser = grabUseCase.grab(new GrabErrandService.Command(errandId, 2033L, UUID.randomUUID().toString(), 60));
+        var firstLoser = grabService.grab(new GrabErrandService.Command(errandId, 2032L, UUID.randomUUID().toString(), 60));
+        var secondLoser = grabService.grab(new GrabErrandService.Command(errandId, 2033L, UUID.randomUUID().toString(), 60));
         assertEquals(com.peergrab.shared.ErrorCode.SLOT_FULL, firstLoser.code());
         assertEquals(com.peergrab.shared.ErrorCode.SLOT_FULL, secondLoser.code());
 
@@ -192,7 +192,7 @@ class TimeoutTransferIT {
 
         int transferred = 0;
         for (int i = 0; i < 5; i++) {
-            if (timeoutUseCase.handleTimeout(errandId, round) == TimeoutTransferService.Outcome.TRANSFERRED) {
+            if (timeoutService.handleTimeout(errandId, round) == TimeoutTransferService.Outcome.TRANSFERRED) {
                 transferred++;
             }
         }
@@ -207,16 +207,16 @@ class TimeoutTransferIT {
     @DisplayName("旧轮次消息重放：round 不匹配直接丢弃（version CAS 之外的第二道保险）")
     void stale_round_message_is_discarded() {
         long errandId = publishAndGrab(2041L);
-        grabUseCase.grab(new GrabErrandService.Command(errandId, 2042L, UUID.randomUUID().toString(), 60));
-        grabUseCase.grab(new GrabErrandService.Command(errandId, 2043L, UUID.randomUUID().toString(), 60));
+        grabService.grab(new GrabErrandService.Command(errandId, 2042L, UUID.randomUUID().toString(), 60));
+        grabService.grab(new GrabErrandService.Command(errandId, 2043L, UUID.randomUUID().toString(), 60));
 
         int round0 = errandRepository.findById(errandId).orElseThrow().round();
         expireConfirm(errandId);
         assertEquals(TimeoutTransferService.Outcome.TRANSFERRED,
-                timeoutUseCase.handleTimeout(errandId, round0));
+                timeoutService.handleTimeout(errandId, round0));
 
         // 第 0 轮的消息延迟很久才到，此时任务已在第 1 轮
-        var outcome = timeoutUseCase.handleTimeout(errandId, round0);
+        var outcome = timeoutService.handleTimeout(errandId, round0);
         assertEquals(TimeoutTransferService.Outcome.SKIPPED, outcome, "旧轮次消息必须被丢弃");
 
         var after = errandRepository.findById(errandId).orElseThrow();
@@ -233,7 +233,7 @@ class TimeoutTransferIT {
         for (int i = 0; i < rounds; i++) {
             long runner = 2101L + i;
             long errandId = publishAndGrab(runner);
-            grabUseCase.grab(new GrabErrandService.Command(
+            grabService.grab(new GrabErrandService.Command(
                     errandId, 2201L + i, UUID.randomUUID().toString(), 60));
             int round = errandRepository.findById(errandId).orElseThrow().round();
             expireConfirm(errandId);
@@ -247,7 +247,7 @@ class TimeoutTransferIT {
                 pool.submit(() -> {
                     try {
                         fire.await();
-                        confirmUseCase.confirm(new ConfirmErrandService.Command(errandId, runner));
+                        confirmService.confirm(new ConfirmErrandService.Command(errandId, runner));
                         confirmOk.incrementAndGet();
                     } catch (BizException | InterruptedException ignored) {
                         // 竞争失败是预期结果
@@ -258,7 +258,7 @@ class TimeoutTransferIT {
                 pool.submit(() -> {
                     try {
                         fire.await();
-                        if (timeoutUseCase.handleTimeout(errandId, round)
+                        if (timeoutService.handleTimeout(errandId, round)
                                 == TimeoutTransferService.Outcome.TRANSFERRED) {
                             transferOk.incrementAndGet();
                         }
@@ -300,7 +300,7 @@ class TimeoutTransferIT {
         long errandId = publishAndGrab(2401L);
         // 造 6 个候选人，超过 max-transfer-rounds=3
         for (int i = 0; i < 6; i++) {
-            grabUseCase.grab(new GrabErrandService.Command(
+            grabService.grab(new GrabErrandService.Command(
                     errandId, 2410L + i, UUID.randomUUID().toString(), 60));
         }
 
@@ -308,7 +308,7 @@ class TimeoutTransferIT {
         for (int i = 0; i < 10; i++) {
             int round = errandRepository.findById(errandId).orElseThrow().round();
             expireConfirm(errandId);
-            last = timeoutUseCase.handleTimeout(errandId, round);
+            last = timeoutService.handleTimeout(errandId, round);
             if (last == TimeoutTransferService.Outcome.REVERTED) {
                 break;
             }

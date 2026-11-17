@@ -55,21 +55,21 @@ import java.util.UUID;
 @RequestMapping("/api/errands")
 public class ErrandController {
 
-    private final PublishErrandService publishUseCase;
-    private final GrabErrandService grabUseCase;
-    private final ConfirmErrandService confirmUseCase;
-    private final PickUpErrandService pickUpUseCase;
-    private final DeliverErrandService deliverUseCase;
-    private final SettleErrandService settleUseCase;
-    private final RefundErrandService refundUseCase;
-    private final DisputeErrandService disputeUseCase;
-    private final ArbitrateErrandService arbitrateUseCase;
-    private final ErrandQueryService queryUseCase;
-    private final ErrandDetailService detailUseCase;
+    private final PublishErrandService publishService;
+    private final GrabErrandService grabService;
+    private final ConfirmErrandService confirmService;
+    private final PickUpErrandService pickUpService;
+    private final DeliverErrandService deliverService;
+    private final SettleErrandService settleService;
+    private final RefundErrandService refundService;
+    private final DisputeErrandService disputeService;
+    private final ArbitrateErrandService arbitrateService;
+    private final ErrandQueryService queryService;
+    private final ErrandDetailService detailService;
     private final ErrandActionResolver actionResolver;
     private final ErrandViewService views;
-    private final GrabRequestService grabRequestUseCase;
-    private final ReviewsQueryService reviewUseCase;
+    private final GrabRequestService grabRequestService;
+    private final ReviewsQueryService reviewService;
     private final ObjectMapper objectMapper;
     private final Timer grabSuccessTimer;
     private final Timer grabSlotFullTimer;
@@ -78,38 +78,38 @@ public class ErrandController {
     private final Timer grabOtherTimer;
     private final Timer grabErrorTimer;
 
-    public ErrandController(PublishErrandService publishUseCase,
-                            GrabErrandService grabUseCase,
-                            ConfirmErrandService confirmUseCase,
-                            PickUpErrandService pickUpUseCase,
-                            DeliverErrandService deliverUseCase,
-                            SettleErrandService settleUseCase,
-                            RefundErrandService refundUseCase,
-                            DisputeErrandService disputeUseCase,
-                            ArbitrateErrandService arbitrateUseCase,
-                            ErrandQueryService queryUseCase,
-                            ErrandDetailService detailUseCase,
+    public ErrandController(PublishErrandService publishService,
+                            GrabErrandService grabService,
+                            ConfirmErrandService confirmService,
+                            PickUpErrandService pickUpService,
+                            DeliverErrandService deliverService,
+                            SettleErrandService settleService,
+                            RefundErrandService refundService,
+                            DisputeErrandService disputeService,
+                            ArbitrateErrandService arbitrateService,
+                            ErrandQueryService queryService,
+                            ErrandDetailService detailService,
                             ErrandActionResolver actionResolver,
                             ErrandViewService views,
-                            GrabRequestService grabRequestUseCase,
-                            ReviewsQueryService reviewUseCase,
+                            GrabRequestService grabRequestService,
+                            ReviewsQueryService reviewService,
                             ObjectMapper objectMapper,
                             MeterRegistry meterRegistry) {
-        this.publishUseCase = publishUseCase;
-        this.grabUseCase = grabUseCase;
-        this.confirmUseCase = confirmUseCase;
-        this.pickUpUseCase = pickUpUseCase;
-        this.deliverUseCase = deliverUseCase;
-        this.settleUseCase = settleUseCase;
-        this.refundUseCase = refundUseCase;
-        this.disputeUseCase = disputeUseCase;
-        this.arbitrateUseCase = arbitrateUseCase;
-        this.queryUseCase = queryUseCase;
-        this.detailUseCase = detailUseCase;
+        this.publishService = publishService;
+        this.grabService = grabService;
+        this.confirmService = confirmService;
+        this.pickUpService = pickUpService;
+        this.deliverService = deliverService;
+        this.settleService = settleService;
+        this.refundService = refundService;
+        this.disputeService = disputeService;
+        this.arbitrateService = arbitrateService;
+        this.queryService = queryService;
+        this.detailService = detailService;
         this.actionResolver = actionResolver;
         this.views = views;
-        this.grabRequestUseCase = grabRequestUseCase;
-        this.reviewUseCase = reviewUseCase;
+        this.grabRequestService = grabRequestService;
+        this.reviewService = reviewService;
         this.objectMapper = objectMapper;
         this.grabSuccessTimer = grabTimer(meterRegistry, "success");
         this.grabSlotFullTimer = grabTimer(meterRegistry, "slot_full");
@@ -154,7 +154,7 @@ public class ErrandController {
                 req.deliveryBuildingId(),
                 req.pickupFloor(),
                 req.deliveryFloor());
-        PublishErrandService.Result result = publishUseCase.publish(cmd);
+        PublishErrandService.Result result = publishService.publish(cmd);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("errandId", result.errandId());
         data.put("status", result.status().name());
@@ -175,13 +175,13 @@ public class ErrandController {
         Set<Role> roles = CurrentUser.roles();
         Map<Long, CampusBuilding> buildingIndex = views.buildingIndex(campusId);
         if (cursor != null) {
-            var cursorPage = queryUseCase.listByCursor(campusId, status, cursor, size);
+            var cursorPage = queryService.listByCursor(campusId, status, cursor, size);
             return Result.ok(Map.of(
                     "items", cursorPage.items().stream()
                             .map(e -> views.toCard(e, viewer, roles, buildingIndex)).toList(),
                     "nextCursor", cursorPage.nextCursor() == null ? "" : cursorPage.nextCursor()));
         }
-        return Result.ok(queryUseCase.list(campusId, status, page, size).stream()
+        return Result.ok(queryService.list(campusId, status, page, size).stream()
                 .map(e -> views.toCard(e, viewer, roles, buildingIndex))
                 .toList());
     }
@@ -193,8 +193,8 @@ public class ErrandController {
                                                   @RequestParam(defaultValue = "20") int size) {
         long userId = CurrentUser.get();
         List<Errand> list = "GRABBED_BY_ME".equals(role)
-                ? queryUseCase.myGrabbed(userId, page, size)
-                : queryUseCase.myPublished(userId, page, size);
+                ? queryService.myGrabbed(userId, page, size)
+                : queryService.myPublished(userId, page, size);
         Map<Long, CampusBuilding> buildingIndex = views.buildingIndexFor(list);
         Set<Role> roles = CurrentUser.roles();
         return Result.ok(list.stream().map(e -> views.toCard(e, userId, roles, buildingIndex)).toList());
@@ -210,7 +210,7 @@ public class ErrandController {
     @GetMapping("/{errandId}")
     public Result<Map<String, Object>> detail(@PathVariable long errandId) {
         long viewer = CurrentUser.get();
-        var cachedJson = detailUseCase.detailJson(errandId);
+        var cachedJson = detailService.detailJson(errandId);
         if (cachedJson.isEmpty()) {
             return Result.fail(ErrorCode.ERRAND_NOT_FOUND);
         }
@@ -227,7 +227,7 @@ public class ErrandController {
             card.put("role", resolved.role());
             card.put("availableActions", resolved.actions());
             views.decorateLocation(card);
-            var review = reviewUseCase.reviewOf(errandId, viewer);
+            var review = reviewService.reviewOf(errandId, viewer);
             card.put("hasReviewed", review.isPresent());
             review.ifPresent(r -> card.put("myReview", ReviewController.reviewView(r)));
             return Result.ok(card);
@@ -243,7 +243,7 @@ public class ErrandController {
     @GetMapping("/{errandId}/timeline")
     public Result<List<Map<String, Object>>> timeline(@PathVariable long errandId) {
         CurrentUser.get();
-        return Result.ok(queryUseCase.statusLog(errandId).stream()
+        return Result.ok(queryService.statusLog(errandId).stream()
                 .map(c -> Map.<String, Object>of(
                         "time", c.time().toString(), "from", c.from(), "to", c.to(),
                         "round", c.round(), "operatorId", c.operatorId()))
@@ -265,7 +265,7 @@ public class ErrandController {
         long started = System.nanoTime();
         Timer timer = grabErrorTimer;
         try {
-            GrabErrandService.Result result = grabUseCase.grab(cmd);
+            GrabErrandService.Result result = grabService.grab(cmd);
             timer = switch (result.code()) {
                 case OK -> grabSuccessTimer;
                 case SLOT_FULL -> grabSlotFullTimer;
@@ -294,14 +294,14 @@ public class ErrandController {
                     .body(Result.fail(ErrorCode.INVALID_ARGUMENT, (GrabRequestService.Result) null));
         }
         int expectedRound = req == null || req.expectedRound() == null ? 0 : req.expectedRound();
-        return respondGrabRequest(grabRequestUseCase.grab(errandId, CurrentUser.get(), requestId, expectedRound));
+        return respondGrabRequest(grabRequestService.grab(errandId, CurrentUser.get(), requestId, expectedRound));
     }
 
     /** 用原 requestId 查询抢单结果：202/网络失败后的恢复入口。 */
     @GetMapping("/{errandId}/grab-requests/{requestId}")
     public ResponseEntity<Result<GrabRequestService.Result>> grabRequest(@PathVariable long errandId,
                                                                          @PathVariable String requestId) {
-        return respondGrabRequest(grabRequestUseCase.query(errandId, CurrentUser.get(), requestId));
+        return respondGrabRequest(grabRequestService.query(errandId, CurrentUser.get(), requestId));
     }
 
     private ResponseEntity<Result<GrabRequestService.Result>> respondGrabRequest(GrabRequestService.Result r) {
@@ -320,25 +320,25 @@ public class ErrandController {
 
     @PostMapping("/{errandId}/confirm")
     public Result<Void> confirm(@PathVariable long errandId) {
-        confirmUseCase.confirm(new ConfirmErrandService.Command(errandId, CurrentUser.get()));
+        confirmService.confirm(new ConfirmErrandService.Command(errandId, CurrentUser.get()));
         return Result.ok(null);
     }
 
     @PostMapping("/{errandId}/pickup")
     public Result<Void> pickup(@PathVariable long errandId) {
-        pickUpUseCase.pickUp(errandId, CurrentUser.get());
+        pickUpService.pickUp(errandId, CurrentUser.get());
         return Result.ok(null);
     }
 
     @PostMapping("/{errandId}/deliver")
     public Result<Void> deliver(@PathVariable long errandId) {
-        deliverUseCase.deliver(errandId, CurrentUser.get());
+        deliverService.deliver(errandId, CurrentUser.get());
         return Result.ok(null);
     }
 
     @PostMapping("/{errandId}/settle")
     public Result<Map<String, Object>> settle(@PathVariable long errandId) {
-        var r = settleUseCase.settle(errandId, CurrentUser.get());
+        var r = settleService.settle(errandId, CurrentUser.get());
         if (r == SettleErrandService.Result.CONFLICT) {
             return Result.fail(ErrorCode.SETTLE_CONFLICT, Map.of("result", r.name()));
         }
@@ -347,7 +347,7 @@ public class ErrandController {
 
     @PostMapping("/{errandId}/cancel")
     public Result<Map<String, Object>> cancel(@PathVariable long errandId) {
-        var r = refundUseCase.cancelAndRefund(errandId, CurrentUser.get());
+        var r = refundService.cancelAndRefund(errandId, CurrentUser.get());
         if (r == RefundErrandService.Result.CONFLICT) {
             return Result.fail(ErrorCode.REFUND_CONFLICT, Map.of("result", r.name()));
         }
@@ -356,7 +356,7 @@ public class ErrandController {
 
     @PostMapping("/{errandId}/dispute")
     public Result<Void> dispute(@PathVariable long errandId) {
-        disputeUseCase.raise(errandId, CurrentUser.get());
+        disputeService.raise(errandId, CurrentUser.get());
         return Result.ok(null);
     }
 
@@ -367,7 +367,7 @@ public class ErrandController {
                                                  @RequestBody ArbitrateRequest req) {
         // 资金裁决方向必须严格解析：非法/缺失 favor 直接拒绝，绝不默认判给任一方。
         var favor = ArbitrationFavor.fromWire(req == null ? null : req.favor());
-        var r = arbitrateUseCase.arbitrate(errandId, favor, CurrentUser.get());
+        var r = arbitrateService.arbitrate(errandId, favor, CurrentUser.get());
         if (r == ArbitrateErrandService.Result.CONFLICT) {
             return Result.fail(ErrorCode.SETTLE_CONFLICT, Map.of("result", r.name()));
         }

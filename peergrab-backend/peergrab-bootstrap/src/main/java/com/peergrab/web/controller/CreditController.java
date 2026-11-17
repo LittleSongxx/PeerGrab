@@ -20,16 +20,16 @@ import java.util.Map;
 @RequestMapping("/api/credit")
 public class CreditController {
 
-    private final CreditQueryService queryUseCase;
+    private final CreditQueryService queryService;
 
-    public CreditController(CreditQueryService queryUseCase) {
-        this.queryUseCase = queryUseCase;
+    public CreditController(CreditQueryService queryService) {
+        this.queryService = queryService;
     }
 
     @GetMapping("/self")
     public Result<Map<String, Object>> self() {
         long userId = CurrentUser.get();
-        List<Map<String, Object>> events = queryUseCase.myEvents(userId).stream()
+        List<Map<String, Object>> events = queryService.myEvents(userId).stream()
                 .map(e -> Map.<String, Object>of(
                         "type", e.type().name(),
                         "description", e.type().description(),
@@ -38,7 +38,7 @@ public class CreditController {
                         "time", e.createdAt().toString()))
                 .toList();
         return Result.ok(Map.of(
-                "score", queryUseCase.myScore(userId),
+                "score", queryService.myScore(userId),
                 "windowDays", com.peergrab.core.model.credit.CreditEventType.WINDOW_DAYS,
                 "events", events));
     }
@@ -47,7 +47,7 @@ public class CreditController {
     public Result<List<Map<String, Object>>> ranking(@RequestParam(defaultValue = "1") long campusId,
                                                      @RequestParam(defaultValue = "20") int limit) {
         CurrentUser.get();
-        return Result.ok(queryUseCase.ranking(campusId, limit).stream()
+        return Result.ok(queryService.ranking(campusId, limit).stream()
                 .map(e -> Map.<String, Object>of(
                         "userId", String.valueOf(e.userId()),
                         "score", e.score()))

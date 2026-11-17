@@ -34,12 +34,12 @@ class CreditIT {
     static final long PUB = 1001L;
     static final long RUNNER = 2001L;
 
-    @Autowired PublishErrandService publishUseCase;
-    @Autowired GrabErrandService grabUseCase;
-    @Autowired ConfirmErrandService confirmUseCase;
-    @Autowired PickUpErrandService pickUpUseCase;
-    @Autowired DeliverErrandService deliverUseCase;
-    @Autowired SettleErrandService settleUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
+    @Autowired ConfirmErrandService confirmService;
+    @Autowired PickUpErrandService pickUpService;
+    @Autowired DeliverErrandService deliverService;
+    @Autowired SettleErrandService settleService;
     @Autowired CreditRepository creditRepository;
     @Autowired JdbcTemplate jdbc;
 
@@ -65,13 +65,13 @@ class CreditIT {
     }
 
     private long publishAndDeliver(String tag) {
-        var pub = publishUseCase.publish(new PublishErrandService.Command(
+        var pub = publishService.publish(new PublishErrandService.Command(
                 1L, PUB, ErrandType.DELIVERY, "credit_" + tag + "_" + UUID.randomUUID().toString().substring(0, 6), 1000L, 1));
         long id = pub.errandId();
-        grabUseCase.grab(new GrabErrandService.Command(id, RUNNER, UUID.randomUUID().toString()));
-        confirmUseCase.confirm(new ConfirmErrandService.Command(id, RUNNER));
-        pickUpUseCase.pickUp(id, RUNNER);
-        deliverUseCase.deliver(id, RUNNER);
+        grabService.grab(new GrabErrandService.Command(id, RUNNER, UUID.randomUUID().toString()));
+        confirmService.confirm(new ConfirmErrandService.Command(id, RUNNER));
+        pickUpService.pickUp(id, RUNNER);
+        deliverService.deliver(id, RUNNER);
         return id;
     }
 
@@ -83,7 +83,7 @@ class CreditIT {
         int before = creditRepository.scoreOf(RUNNER);
         assertEquals(60, before, "初始分应为 60");
 
-        var r = settleUseCase.settle(id, PUB);
+        var r = settleService.settle(id, PUB);
         assertEquals(SettleErrandService.Result.SETTLED, r);
 
         // 结算返回即分数已变：同事务提交，不存在"钱到账分没变"的窗口
@@ -96,8 +96,8 @@ class CreditIT {
     @DisplayName("重复结算不重复计分（biz_no 幂等）")
     void settle_idempotent_credit() {
         long id = publishAndDeliver("幂等");
-        settleUseCase.settle(id, PUB);
-        settleUseCase.settle(id, PUB); // 第二次：ALREADY_SETTLED
+        settleService.settle(id, PUB);
+        settleService.settle(id, PUB); // 第二次：ALREADY_SETTLED
 
         assertEquals(62, creditRepository.scoreOf(RUNNER), "重复结算不应重复计分");
         assertEquals(1, creditRepository.recentEvents(RUNNER, 30, 10).size());
@@ -110,12 +110,12 @@ class CreditIT {
         // 把跑腿分数打到门槛以下
         jdbc.update("INSERT INTO credit_score (user_id, score, version) VALUES (?, 30, 1)", RUNNER);
 
-        var pub = publishUseCase.publish(new PublishErrandService.Command(
+        var pub = publishService.publish(new PublishErrandService.Command(
                 1L, PUB, ErrandType.DELIVERY,
                 "credit_拦截_" + UUID.randomUUID().toString().substring(0, 6), 1000L, 1));
 
         // 客户端就算传高分（旧接口兼容参数）也没用——后端读自己的 credit_score
-        var r = grabUseCase.grab(new GrabErrandService.Command(pub.errandId(), RUNNER,
+        var r = grabService.grab(new GrabErrandService.Command(pub.errandId(), RUNNER,
                 UUID.randomUUID().toString(), 100));
         assertEquals(com.peergrab.shared.ErrorCode.CREDIT_TOO_LOW, r.code(),
                 "低信用应被拦截，且客户端传的 100 分不生效");

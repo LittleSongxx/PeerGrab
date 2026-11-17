@@ -18,12 +18,12 @@ public class CreditCalibrationJob {
 
     private static final Logger log = LoggerFactory.getLogger(CreditCalibrationJob.class);
 
-    private final CreditCalibrationService useCase;
+    private final CreditCalibrationService service;
     private final int batchSize;
 
-    public CreditCalibrationJob(CreditCalibrationService useCase,
+    public CreditCalibrationJob(CreditCalibrationService service,
                                 @Value("${peergrab.credit.calibration-batch-size:1000}") int batchSize) {
-        this.useCase = useCase;
+        this.service = service;
         this.batchSize = batchSize;
     }
 
@@ -33,7 +33,7 @@ public class CreditCalibrationJob {
         int changed;
         int batches = 0;
         do {
-            changed = useCase.calibrate(CreditEventType.WINDOW_DAYS, batchSize);
+            changed = service.calibrate(CreditEventType.WINDOW_DAYS, batchSize);
             total += changed;
             batches++;
         } while (changed == batchSize && batches < 1000);

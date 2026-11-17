@@ -40,17 +40,17 @@ public class ApproveWithdrawService {
 
     private final PaymentRepository payments;
     private final WalletRepository wallets;
-    private final PayoutGateway payoutPort;
+    private final PayoutGateway payoutGateway;
     private final SnowflakeIdGenerator idGenerator;
     private final TransactionOperations transaction;
 
     @Autowired
     public ApproveWithdrawService(PaymentRepository payments, WalletRepository wallets,
-                                  PayoutGateway payoutPort, SnowflakeIdGenerator idGenerator,
+                                  PayoutGateway payoutGateway, SnowflakeIdGenerator idGenerator,
                                   TransactionOperations transaction) {
         this.payments = payments;
         this.wallets = wallets;
-        this.payoutPort = payoutPort;
+        this.payoutGateway = payoutGateway;
         this.idGenerator = idGenerator;
         this.transaction = transaction;
     }
@@ -78,7 +78,7 @@ public class ApproveWithdrawService {
         WalletAccount platform = PaymentWallets.requirePlatform(wallets);
 
         // Mock 出款：同步成功。真实渠道改为异步回调 + outbox 补偿。
-        PayoutGateway.PayoutResult payout = payoutPort.payout(
+        PayoutGateway.PayoutResult payout = payoutGateway.payout(
                 new PayoutGateway.PayoutCommand(withdrawId, request.userId(), request.amount()));
         if (!payout.success()) {
             throw new BizException(ErrorCode.PAYMENT_FAILED, payout.failureReason());

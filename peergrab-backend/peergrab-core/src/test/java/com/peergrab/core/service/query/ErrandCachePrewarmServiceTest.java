@@ -59,11 +59,11 @@ class ErrandCachePrewarmServiceTest {
         ErrandRepository repository = mock(ErrandRepository.class);
         ErrandCache cache = mock(ErrandCache.class);
         when(cache.isEnabled()).thenReturn(true);
-        var useCase = new ErrandCachePrewarmService(repository, cache);
+        var service = new ErrandCachePrewarmService(repository, cache);
 
         assertThrows(BizException.class,
-                () -> useCase.prewarm(java.util.Collections.nCopies(1001, 1L)));
-        assertThrows(BizException.class, () -> useCase.prewarm(List.of(0L)));
+                () -> service.prewarm(java.util.Collections.nCopies(1001, 1L)));
+        assertThrows(BizException.class, () -> service.prewarm(List.of(0L)));
         verifyNoInteractions(repository, cache);
     }
 

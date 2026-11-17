@@ -27,12 +27,12 @@ import java.util.Map;
 @RestController
 public class ReviewController {
 
-    private final SubmitReviewService submitUseCase;
-    private final ReviewsQueryService queryUseCase;
+    private final SubmitReviewService submitService;
+    private final ReviewsQueryService queryService;
 
-    public ReviewController(SubmitReviewService submitUseCase, ReviewsQueryService queryUseCase) {
-        this.submitUseCase = submitUseCase;
-        this.queryUseCase = queryUseCase;
+    public ReviewController(SubmitReviewService submitService, ReviewsQueryService queryService) {
+        this.submitService = submitService;
+        this.queryService = queryService;
     }
 
     public record ReviewRequest(Integer rating, String content, List<String> tags) {
@@ -45,7 +45,7 @@ public class ReviewController {
         if (req == null || req.rating() == null) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "评分不能为空");
         }
-        SubmitReviewService.Result result = submitUseCase.submit(
+        SubmitReviewService.Result result = submitService.submit(
                 new SubmitReviewService.Command(errandId, reviewerId, req.rating(),
                         req.content(), req.tags()));
         Map<String, Object> data = new LinkedHashMap<>();
@@ -60,7 +60,7 @@ public class ReviewController {
     @GetMapping("/api/errands/{errandId}/reviews")
     public Result<List<Map<String, Object>>> ofErrand(@PathVariable long errandId) {
         CurrentUser.get();
-        return Result.ok(queryUseCase.reviewsOfErrand(errandId).stream()
+        return Result.ok(queryService.reviewsOfErrand(errandId).stream()
                 .map(ReviewController::reviewView)
                 .toList());
     }
@@ -70,7 +70,7 @@ public class ReviewController {
                                                     @RequestParam(defaultValue = "0") int page,
                                                     @RequestParam(defaultValue = "20") int size) {
         CurrentUser.get();
-        ReviewsQueryService.UserReviews reviews = queryUseCase.reviewsOfUser(userId, page, size);
+        ReviewsQueryService.UserReviews reviews = queryService.reviewsOfUser(userId, page, size);
         return Result.ok(reviews.reviews().stream()
                 .map(ReviewController::reviewView)
                 .toList());

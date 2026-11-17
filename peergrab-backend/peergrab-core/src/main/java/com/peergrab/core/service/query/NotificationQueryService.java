@@ -12,20 +12,20 @@ import java.util.List;
 @Service
 public class NotificationQueryService {
 
-    private final NotificationQueryRepository queryPort;
+    private final NotificationQueryRepository queryRepository;
     private final NotificationRepository repository;
 
-    public NotificationQueryService(NotificationQueryRepository queryPort, NotificationRepository repository) {
-        this.queryPort = queryPort;
+    public NotificationQueryService(NotificationQueryRepository queryRepository, NotificationRepository repository) {
+        this.queryRepository = queryRepository;
         this.repository = repository;
     }
 
     public List<NotificationView> list(long userId, int page, int size) {
-        return queryPort.list(userId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
+        return queryRepository.list(userId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
     }
 
     public int unread(long userId) {
-        return queryPort.unreadCount(userId);
+        return queryRepository.unreadCount(userId);
     }
 
     public void markRead(long userId, long notificationId) {

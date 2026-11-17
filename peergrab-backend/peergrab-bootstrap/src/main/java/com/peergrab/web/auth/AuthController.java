@@ -30,18 +30,18 @@ import java.util.Set;
 public class AuthController {
 
     private final AuthSessionService sessions;
-    private final LoginService loginUseCase;
-    private final RegisterService registerUseCase;
+    private final LoginService loginService;
+    private final RegisterService registerService;
     private final LoginAttemptGuard loginAttemptGuard;
 
     @Autowired
     public AuthController(AuthSessionService sessions,
-                          LoginService loginUseCase,
-                          RegisterService registerUseCase,
+                          LoginService loginService,
+                          RegisterService registerService,
                           LoginAttemptGuard loginAttemptGuard) {
         this.sessions = sessions;
-        this.loginUseCase = loginUseCase;
-        this.registerUseCase = registerUseCase;
+        this.loginService = loginService;
+        this.registerService = registerService;
         this.loginAttemptGuard = loginAttemptGuard;
     }
 
@@ -71,7 +71,7 @@ public class AuthController {
         }
         LoginService.Authenticated authenticated;
         try {
-            authenticated = loginUseCase.authenticate(new LoginService.Command(
+            authenticated = loginService.authenticate(new LoginService.Command(
                     req == null ? null : req.username(),
                     req == null ? null : req.userId(),
                     req == null ? null : req.password()));
@@ -85,7 +85,7 @@ public class AuthController {
 
     @PostMapping("/register")
     public Result<Map<String, Object>> register(@RequestBody RegisterRequest req) {
-        UserProfile profile = registerUseCase.register(new RegisterService.Command(
+        UserProfile profile = registerService.register(new RegisterService.Command(
                 req == null ? null : req.username(),
                 req == null ? null : req.password(),
                 req == null ? null : req.nickname(),

@@ -58,7 +58,7 @@ public class ArbitrateSettleStep {
     private final WalletRepository walletRepository;
     private final SnowflakeIdGenerator idGenerator;
     private final CreditRepository creditRepository;
-    private final FundEventOutboxWriter fundEventPort;
+    private final FundEventOutboxWriter fundEventOutbox;
     private final DisputeRepository disputeRepository;
     private final double commissionRate;
 
@@ -67,14 +67,14 @@ public class ArbitrateSettleStep {
                                WalletRepository walletRepository,
                                SnowflakeIdGenerator idGenerator,
                                CreditRepository creditRepository,
-                               FundEventOutboxWriter fundEventPort,
+                               FundEventOutboxWriter fundEventOutbox,
                                DisputeRepository disputeRepository,
                                @Value("${peergrab.settle.commission-rate:0.05}") double commissionRate) {
         this.errandRepository = errandRepository;
         this.walletRepository = walletRepository;
         this.idGenerator = idGenerator;
         this.creditRepository = creditRepository;
-        this.fundEventPort = fundEventPort;
+        this.fundEventOutbox = fundEventOutbox;
         this.disputeRepository = disputeRepository;
         this.commissionRate = CommissionCalculator.requireValidRate(commissionRate);
     }
@@ -87,9 +87,9 @@ public class ArbitrateSettleStep {
                                WalletRepository walletRepository,
                                SnowflakeIdGenerator idGenerator,
                                CreditRepository creditRepository,
-                               FundEventOutboxWriter fundEventPort,
+                               FundEventOutboxWriter fundEventOutbox,
                                double commissionRate) {
-        this(errandRepository, walletRepository, idGenerator, creditRepository, fundEventPort,
+        this(errandRepository, walletRepository, idGenerator, creditRepository, fundEventOutbox,
                 null, commissionRate);
     }
 
@@ -141,7 +141,7 @@ public class ArbitrateSettleStep {
                 idGenerator.nextId(), CreditEvent.settleBizNo(errandId), errand.grabberId(),
                 CreditEventType.SETTLE, CreditEventType.SETTLE.delta(), "ERRAND", errandId,
                 Instant.now()));
-        fundEventPort.append(new FundEventOutboxWriter.FundEvent(
+        fundEventOutbox.append(new FundEventOutboxWriter.FundEvent(
                 bizNo, "ARBITRATED", errandId, errand.publisherId(), errand.grabberId(),
                 runnerAmount.cents(), commissionCents));
         return true;
@@ -228,7 +228,7 @@ public class ArbitrateSettleStep {
                     + "errandId=" + errandId + " inserted=" + inserted + " resolved=" + resolved);
         }
 
-        fundEventPort.append(new FundEventOutboxWriter.FundEvent(
+        fundEventOutbox.append(new FundEventOutboxWriter.FundEvent(
                 bizNo, "ARBITRATED_SPLIT", errandId, errand.publisherId(), errand.grabberId(),
                 split.runnerNetCents(), split.commissionCents()));
         return true;

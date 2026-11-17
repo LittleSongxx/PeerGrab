@@ -36,7 +36,7 @@ public class TimeoutTransferStep {
     private final ErrandRepository errandRepository;
     private final LocalMessageRepository localMessageRepository;
     private final SnowflakeIdGenerator idGenerator;
-    private final RunnerQuotaRepository runnerQuotaPort;
+    private final RunnerQuotaRepository runnerQuotaRepository;
     private final CreditRepository creditRepository;
     private final NotificationRepository notificationRepository;
     private final GrabRecordRepository grabRecordRepository;
@@ -46,7 +46,7 @@ public class TimeoutTransferStep {
     public TimeoutTransferStep(ErrandRepository errandRepository,
                                LocalMessageRepository localMessageRepository,
                                SnowflakeIdGenerator idGenerator,
-                               RunnerQuotaRepository runnerQuotaPort,
+                               RunnerQuotaRepository runnerQuotaRepository,
                                CreditRepository creditRepository,
                                NotificationRepository notificationRepository,
                                GrabRecordRepository grabRecordRepository,
@@ -55,7 +55,7 @@ public class TimeoutTransferStep {
         this.errandRepository = errandRepository;
         this.localMessageRepository = localMessageRepository;
         this.idGenerator = idGenerator;
-        this.runnerQuotaPort = runnerQuotaPort;
+        this.runnerQuotaRepository = runnerQuotaRepository;
         this.creditRepository = creditRepository;
         this.notificationRepository = notificationRepository;
         this.grabRecordRepository = grabRecordRepository;
@@ -86,7 +86,7 @@ public class TimeoutTransferStep {
      */
     @Transactional(rollbackFor = Exception.class)
     public StepResult transfer(Errand errand, long nextRunnerId) {
-        if (!runnerQuotaPort.lockAndHasCapacity(nextRunnerId, maxOngoing)) {
+        if (!runnerQuotaRepository.lockAndHasCapacity(nextRunnerId, maxOngoing)) {
             return StepResult.capacityRejected();
         }
         int affected = errandRepository.casTransferToNext(

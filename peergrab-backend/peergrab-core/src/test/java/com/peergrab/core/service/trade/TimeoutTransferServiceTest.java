@@ -33,7 +33,7 @@ class TimeoutTransferServiceTest {
                 .thenReturn(new TimeoutTransferStep.StepResult(true, null));
 
         assertEquals(TimeoutTransferService.Outcome.TRANSFERRED,
-                fixture.useCase.handleTimeout(10001L, 0));
+                fixture.service.handleTimeout(10001L, 0));
         verify(fixture.step, never()).transfer(fixture.errand, 2002L);
         verify(fixture.step).transfer(fixture.errand, 2003L);
         verify(fixture.queue).acknowledge(10001L, first);
@@ -47,7 +47,7 @@ class TimeoutTransferServiceTest {
         when(fixture.errands.confirmTimeoutDue(10001L, 0)).thenReturn(false);
 
         assertEquals(TimeoutTransferService.Outcome.SKIPPED,
-                fixture.useCase.handleTimeout(10001L, 0));
+                fixture.service.handleTimeout(10001L, 0));
         verifyNoInteractions(fixture.queue);
     }
 
@@ -62,7 +62,7 @@ class TimeoutTransferServiceTest {
                 .thenReturn(TimeoutTransferStep.StepResult.skipped());
 
         assertEquals(TimeoutTransferService.Outcome.SKIPPED,
-                fixture.useCase.handleTimeout(10001L, 0));
+                fixture.service.handleTimeout(10001L, 0));
         verify(fixture.queue).release(10001L, candidate);
     }
 
@@ -73,7 +73,7 @@ class TimeoutTransferServiceTest {
         when(fixture.queue.size(10001L)).thenReturn(1L);
 
         assertEquals(TimeoutTransferService.Outcome.SKIPPED,
-                fixture.useCase.handleTimeout(10001L, 0));
+                fixture.service.handleTimeout(10001L, 0));
         verify(fixture.step, never()).revert(any());
     }
 
@@ -91,7 +91,7 @@ class TimeoutTransferServiceTest {
                 .thenReturn(new TimeoutTransferStep.StepResult(true, null));
 
         assertEquals(TimeoutTransferService.Outcome.TRANSFERRED,
-                fixture.useCase.handleTimeout(10001L, 0));
+                fixture.service.handleTimeout(10001L, 0));
         verify(fixture.queue).acknowledge(10001L, first);
         verify(fixture.queue).acknowledge(10001L, second);
     }
@@ -104,7 +104,7 @@ class TimeoutTransferServiceTest {
                 .thenReturn(new TimeoutTransferStep.StepResult(true, null));
 
         assertEquals(TimeoutTransferService.Outcome.REVERTED,
-                fixture.useCase.handleTimeout(10001L, 0));
+                fixture.service.handleTimeout(10001L, 0));
         verify(fixture.slot).invalidate(10001L);
         verify(fixture.queue).clear(10001L);
         verify(fixture.slot, never()).rollback(anyLong(), anyLong(), anyString());
@@ -117,7 +117,7 @@ class TimeoutTransferServiceTest {
                 "timeout:10001:0", "{}", Instant.now().plusSeconds(300));
         when(fixture.step.enqueueTimeout(10001L, 0, 2L)).thenReturn(send);
 
-        fixture.useCase.scheduleFirstTimeout(10001L, 0, 2L);
+        fixture.service.scheduleFirstTimeout(10001L, 0, 2L);
 
         var order = inOrder(fixture.step, fixture.dispatcher);
         order.verify(fixture.step).enqueueTimeout(10001L, 0, 2L);
@@ -134,7 +134,7 @@ class TimeoutTransferServiceTest {
                 .thenReturn(new TimeoutTransferStep.StepResult(true, null));
 
         assertEquals(TimeoutTransferService.Outcome.REVERTED,
-                fixture.useCase.handleTimeout(10001L, 0));
+                fixture.service.handleTimeout(10001L, 0));
         verify(fixture.queue).acknowledge(10001L, candidate);
         verify(fixture.step, never()).transfer(any(), anyLong());
     }
@@ -151,12 +151,12 @@ class TimeoutTransferServiceTest {
         final CreditRepository credit = mock(CreditRepository.class);
         final CacheEvictSupport cache = mock(CacheEvictSupport.class);
         final ErrandQueryRepository queries = mock(ErrandQueryRepository.class);
-        final TimeoutTransferService useCase;
+        final TimeoutTransferService service;
 
         Fixture() {
             when(errands.findById(10001L)).thenReturn(Optional.of(errand));
             when(errands.confirmTimeoutDue(10001L, 0)).thenReturn(true);
-            useCase = new TimeoutTransferService(errands, queue, slot,
+            service = new TimeoutTransferService(errands, queue, slot,
                     dispatcher, step,
                     cache, credit, queries,
                     40, 5, 5);

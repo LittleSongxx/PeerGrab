@@ -30,14 +30,14 @@ import java.util.Map;
 @RequestMapping("/api/admin/student-verifications")
 public class AdminUserController {
 
-    private final StudentVerificationService useCase;
+    private final StudentVerificationService service;
     private final ActorRolePolicy rolePolicy;
     private final UserQueryService userDirectory;
     private final AdminAuditService audit;
 
-    public AdminUserController(StudentVerificationService useCase, ActorRolePolicy rolePolicy,
+    public AdminUserController(StudentVerificationService service, ActorRolePolicy rolePolicy,
                                UserQueryService userDirectory, AdminAuditService audit) {
-        this.useCase = useCase;
+        this.service = service;
         this.rolePolicy = rolePolicy;
         this.userDirectory = userDirectory;
         this.audit = audit;
@@ -55,7 +55,7 @@ public class AdminUserController {
                                             @RequestParam(value = "page", defaultValue = "0") int page,
                                             @RequestParam(value = "size", defaultValue = "20") int size) {
         rolePolicy.requireAdmin(CurrentUser.get());
-        List<StudentVerification> items = useCase.listByStatus(status, page, size);
+        List<StudentVerification> items = service.listByStatus(status, page, size);
         List<Map<String, Object>> views = new java.util.ArrayList<>();
         for (StudentVerification item : items) {
             Map<String, Object> view = new LinkedHashMap<>(toView(item));
@@ -82,7 +82,7 @@ public class AdminUserController {
         if (req == null || req.decision() == null || req.decision().isBlank()) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "decision 必填（APPROVE/REJECT）");
         }
-        StudentVerification updated = useCase.review(reviewer, id, req.decision(), req.reason());
+        StudentVerification updated = service.review(reviewer, id, req.decision(), req.reason());
         auditRecord(reviewer, updated, req.reason());
         return Result.ok(toView(updated));
     }
@@ -92,7 +92,7 @@ public class AdminUserController {
                                                @RequestBody(required = false) ReviewRequest req) {
         long reviewer = CurrentUser.get();
         rolePolicy.requireAdmin(reviewer);
-        StudentVerification updated = useCase.review(reviewer, id, "APPROVE",
+        StudentVerification updated = service.review(reviewer, id, "APPROVE",
                 req == null ? null : req.comment());
         auditRecord(reviewer, updated, req == null ? null : req.comment());
         return Result.ok(toView(updated));
@@ -103,7 +103,7 @@ public class AdminUserController {
                                               @RequestBody(required = false) ReviewRequest req) {
         long reviewer = CurrentUser.get();
         rolePolicy.requireAdmin(reviewer);
-        StudentVerification updated = useCase.review(reviewer, id, "REJECT",
+        StudentVerification updated = service.review(reviewer, id, "REJECT",
                 req == null ? null : req.comment());
         auditRecord(reviewer, updated, req == null ? null : req.comment());
         return Result.ok(toView(updated));

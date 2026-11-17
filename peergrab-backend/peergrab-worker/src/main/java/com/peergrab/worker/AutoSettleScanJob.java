@@ -39,7 +39,7 @@ public class AutoSettleScanJob {
     private static final int RETRY_LIMIT = 50;
 
     private final ErrandRepository errandRepository;
-    private final SettleErrandService settleUseCase;
+    private final SettleErrandService settleService;
     private final ScanRetryQueue retryQueue;
     private final int batchLimit;
     private final int maxBatches;
@@ -61,26 +61,26 @@ public class AutoSettleScanJob {
 
     @Autowired
     public AutoSettleScanJob(ErrandRepository errandRepository,
-                             SettleErrandService settleUseCase,
+                             SettleErrandService settleService,
                              ScanRetryQueue retryQueue,
                              MeterRegistry registry,
                              @Value("${peergrab.settle.scan-batch-size:100}") int batchSize,
                              @Value("${peergrab.settle.scan-max-batches:5}") int maxBatches,
                              @Value("${peergrab.settle.scan-max-run-ms:30000}") long maxRunMs) {
-        this(errandRepository, settleUseCase, retryQueue, registry,
+        this(errandRepository, settleService, retryQueue, registry,
                 batchSize, maxBatches, maxRunMs, System::nanoTime);
     }
 
     /** Lightweight constructor retained for unit tests and non-Spring callers. */
     AutoSettleScanJob(ErrandRepository errandRepository,
-                      SettleErrandService settleUseCase,
+                      SettleErrandService settleService,
                       ScanRetryQueue retryQueue) {
-        this(errandRepository, settleUseCase, retryQueue, new SimpleMeterRegistry(),
+        this(errandRepository, settleService, retryQueue, new SimpleMeterRegistry(),
                 200, 5, 30_000, System::nanoTime);
     }
 
     AutoSettleScanJob(ErrandRepository errandRepository,
-                      SettleErrandService settleUseCase,
+                      SettleErrandService settleService,
                       ScanRetryQueue retryQueue,
                       MeterRegistry registry,
                       int batchSize,
@@ -91,7 +91,7 @@ public class AutoSettleScanJob {
             throw new IllegalArgumentException("auto-settle scan limits must be positive");
         }
         this.errandRepository = errandRepository;
-        this.settleUseCase = settleUseCase;
+        this.settleService = settleService;
         this.retryQueue = retryQueue;
         this.batchLimit = batchSize;
         this.maxBatches = maxBatches;
@@ -179,7 +179,7 @@ public class AutoSettleScanJob {
                     batchAttemptCounter.increment();
                     long batchStarted = nanoTime.getAsLong();
                     try {
-                        SettleErrandService.BatchResult result = settleUseCase.settleAutoBatch(candidates);
+                        SettleErrandService.BatchResult result = settleService.settleAutoBatch(candidates);
                         batchSettledCounter.increment(result.settled());
                         batchSkippedCounter.increment(result.skipped());
                         batchSettleTimer.record(nanoTime.getAsLong() - batchStarted, TimeUnit.NANOSECONDS);
@@ -246,7 +246,7 @@ public class AutoSettleScanJob {
         long settleStarted = nanoTime.getAsLong();
         try {
             SettleErrandService.Result result =
-                    settleUseCase.settle(errand.id(), Errand.SYSTEM_OPERATOR);
+                    settleService.settle(errand.id(), Errand.SYSTEM_OPERATOR);
             if (result == SettleErrandService.Result.CONFLICT) {
                 // escrow/errand 状态不一致不是幂等成功：登记重试并暴露失败，避免资金永久滞留且无人知晓。
                 IllegalStateException conflict =
@@ -294,7 +294,7 @@ public class AutoSettleScanJob {
                     continue;
                 }
                 SettleErrandService.Result result =
-                        settleUseCase.settle(item.errandId(), Errand.SYSTEM_OPERATOR);
+                        settleService.settle(item.errandId(), Errand.SYSTEM_OPERATOR);
                 if (result == SettleErrandService.Result.CONFLICT) {
                     retryQueue.reschedule(ScanRetryQueue.Type.AUTO_SETTLE, item,
                             new IllegalStateException("auto settle conflict errandId=" + item.errandId()));

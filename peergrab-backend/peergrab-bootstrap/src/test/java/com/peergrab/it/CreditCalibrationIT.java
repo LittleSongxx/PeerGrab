@@ -31,7 +31,7 @@ class CreditCalibrationIT {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired CreditRepository creditRepository;
-    @Autowired CreditCalibrationService calibrationUseCase;
+    @Autowired CreditCalibrationService calibrationService;
 
     @BeforeAll
     static void requireMiddleware() {
@@ -55,7 +55,7 @@ class CreditCalibrationIT {
                 """, USER, USER);
         jdbc.update("INSERT INTO credit_score (user_id, score, version) VALUES (?, 57, 1)", USER);
 
-        int changed = calibrationUseCase.calibrate(CreditEventType.WINDOW_DAYS, 100);
+        int changed = calibrationService.calibrate(CreditEventType.WINDOW_DAYS, 100);
 
         assertEquals(1, changed, "应修正一条快照");
         assertEquals(62, creditRepository.scoreOf(USER), "校准后只保留 30 天窗口内的 +2");
@@ -104,7 +104,7 @@ class CreditCalibrationIT {
                 CreditEventType.GRAB_TIMEOUT_REVERT, -5, "ERRAND", 200L, Instant.now()));
 
         assertEquals(95, creditRepository.scoreOf(USER));
-        assertEquals(0, calibrationUseCase.calibrate(CreditEventType.WINDOW_DAYS, 100));
+        assertEquals(0, calibrationService.calibrate(CreditEventType.WINDOW_DAYS, 100));
         assertEquals(95, creditRepository.scoreOf(USER));
     }
 }

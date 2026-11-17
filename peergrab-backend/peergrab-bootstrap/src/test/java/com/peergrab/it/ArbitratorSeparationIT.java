@@ -28,9 +28,9 @@ class ArbitratorSeparationIT {
     private static final long RUNNER = 2001L;
     private static final long BASE = 960_000_000_000L;
 
-    @Autowired PublishErrandService publishUseCase;
-    @Autowired GrabErrandService grabUseCase;
-    @Autowired ArbitrateErrandService arbitrateUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
+    @Autowired ArbitrateErrandService arbitrateService;
     @Autowired JdbcTemplate jdbc;
 
     @BeforeAll
@@ -55,7 +55,7 @@ class ArbitratorSeparationIT {
     @Test
     @DisplayName("仲裁员不能发布任务")
     void arbitratorCannotPublish() {
-        BizException ex = assertThrows(BizException.class, () -> publishUseCase.publish(
+        BizException ex = assertThrows(BizException.class, () -> publishService.publish(
                 new PublishErrandService.Command(1L, ARBITRATOR, ErrandType.DELIVERY,
                         "arbitrator_publish", 1000L, 1, UUID.randomUUID().toString())));
         assertEquals(ErrorCode.ROLE_NOT_ALLOWED, ex.code());
@@ -64,9 +64,9 @@ class ArbitratorSeparationIT {
     @Test
     @DisplayName("仲裁员不能抢单")
     void arbitratorCannotGrab() {
-        var pub = publishUseCase.publish(new PublishErrandService.Command(
+        var pub = publishService.publish(new PublishErrandService.Command(
                 1L, PUBLISHER, ErrandType.DELIVERY, "arbitrator_grab", 1000L, 1));
-        var result = grabUseCase.grab(new GrabErrandService.Command(
+        var result = grabService.grab(new GrabErrandService.Command(
                 pub.errandId(), ARBITRATOR, UUID.randomUUID().toString()));
         assertFalse(result.grabbed());
         assertEquals(ErrorCode.ROLE_NOT_ALLOWED, result.code());
@@ -87,7 +87,7 @@ class ArbitratorSeparationIT {
                 """, BASE + 8, errandId, PUBLISHER);
 
         BizException ex = assertThrows(BizException.class, () ->
-                arbitrateUseCase.arbitrate(errandId, ArbitrationFavor.RUNNER, ARBITRATOR));
+                arbitrateService.arbitrate(errandId, ArbitrationFavor.RUNNER, ARBITRATOR));
         assertEquals(ErrorCode.ROLE_NOT_ALLOWED, ex.code());
     }
 }

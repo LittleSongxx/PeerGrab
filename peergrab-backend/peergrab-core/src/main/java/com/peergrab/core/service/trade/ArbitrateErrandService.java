@@ -44,9 +44,9 @@ public class ArbitrateErrandService {
 
     private final ErrandRepository errandRepository;
     private final WalletRepository walletRepository;
-    private final RefundErrandService refundUseCase;
+    private final RefundErrandService refundService;
     private final ArbitrateSettleStep settleStep;
-    private final FundAuditRepository auditPort;
+    private final FundAuditRepository auditRepository;
     private final CacheEvictSupport cacheEvict;
     private final CreditRepository creditRepository;
     private final RealtimeNotifier notifier;
@@ -57,9 +57,9 @@ public class ArbitrateErrandService {
     @Autowired
     public ArbitrateErrandService(ErrandRepository errandRepository,
                                   WalletRepository walletRepository,
-                                  RefundErrandService refundUseCase,
+                                  RefundErrandService refundService,
                                   ArbitrateSettleStep settleStep,
-                                  FundAuditRepository auditPort,
+                                  FundAuditRepository auditRepository,
                                   CacheEvictSupport cacheEvict,
                                   CreditRepository creditRepository,
                                   RealtimeNotifier notifier,
@@ -68,9 +68,9 @@ public class ArbitrateErrandService {
                                   ArbitrationRecordStep recordStep) {
         this.errandRepository = errandRepository;
         this.walletRepository = walletRepository;
-        this.refundUseCase = refundUseCase;
+        this.refundService = refundService;
         this.settleStep = settleStep;
-        this.auditPort = auditPort;
+        this.auditRepository = auditRepository;
         this.cacheEvict = cacheEvict;
         this.creditRepository = creditRepository;
         this.notifier = notifier;
@@ -85,14 +85,14 @@ public class ArbitrateErrandService {
     @Deprecated
     public ArbitrateErrandService(ErrandRepository errandRepository,
                                   WalletRepository walletRepository,
-                                  RefundErrandService refundUseCase,
+                                  RefundErrandService refundService,
                                   ArbitrateSettleStep settleStep,
-                                  FundAuditRepository auditPort,
+                                  FundAuditRepository auditRepository,
                                   CacheEvictSupport cacheEvict,
                                   CreditRepository creditRepository,
                                   RealtimeNotifier notifier,
                                   ActorRolePolicy rolePolicy) {
-        this(errandRepository, walletRepository, refundUseCase, settleStep, auditPort,
+        this(errandRepository, walletRepository, refundService, settleStep, auditRepository,
                 cacheEvict, creditRepository, notifier, rolePolicy, null, null);
     }
 
@@ -102,14 +102,14 @@ public class ArbitrateErrandService {
     @Deprecated
     public ArbitrateErrandService(ErrandRepository errandRepository,
                                   WalletRepository walletRepository,
-                                  RefundErrandService refundUseCase,
+                                  RefundErrandService refundService,
                                   ArbitrateSettleStep settleStep,
-                                  FundAuditRepository auditPort,
+                                  FundAuditRepository auditRepository,
                                   CacheEvictSupport cacheEvict,
                                   CreditRepository creditRepository,
                                   RealtimeNotifier notifier,
                                   long arbitratorId) {
-        this(errandRepository, walletRepository, refundUseCase, settleStep, auditPort,
+        this(errandRepository, walletRepository, refundService, settleStep, auditRepository,
                 cacheEvict, creditRepository, notifier, new ActorRolePolicy(arbitratorId), null, null);
     }
 
@@ -156,7 +156,7 @@ public class ArbitrateErrandService {
         }
 
         if (favor == ArbitrationFavor.PUBLISHER) {
-            var r = refundUseCase.arbitrateRefund(errandId, operatorId);
+            var r = refundService.arbitrateRefund(errandId, operatorId);
             if (r == RefundErrandService.Result.REFUNDED && errand.grabberId() != null) {
                 sideEffect("arbitrate-refund-credit-notify", () -> notifier.creditChanged(
                         errand.grabberId(), creditRepository.scoreOf(errand.grabberId()),
@@ -187,7 +187,7 @@ public class ArbitrateErrandService {
 
         if (committed) {
             // 资金已提交：审计优先且逐项兜底，避免推送失败导致"已裁决却返回 500、审计缺失"。
-            sideEffect("arbitrate-audit", () -> auditPort.record(bizNo, "ARBITRATE", errandId, operatorId,
+            sideEffect("arbitrate-audit", () -> auditRepository.record(bizNo, "ARBITRATE", errandId, operatorId,
                     String.format("{\"favor\":\"RUNNER\",\"amount\":%d}", escrow.amount().cents()),
                     true, null));
             sideEffect("arbitrate-cache-evict", () -> cacheEvict.evictAfterCommit(errandId));
@@ -299,7 +299,7 @@ public class ArbitrateErrandService {
             return Result.CONFLICT;
         }
         String bizNo = ArbitrationRecord.splitBizNo(errand.id());
-        sideEffect("arbitrate-split-audit", () -> auditPort.record(bizNo, "ARBITRATE_SPLIT",
+        sideEffect("arbitrate-split-audit", () -> auditRepository.record(bizNo, "ARBITRATE_SPLIT",
                 errand.id(), operatorId,
                 String.format("{\"disputeId\":%d,\"favor\":\"SPLIT\",\"runnerGross\":%d}",
                         dispute.id(), runnerGrossCents), true, null));

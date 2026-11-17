@@ -24,15 +24,15 @@ class ErrandQueryServiceTest {
     @DisplayName("游标分页取 size+1 判断下一页，并用最后一条生成 nextCursor")
     void cursor_page_uses_extra_row_to_detect_next_page() {
         FakeErrandQueryPort port = new FakeErrandQueryPort();
-        ErrandQueryService useCase = new ErrandQueryService(port, new FakeErrandRepository());
+        ErrandQueryService service = new ErrandQueryService(port, new FakeErrandRepository());
 
-        CursorPage<Errand> first = useCase.listByCursor(1L, "PUBLISHED", null, 2);
+        CursorPage<Errand> first = service.listByCursor(1L, "PUBLISHED", null, 2);
 
         assertEquals(List.of(1L, 2L), first.items().stream().map(Errand::id).toList());
         assertNotNull(first.nextCursor());
         assertEquals(3, port.lastRequestedSize, "应多取一条用于判断是否存在下一页");
 
-        CursorPage<Errand> second = useCase.listByCursor(1L, "PUBLISHED", first.nextCursor(), 2);
+        CursorPage<Errand> second = service.listByCursor(1L, "PUBLISHED", first.nextCursor(), 2);
         assertEquals(List.of(3L), second.items().stream().map(Errand::id).toList());
         assertNull(second.nextCursor());
         assertEquals(Instant.parse("2026-08-21T00:00:02Z"), port.lastBeforeCreatedAt);

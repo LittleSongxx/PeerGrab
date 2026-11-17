@@ -35,7 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class GrabV2HttpContractIT {
 
     @Autowired MockMvc mvc;
-    @Autowired PublishErrandService publishUseCase;
+    @Autowired PublishErrandService publishService;
     @Autowired JdbcTemplate jdbc;
     @Autowired StringRedisTemplate redis;
 
@@ -148,7 +148,7 @@ class GrabV2HttpContractIT {
     }
 
     private long publish() {
-        var result = publishUseCase.publish(new PublishErrandService.Command(
+        var result = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, "http-contract-" + UUID.randomUUID(), 800L, 1));
         assertEquals(ErrandStatus.PUBLISHED, result.status());
         return result.errandId();

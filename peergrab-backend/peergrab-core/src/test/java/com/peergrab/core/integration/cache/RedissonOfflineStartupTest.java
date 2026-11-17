@@ -15,15 +15,15 @@ class RedissonOfflineStartupTest {
 
     @Test
     void cache_context_starts_without_redis_and_read_degrades_without_creating_redisson() throws Exception {
-        int unavailablePort;
+        int unavailableSender;
         try (ServerSocket socket = new ServerSocket(0)) {
-            unavailablePort = socket.getLocalPort();
+            unavailableSender = socket.getLocalPort();
         }
-        LettuceConnectionFactory factory = new LettuceConnectionFactory("127.0.0.1", unavailablePort);
+        LettuceConnectionFactory factory = new LettuceConnectionFactory("127.0.0.1", unavailableSender);
         factory.afterPropertiesSet();
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("offline-redis",
-                    Map.of("spring.data.redis.host", "127.0.0.1", "spring.data.redis.port", unavailablePort)));
+                    Map.of("spring.data.redis.host", "127.0.0.1", "spring.data.redis.port", unavailableSender)));
             context.register(RedissonConfig.class, RedisErrandCacheAdapter.class);
             context.registerBean(StringRedisTemplate.class, () -> new StringRedisTemplate(factory));
             assertDoesNotThrow(context::refresh);

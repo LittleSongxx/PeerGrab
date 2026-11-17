@@ -30,15 +30,15 @@ import java.util.Map;
 @RequestMapping("/api/users")
 public class UserController {
 
-    private final UserQueryService queryUseCase;
+    private final UserQueryService queryService;
 
-    public UserController(UserQueryService queryUseCase) {
-        this.queryUseCase = queryUseCase;
+    public UserController(UserQueryService queryService) {
+        this.queryService = queryService;
     }
 
     @GetMapping("/me")
     public Result<Map<String, Object>> me() {
-        UserQueryService.View view = queryUseCase.me(CurrentUser.get());
+        UserQueryService.View view = queryService.me(CurrentUser.get());
         UserProfile profile = view.profile();
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("userId", profile.id());
@@ -65,7 +65,7 @@ public class UserController {
 
     @GetMapping("/{id}")
     public Result<Map<String, Object>> profile(@PathVariable long id) {
-        UserProfile profile = queryUseCase.publicProfile(id);
+        UserProfile profile = queryService.publicProfile(id);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("userId", profile.id());
         data.put("username", profile.username());
@@ -75,10 +75,10 @@ public class UserController {
         data.put("ratingCount", profile.ratingCount());
         data.put("displayName", profile.nickname());
         data.put("reviewCount", profile.ratingCount());
-        data.put("roles", queryUseCase.rolesOf(id).stream().map(Role::name).sorted().toList());
-        data.put("verifiedStudent", queryUseCase.isApproved(id));
-        data.put("creditScore", queryUseCase.creditScore(id));
-        data.put("completedCount", queryUseCase.completedCount(id));
+        data.put("roles", queryService.rolesOf(id).stream().map(Role::name).sorted().toList());
+        data.put("verifiedStudent", queryService.isApproved(id));
+        data.put("creditScore", queryService.creditScore(id));
+        data.put("completedCount", queryService.completedCount(id));
         data.put("joinedAt", profile.createdAt() == null ? null : profile.createdAt().toString());
         return Result.ok(data);
     }

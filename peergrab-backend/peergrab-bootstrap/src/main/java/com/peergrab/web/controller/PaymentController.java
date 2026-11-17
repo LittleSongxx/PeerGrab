@@ -24,16 +24,16 @@ import java.util.Map;
 @RequestMapping("/api/wallet")
 public class PaymentController {
 
-    private final RechargeService rechargeUseCase;
-    private final RequestWithdrawService requestWithdrawUseCase;
-    private final PaymentQueryService queryPaymentsUseCase;
+    private final RechargeService rechargeService;
+    private final RequestWithdrawService requestWithdrawService;
+    private final PaymentQueryService queryPaymentsService;
 
-    public PaymentController(RechargeService rechargeUseCase,
-                             RequestWithdrawService requestWithdrawUseCase,
-                             PaymentQueryService queryPaymentsUseCase) {
-        this.rechargeUseCase = rechargeUseCase;
-        this.requestWithdrawUseCase = requestWithdrawUseCase;
-        this.queryPaymentsUseCase = queryPaymentsUseCase;
+    public PaymentController(RechargeService rechargeService,
+                             RequestWithdrawService requestWithdrawService,
+                             PaymentQueryService queryPaymentsService) {
+        this.rechargeService = rechargeService;
+        this.requestWithdrawService = requestWithdrawService;
+        this.queryPaymentsService = queryPaymentsService;
     }
 
     public record RechargeRequest(long amountCents, String requestId) {}
@@ -44,7 +44,7 @@ public class PaymentController {
     @PostMapping("/recharges")
     public Result<Map<String, Object>> recharge(@RequestBody RechargeRequest body) {
         long userId = CurrentUser.get();
-        RechargeService.Result result = rechargeUseCase.recharge(
+        RechargeService.Result result = rechargeService.recharge(
                 userId, body.amountCents(), body.requestId());
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("orderId", String.valueOf(result.orderId()));
@@ -63,7 +63,7 @@ public class PaymentController {
     public Result<List<Map<String, Object>>> recharges(@RequestParam(defaultValue = "0") int page,
                                                        @RequestParam(defaultValue = "20") int size) {
         long userId = CurrentUser.get();
-        return Result.ok(queryPaymentsUseCase.recharges(userId, page, size).stream()
+        return Result.ok(queryPaymentsService.recharges(userId, page, size).stream()
                 .map(PaymentController::rechargeView)
                 .toList());
     }
@@ -71,7 +71,7 @@ public class PaymentController {
     @PostMapping("/withdrawals")
     public Result<Map<String, Object>> requestWithdraw(@RequestBody WithdrawApplyRequest body) {
         long userId = CurrentUser.get();
-        RequestWithdrawService.Result result = requestWithdrawUseCase.request(
+        RequestWithdrawService.Result result = requestWithdrawService.request(
                 userId, body.amountCents(), body.requestId());
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("withdrawId", String.valueOf(result.withdrawId()));
@@ -89,7 +89,7 @@ public class PaymentController {
     public Result<List<Map<String, Object>>> withdrawals(@RequestParam(defaultValue = "0") int page,
                                                          @RequestParam(defaultValue = "20") int size) {
         long userId = CurrentUser.get();
-        return Result.ok(queryPaymentsUseCase.withdrawals(userId, page, size).stream()
+        return Result.ok(queryPaymentsService.withdrawals(userId, page, size).stream()
                 .map(PaymentController::withdrawView)
                 .toList());
     }

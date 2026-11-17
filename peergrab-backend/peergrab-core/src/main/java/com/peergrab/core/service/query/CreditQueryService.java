@@ -15,11 +15,11 @@ import java.util.List;
 public class CreditQueryService {
 
     private final CreditRepository creditRepository;
-    private final CreditRankingStore rankingPort;
+    private final CreditRankingStore rankingStore;
 
-    public CreditQueryService(CreditRepository creditRepository, CreditRankingStore rankingPort) {
+    public CreditQueryService(CreditRepository creditRepository, CreditRankingStore rankingStore) {
         this.creditRepository = creditRepository;
-        this.rankingPort = rankingPort;
+        this.rankingStore = rankingStore;
     }
 
     public int myScore(long userId) {
@@ -31,6 +31,6 @@ public class CreditQueryService {
     }
 
     public List<CreditRankingEntry> ranking(long campusId, int limit) {
-        return rankingPort.top(campusId, Math.min(Math.max(limit, 1), 100));
+        return rankingStore.top(campusId, Math.min(Math.max(limit, 1), 100));
     }
 }

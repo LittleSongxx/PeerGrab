@@ -52,7 +52,7 @@ class SubmitReviewServiceTest {
         when(credits.applyEvent(any())).thenReturn(true);
     }
 
-    private SubmitReviewService useCase() {
+    private SubmitReviewService service() {
         return new SubmitReviewService(errands, reviews, credits,
                 new SnowflakeIdGenerator(1), 4, 2, 1, -2);
     }
@@ -73,7 +73,7 @@ class SubmitReviewServiceTest {
         when(errands.findById(ERRAND_ID)).thenReturn(Optional.of(errand(ErrandStatus.PUBLISHED)));
         assertEquals(ErrorCode.REVIEW_NOT_ALLOWED,
                 assertThrows(BizException.class,
-                        () -> useCase().submit(command(PUBLISHER, 5))).code());
+                        () -> service().submit(command(PUBLISHER, 5))).code());
         verifyNoInteractions(credits);
     }
 
@@ -83,7 +83,7 @@ class SubmitReviewServiceTest {
         when(errands.findById(ERRAND_ID)).thenReturn(Optional.of(errand(ErrandStatus.SETTLED)));
         assertEquals(ErrorCode.REVIEW_NOT_ALLOWED,
                 assertThrows(BizException.class,
-                        () -> useCase().submit(command(3001L, 5))).code());
+                        () -> service().submit(command(3001L, 5))).code());
         verify(reviews, never()).insert(any());
     }
 
@@ -92,7 +92,7 @@ class SubmitReviewServiceTest {
     void publisher_good_review_updates_rating_and_credit() {
         when(errands.findById(ERRAND_ID)).thenReturn(Optional.of(errand(ErrandStatus.SETTLED)));
 
-        SubmitReviewService.Result result = useCase().submit(command(PUBLISHER, 5));
+        SubmitReviewService.Result result = service().submit(command(PUBLISHER, 5));
 
         assertEquals(ReviewerRole.PUBLISHER, result.review().reviewerRole());
         assertEquals(RUNNER, result.review().revieweeId());
@@ -115,7 +115,7 @@ class SubmitReviewServiceTest {
     void runner_bad_review_triggers_bad_credit() {
         when(errands.findById(ERRAND_ID)).thenReturn(Optional.of(errand(ErrandStatus.REFUNDED)));
 
-        SubmitReviewService.Result result = useCase().submit(command(RUNNER, 1));
+        SubmitReviewService.Result result = service().submit(command(RUNNER, 1));
 
         assertEquals(ReviewerRole.RUNNER, result.review().reviewerRole());
         assertEquals(PUBLISHER, result.review().revieweeId());
@@ -129,7 +129,7 @@ class SubmitReviewServiceTest {
     void neutral_rating_does_not_emit_credit_event() {
         when(errands.findById(ERRAND_ID)).thenReturn(Optional.of(errand(ErrandStatus.SETTLED)));
 
-        SubmitReviewService.Result result = useCase().submit(command(PUBLISHER, 3));
+        SubmitReviewService.Result result = service().submit(command(PUBLISHER, 3));
 
         assertNull(result.creditEvent());
         assertEquals(0, result.creditDelta());
@@ -145,7 +145,7 @@ class SubmitReviewServiceTest {
 
         assertEquals(ErrorCode.ALREADY_REVIEWED,
                 assertThrows(BizException.class,
-                        () -> useCase().submit(command(PUBLISHER, 5))).code());
+                        () -> service().submit(command(PUBLISHER, 5))).code());
         verify(reviews, never()).updateUserRating(anyLong(), anyInt());
         verify(credits, never()).applyEvent(any());
     }

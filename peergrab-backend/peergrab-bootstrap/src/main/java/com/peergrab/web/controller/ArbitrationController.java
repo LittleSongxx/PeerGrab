@@ -31,17 +31,17 @@ import java.util.Map;
 @RequestMapping("/api/arbitration")
 public class ArbitrationController {
 
-    private final DisputeQueryService queryUseCase;
-    private final ArbitrateErrandService arbitrateUseCase;
+    private final DisputeQueryService queryService;
+    private final ArbitrateErrandService arbitrateService;
     private final ActorRolePolicy rolePolicy;
     private final AdminAuditService audit;
 
-    public ArbitrationController(DisputeQueryService queryUseCase,
-                                 ArbitrateErrandService arbitrateUseCase,
+    public ArbitrationController(DisputeQueryService queryService,
+                                 ArbitrateErrandService arbitrateService,
                                  ActorRolePolicy rolePolicy,
                                  AdminAuditService audit) {
-        this.queryUseCase = queryUseCase;
-        this.arbitrateUseCase = arbitrateUseCase;
+        this.queryService = queryService;
+        this.arbitrateService = arbitrateService;
         this.rolePolicy = rolePolicy;
         this.audit = audit;
     }
@@ -51,7 +51,7 @@ public class ArbitrationController {
                                                   @RequestParam(defaultValue = "20") int size) {
         String mapped = status == null ? "ALL"
                 : ("DECIDED".equalsIgnoreCase(status) ? "RESOLVED" : status);
-        return Result.ok(queryUseCase.list(mapped, size, CurrentUser.get()).stream()
+        return Result.ok(queryService.list(mapped, size, CurrentUser.get()).stream()
                 .map(DisputeViewMapper::flatView)
                 .toList());
     }
@@ -59,7 +59,7 @@ public class ArbitrationController {
     @GetMapping("/disputes/{disputeId}")
     public Result<Map<String, Object>> detail(@PathVariable long disputeId) {
         return Result.ok(DisputeViewMapper.fullView(
-                queryUseCase.byDisputeId(disputeId, CurrentUser.get())));
+                queryService.byDisputeId(disputeId, CurrentUser.get())));
     }
 
     /** runnerAmountCents 用 Object 接收，兼容数字/字符串（雪花金额不存在，但保持与前端口径一致）。 */
@@ -76,7 +76,7 @@ public class ArbitrationController {
         }
         ArbitrationFavor favor = ArbitrationFavor.fromWire(req.favor());
         Long runnerAmountCents = toCents(req.runnerAmountCents());
-        var result = arbitrateUseCase.decideByDisputeId(
+        var result = arbitrateService.decideByDisputeId(
                 disputeId, favor, runnerAmountCents, req.reason(), actor);
         if (result != ArbitrateErrandService.Result.ALREADY_DONE) {
             audit.record(actor, "ARBITRATION_DECIDE", "DISPUTE", disputeId,
@@ -88,7 +88,7 @@ public class ArbitrationController {
             return Result.fail(ErrorCode.SETTLE_CONFLICT, Map.of("result", result.name()));
         }
         Map<String, Object> data = new LinkedHashMap<>(
-                DisputeViewMapper.fullView(queryUseCase.byDisputeId(disputeId, actor)));
+                DisputeViewMapper.fullView(queryService.byDisputeId(disputeId, actor)));
         data.put("result", result.name());
         return Result.ok(data);
     }

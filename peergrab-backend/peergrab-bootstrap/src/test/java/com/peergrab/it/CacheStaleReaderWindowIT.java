@@ -23,9 +23,9 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class CacheStaleReaderWindowIT {
 
-    @Autowired PublishErrandService publishUseCase;
-    @Autowired GrabErrandService grabUseCase;
-    @Autowired ErrandDetailService detailUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
+    @Autowired ErrandDetailService detailService;
     @Autowired ErrandCache cache;
     @Autowired JdbcTemplate jdbc;
 
@@ -38,33 +38,33 @@ class CacheStaleReaderWindowIT {
     void reset() {
         jdbc.update("UPDATE wallet_account SET available = 100000, frozen = 0 WHERE owner_id = 1001 AND owner_type = 'USER'");
         jdbc.update("UPDATE wallet_account SET available = 5000, frozen = 0 WHERE owner_id = 2001 AND owner_type = 'USER'");
-        detailUseCase.resetStats();
+        detailService.resetStats();
     }
 
     @Test
     @DisplayName("慢读在提交后失效结束才回填，详情可能暂时陈旧")
     void slow_reader_can_repopulate_after_commit_eviction() {
-        var pub = publishUseCase.publish(new PublishErrandService.Command(
+        var pub = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY,
                 "对照_先删后更_" + UUID.randomUUID().toString().substring(0, 6), 1000L, 1));
         long id = pub.errandId();
 
         // 1. 读一次，缓存回填 PUBLISHED，并记下旧值
-        String staleJson = detailUseCase.detailJson(id).orElseThrow();
+        String staleJson = detailService.detailJson(id).orElseThrow();
         assertTrue(staleJson.contains("\"status\":\"PUBLISHED\""));
 
         // 2. A read began before the commit and holds an old snapshot.
         cache.evict(id);
 
         // 3. Commit PUBLISHED -> LOCKED. The normal afterCommit delete runs.
-        grabUseCase.grab(new GrabErrandService.Command(id, 2001L, UUID.randomUUID().toString(), 60));
+        grabService.grab(new GrabErrandService.Command(id, 2001L, UUID.randomUUID().toString(), 60));
 
         // 4. The earlier read finally writes its stale result. A fixed second
         // delete cannot prove strict consistency if this happens after its delay.
         cache.put(id, staleJson);
 
         // 5. Read the stale result until TTL or a later reconciliation removes it.
-        String after = detailUseCase.detailJson(id).orElseThrow();
+        String after = detailService.detailJson(id).orElseThrow();
         assertTrue(after.contains("\"status\":\"PUBLISHED\""),
                 "预期读到慢读者回填的旧值，实际: " + after);
         assertFalse(after.contains("\"status\":\"LOCKED\""),

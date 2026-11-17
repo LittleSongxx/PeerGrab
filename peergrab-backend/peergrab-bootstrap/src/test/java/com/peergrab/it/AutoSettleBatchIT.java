@@ -39,12 +39,12 @@ class AutoSettleBatchIT {
     private static final long RUNNER = 2001L;
     private static final long REWARD = 2000L;
 
-    @Autowired PublishErrandService publishUseCase;
-    @Autowired GrabErrandService grabUseCase;
-    @Autowired ConfirmErrandService confirmUseCase;
-    @Autowired PickUpErrandService pickUpUseCase;
-    @Autowired DeliverErrandService deliverUseCase;
-    @Autowired SettleErrandService settleUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
+    @Autowired ConfirmErrandService confirmService;
+    @Autowired PickUpErrandService pickUpService;
+    @Autowired DeliverErrandService deliverService;
+    @Autowired SettleErrandService settleService;
     @Autowired WalletRepository walletRepository;
     @Autowired ReconRepository reconRepository;
     @Autowired ErrandRepository errandRepository;
@@ -74,7 +74,7 @@ class AutoSettleBatchIT {
         var due = List.of(errandRepository.findById(first).orElseThrow(),
                 errandRepository.findById(second).orElseThrow());
 
-        var result = settleUseCase.settleAutoBatch(due);
+        var result = settleService.settleAutoBatch(due);
 
         assertEquals(new SettleErrandService.BatchResult(2, 0), result);
         for (long id : List.of(first, second)) {
@@ -103,20 +103,20 @@ class AutoSettleBatchIT {
         assertTrue(reconRepository.findSnapshotDiffs().isEmpty(), "L2 系统户快照一致");
         assertTrue(reconRepository.findEscrowClosureDiffs().isEmpty(), "L3 托管闭环");
 
-        var replay = settleUseCase.settleAutoBatch(List.of(
+        var replay = settleService.settleAutoBatch(List.of(
                 errandRepository.findById(first).orElseThrow(),
                 errandRepository.findById(second).orElseThrow()));
         assertEquals(new SettleErrandService.BatchResult(0, 2), replay, "已结算任务不得重复入账");
     }
 
     private long deliverDueErrand() {
-        var pub = publishUseCase.publish(new PublishErrandService.Command(
+        var pub = publishService.publish(new PublishErrandService.Command(
                 1L, PUBLISHER, ErrandType.DELIVERY, "batch_settle_" + UUID.randomUUID(), REWARD, 1));
         long errandId = pub.errandId();
-        grabUseCase.grab(new GrabErrandService.Command(errandId, RUNNER, UUID.randomUUID().toString()));
-        confirmUseCase.confirm(new ConfirmErrandService.Command(errandId, RUNNER));
-        pickUpUseCase.pickUp(errandId, RUNNER);
-        deliverUseCase.deliver(errandId, RUNNER);
+        grabService.grab(new GrabErrandService.Command(errandId, RUNNER, UUID.randomUUID().toString()));
+        confirmService.confirm(new ConfirmErrandService.Command(errandId, RUNNER));
+        pickUpService.pickUp(errandId, RUNNER);
+        deliverService.deliver(errandId, RUNNER);
         jdbc.update("""
                 UPDATE errand
                    SET delivered_at = DATE_SUB(NOW(3), INTERVAL 2 HOUR),

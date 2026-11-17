@@ -18,7 +18,7 @@ class WalletQueryServiceTest {
     @Test
     void cursor_keeps_full_snowflake_id_and_breaks_same_millisecond_ties() {
         WalletQueryRepository port = mock(WalletQueryRepository.class);
-        WalletQueryService useCase = new WalletQueryService(port);
+        WalletQueryService service = new WalletQueryService(port);
         Instant sameTime = Instant.parse("2026-09-27T02:03:04.123Z");
         long firstId = 9_223_372_036_854_775_000L;
         long lastId = firstId - 1;
@@ -30,11 +30,11 @@ class WalletQueryServiceTest {
         when(port.ledgerByCursor(eq(1001L), eq(sameTime), eq(lastId), eq(3)))
                 .thenReturn(List.of(next));
 
-        CursorPage<WalletLedgerView> page1 = useCase.ledgerByCursor(1001L, "", 2);
+        CursorPage<WalletLedgerView> page1 = service.ledgerByCursor(1001L, "", 2);
         assertEquals(List.of(firstId, lastId), page1.items().stream().map(WalletLedgerView::id).toList());
         assertNotNull(page1.nextCursor());
 
-        CursorPage<WalletLedgerView> page2 = useCase.ledgerByCursor(1001L, page1.nextCursor(), 2);
+        CursorPage<WalletLedgerView> page2 = service.ledgerByCursor(1001L, page1.nextCursor(), 2);
         assertEquals(List.of(lastId - 1), page2.items().stream().map(WalletLedgerView::id).toList());
         assertNull(page2.nextCursor());
         verify(port).ledgerByCursor(1001L, sameTime, lastId, 3);
@@ -42,8 +42,8 @@ class WalletQueryServiceTest {
 
     @Test
     void rejects_malformed_cursor() {
-        WalletQueryService useCase = new WalletQueryService(mock(WalletQueryRepository.class));
-        assertThrows(IllegalArgumentException.class, () -> useCase.ledgerByCursor(1L, "invalid!", 20));
+        WalletQueryService service = new WalletQueryService(mock(WalletQueryRepository.class));
+        assertThrows(IllegalArgumentException.class, () -> service.ledgerByCursor(1L, "invalid!", 20));
     }
 
     private static WalletLedgerView row(long id, Instant time) {

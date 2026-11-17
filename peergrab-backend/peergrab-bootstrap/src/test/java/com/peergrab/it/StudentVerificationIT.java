@@ -26,7 +26,7 @@ class StudentVerificationIT {
 
     @Autowired TestRestTemplate rest;
     @Autowired JdbcTemplate jdbc;
-    @Autowired StudentVerificationRepository verificationPort;
+    @Autowired StudentVerificationRepository verificationRepository;
     @Autowired StudentVerificationPolicy verificationPolicy;
 
     @BeforeAll
@@ -75,7 +75,7 @@ class StudentVerificationIT {
         String adminToken = token(IdentityItSupport.ADMIN, IdentityItSupport.ADMIN_PASSWORD);
 
         // 初始：1001 在目录中但没有认证 => 策略不放行
-        assertFalse(verificationPort.isApproved(IdentityItSupport.PUBLISHER));
+        assertFalse(verificationRepository.isApproved(IdentityItSupport.PUBLISHER));
         assertFalse(verificationPolicy.isEligible(IdentityItSupport.PUBLISHER));
 
         long verificationId = submit(publisherToken, "测试同学");
@@ -107,7 +107,7 @@ class StudentVerificationIT {
         assertEquals("APPROVED", approved.get("status"));
         assertEquals(IdentityItSupport.ADMIN, Long.parseLong(String.valueOf(approved.get("reviewerId"))));
         assertEquals("APPROVED", mine(publisherToken).get("status"));
-        assertTrue(verificationPort.isApproved(IdentityItSupport.PUBLISHER));
+        assertTrue(verificationRepository.isApproved(IdentityItSupport.PUBLISHER));
         assertTrue(verificationPolicy.isEligible(IdentityItSupport.PUBLISHER),
                 "认证通过后 StudentVerificationPolicy 必须放行");
 

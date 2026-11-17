@@ -42,7 +42,7 @@ public class AutoSettleConsumer {
 
     private final ClientServiceProvider provider;
     private final ClientConfiguration configuration;
-    private final SettleErrandService settleUseCase;
+    private final SettleErrandService settleService;
     private final String topic;
     private final String group;
 
@@ -58,12 +58,12 @@ public class AutoSettleConsumer {
 
     public AutoSettleConsumer(ClientServiceProvider provider,
                               ClientConfiguration configuration,
-                              SettleErrandService settleUseCase,
+                              SettleErrandService settleService,
                               @Value("${peergrab.mq.topic.auto-settle:errand-auto-settle}") String topic,
                               @Value("${peergrab.mq.group.auto-settle:peergrab-autosettle-consumer}") String group) {
         this.provider = provider;
         this.configuration = configuration;
-        this.settleUseCase = settleUseCase;
+        this.settleService = settleService;
         this.topic = topic;
         this.group = group;
     }
@@ -102,7 +102,7 @@ public class AutoSettleConsumer {
             return ConsumeResult.SUCCESS;
         }
         try {
-            var result = settleUseCase.settle(errandId, Errand.SYSTEM_OPERATOR);
+            var result = settleService.settle(errandId, Errand.SYSTEM_OPERATOR);
             if (result == SettleErrandService.Result.NOT_DUE) {
                 // 消息早于数据库截止时间：不重试（避免重试风暴），到期扫描会在截止后处理。
                 log.info("自动结算消息早到，交由到期扫描处理 errandId={}", errandId);

@@ -59,31 +59,31 @@ public class PublishErrandService {
     private final ErrandRepository errandRepository;
     private final PublishRequestRepository publishRequests;
     private final WalletRepository walletRepository;
-    private final GrabSlotStore grabSlotPort;
+    private final GrabSlotStore grabSlotStore;
     private final SnowflakeIdGenerator idGenerator;
     private final ErrandCache cache;
     private final CacheEvictSupport cacheEvict;
-    private final ErrandPricingService quoteUseCase;
+    private final ErrandPricingService quoteService;
     private final ActorRolePolicy rolePolicy;
 
     @org.springframework.beans.factory.annotation.Autowired
     public PublishErrandService(ErrandRepository errandRepository,
                                 PublishRequestRepository publishRequests,
                                 WalletRepository walletRepository,
-                                GrabSlotStore grabSlotPort,
+                                GrabSlotStore grabSlotStore,
                                 SnowflakeIdGenerator idGenerator,
                                 ErrandCache cache,
                                 CacheEvictSupport cacheEvict,
-                                ErrandPricingService quoteUseCase,
+                                ErrandPricingService quoteService,
                                 ActorRolePolicy rolePolicy) {
         this.errandRepository = errandRepository;
         this.publishRequests = publishRequests;
         this.walletRepository = walletRepository;
-        this.grabSlotPort = grabSlotPort;
+        this.grabSlotStore = grabSlotStore;
         this.idGenerator = idGenerator;
         this.cache = cache;
         this.cacheEvict = cacheEvict;
-        this.quoteUseCase = quoteUseCase;
+        this.quoteService = quoteService;
         this.rolePolicy = rolePolicy;
     }
 
@@ -152,7 +152,7 @@ public class PublishErrandService {
 
         // 报价先于 claim：楼栋/规则非法时快速失败，不留下幂等登记行。
         ErrandPricingService.Quoted quoted = hasLocation
-                ? quoteUseCase.quote(new ErrandPricingService.Command(
+                ? quoteService.quote(new ErrandPricingService.Command(
                         cmd.campusId(), cmd.type(), cmd.pickupBuildingId(),
                         cmd.deliveryBuildingId(), cmd.pickupFloor(), cmd.deliveryFloor()))
                 : null;
@@ -247,7 +247,7 @@ public class PublishErrandService {
                 try {
                     if (committed != null && committed.status() == ErrandStatus.PUBLISHED
                             && committed.slotAvailable()) {
-                        grabSlotPort.initSlot(errandId, cmd.slotTotal(), SLOT_TTL_SECONDS);
+                        grabSlotStore.initSlot(errandId, cmd.slotTotal(), SLOT_TTL_SECONDS);
                     }
                 } catch (RuntimeException e) {
                     log.warn("published task committed but Redis slot init failed errandId={}",
@@ -273,7 +273,7 @@ public class PublishErrandService {
             return null;
         }
         try {
-            return quoteUseCase.quote(new ErrandPricingService.Command(
+            return quoteService.quote(new ErrandPricingService.Command(
                     errand.campusId(), errand.type(),
                     errand.pickupBuildingId(), errand.deliveryBuildingId(),
                     errand.pickupFloor(), errand.deliveryFloor()));

@@ -12,17 +12,17 @@ import java.util.Map;
 @RequestMapping("/api/notifications")
 public class NotificationController {
 
-    private final NotificationQueryService queryUseCase;
+    private final NotificationQueryService queryService;
 
-    public NotificationController(NotificationQueryService queryUseCase) {
-        this.queryUseCase = queryUseCase;
+    public NotificationController(NotificationQueryService queryService) {
+        this.queryService = queryService;
     }
 
     @GetMapping
     public Result<List<Map<String, Object>>> list(@RequestParam(defaultValue = "0") int page,
                                                   @RequestParam(defaultValue = "20") int size) {
         long userId = CurrentUser.get();
-        return Result.ok(queryUseCase.list(userId, page, size).stream()
+        return Result.ok(queryService.list(userId, page, size).stream()
                 .map(v -> Map.<String, Object>of(
                         "id", v.id(), "errandId", v.errandId(), "type", v.type(),
                         "content", v.content(), "time", v.time().toString(),
@@ -32,12 +32,12 @@ public class NotificationController {
 
     @GetMapping("/unread")
     public Result<Map<String, Object>> unread() {
-        return Result.ok(Map.of("count", queryUseCase.unread(CurrentUser.get())));
+        return Result.ok(Map.of("count", queryService.unread(CurrentUser.get())));
     }
 
     @PostMapping("/{notificationId}/read")
     public Result<Void> markRead(@PathVariable long notificationId) {
-        queryUseCase.markRead(CurrentUser.get(), notificationId);
+        queryService.markRead(CurrentUser.get(), notificationId);
         return Result.ok(null);
     }
 }

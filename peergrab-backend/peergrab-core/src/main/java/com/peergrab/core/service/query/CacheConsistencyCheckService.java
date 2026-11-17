@@ -39,18 +39,18 @@ public class CacheConsistencyCheckService {
     private static final Logger log = LoggerFactory.getLogger(CacheConsistencyCheckService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private final ErrandQueryRepository queryPort;
+    private final ErrandQueryRepository queryRepository;
     private final ErrandRepository errandRepository;
     private final ErrandCache cache;
     private final SyncDiffRepository syncDiffRepository;
     private final int sampleSize;
 
-    public CacheConsistencyCheckService(ErrandQueryRepository queryPort,
+    public CacheConsistencyCheckService(ErrandQueryRepository queryRepository,
                                     ErrandRepository errandRepository,
                                     ErrandCache cache,
                                     SyncDiffRepository syncDiffRepository,
                                     @Value("${peergrab.cache.check-sample-size:100}") int sampleSize) {
-        this.queryPort = queryPort;
+        this.queryRepository = queryRepository;
         this.errandRepository = errandRepository;
         this.cache = cache;
         this.syncDiffRepository = syncDiffRepository;
@@ -63,7 +63,7 @@ public class CacheConsistencyCheckService {
      * 放在 application 层而不是 worker，是为了让集成测试能直接注入验证。
      */
     public int runOnce() {
-        List<Long> ids = queryPort.sampleIds(sampleSize);
+        List<Long> ids = queryRepository.sampleIds(sampleSize);
         int diffs = 0;
         Instant now = Instant.now();
 

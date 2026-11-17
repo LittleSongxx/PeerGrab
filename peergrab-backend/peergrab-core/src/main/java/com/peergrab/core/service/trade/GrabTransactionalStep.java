@@ -22,18 +22,18 @@ public class GrabTransactionalStep {
 
     private final ErrandRepository errandRepository;
     private final GrabRecordRepository grabRecordRepository;
-    private final RunnerQuotaRepository runnerQuotaPort;
+    private final RunnerQuotaRepository runnerQuotaRepository;
     private final WalletRepository walletRepository;
     private final int maxOngoing;
 
     public GrabTransactionalStep(ErrandRepository errandRepository,
                                  GrabRecordRepository grabRecordRepository,
-                                 RunnerQuotaRepository runnerQuotaPort,
+                                 RunnerQuotaRepository runnerQuotaRepository,
                                  WalletRepository walletRepository,
                                  @org.springframework.beans.factory.annotation.Value("${peergrab.credit.max-ongoing:5}") int maxOngoing) {
         this.errandRepository = errandRepository;
         this.grabRecordRepository = grabRecordRepository;
-        this.runnerQuotaPort = runnerQuotaPort;
+        this.runnerQuotaRepository = runnerQuotaRepository;
         this.walletRepository = walletRepository;
         this.maxOngoing = maxOngoing;
     }
@@ -46,7 +46,7 @@ public class GrabTransactionalStep {
     @Transactional(rollbackFor = Exception.class)
     public LockResult lockAndRecord(long campusId, long errandId, long runnerId, long expectedVersion,
                                  int seq, int round, long recordId, ErrandStatus fromStatus, String requestId) {
-        if (!runnerQuotaPort.lockAndHasCapacity(runnerId, maxOngoing)) {
+        if (!runnerQuotaRepository.lockAndHasCapacity(runnerId, maxOngoing)) {
             return LockResult.QUOTA_FULL;
         }
         int affected = errandRepository.casLockForRunner(errandId, runnerId, expectedVersion);

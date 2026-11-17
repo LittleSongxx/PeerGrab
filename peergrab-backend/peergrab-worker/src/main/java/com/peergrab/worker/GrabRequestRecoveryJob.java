@@ -21,15 +21,15 @@ public class GrabRequestRecoveryJob {
 
     private static final Logger log = LoggerFactory.getLogger(GrabRequestRecoveryJob.class);
 
-    private final GrabRequestRecoveryService recoveryUseCase;
+    private final GrabRequestRecoveryService recoveryService;
     private final int batchSize;
 
-    public GrabRequestRecoveryJob(GrabRequestRecoveryService recoveryUseCase,
+    public GrabRequestRecoveryJob(GrabRequestRecoveryService recoveryService,
                                   @Value("${peergrab.grab-request.recovery-batch:200}") int batchSize) {
         if (batchSize < 1) {
             throw new IllegalArgumentException("恢复批次数必须为正");
         }
-        this.recoveryUseCase = recoveryUseCase;
+        this.recoveryService = recoveryService;
         this.batchSize = batchSize;
     }
 
@@ -37,7 +37,7 @@ public class GrabRequestRecoveryJob {
             scheduler = "fastTaskScheduler")
     public void run() {
         try {
-            recoveryUseCase.expireBatch(batchSize);
+            recoveryService.expireBatch(batchSize);
         } catch (RuntimeException e) {
             log.warn("抢单请求恢复扫描失败，下一轮重试", e);
         }

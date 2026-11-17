@@ -36,12 +36,12 @@ public class TimeoutTransferService {
 
     private final ErrandRepository errandRepository;
     private final CandidateQueue candidateQueue;
-    private final GrabSlotStore grabSlotPort;
+    private final GrabSlotStore grabSlotStore;
     private final TimeoutMessageDispatcher messageDispatcher;
     private final TimeoutTransferStep step;
     private final CacheEvictSupport cacheEvict;
     private final CreditRepository creditRepository;
-    private final ErrandQueryRepository errandQueryPort;
+    private final ErrandQueryRepository errandQueryRepository;
     private final int minCreditScore;
     private final int maxOngoing;
     /**
@@ -59,12 +59,12 @@ public class TimeoutTransferService {
     @org.springframework.beans.factory.annotation.Autowired
     public TimeoutTransferService(ErrandRepository errandRepository,
                                   CandidateQueue candidateQueue,
-                                  GrabSlotStore grabSlotPort,
+                                  GrabSlotStore grabSlotStore,
                                   TimeoutMessageDispatcher messageDispatcher,
                                   TimeoutTransferStep step,
                                   CacheEvictSupport cacheEvict,
                                   CreditRepository creditRepository,
-                                  ErrandQueryRepository errandQueryPort,
+                                  ErrandQueryRepository errandQueryRepository,
                                   @Value("${peergrab.credit.min-score:40}") int minCreditScore,
                                   @Value("${peergrab.credit.max-ongoing:5}") int maxOngoing,
                                   @Value("${peergrab.timeout.max-transfer-rounds:5}") int maxTransferRounds,
@@ -72,12 +72,12 @@ public class TimeoutTransferService {
                                   ActorRolePolicy rolePolicy) {
         this.errandRepository = errandRepository;
         this.candidateQueue = candidateQueue;
-        this.grabSlotPort = grabSlotPort;
+        this.grabSlotStore = grabSlotStore;
         this.messageDispatcher = messageDispatcher;
         this.step = step;
         this.cacheEvict = cacheEvict;
         this.creditRepository = creditRepository;
-        this.errandQueryPort = errandQueryPort;
+        this.errandQueryRepository = errandQueryRepository;
         this.minCreditScore = minCreditScore;
         this.maxOngoing = maxOngoing;
         this.maxTransferRounds = maxTransferRounds;
@@ -88,17 +88,17 @@ public class TimeoutTransferService {
     /** 单测便捷构造：默认使用空实时通知实现。 */
     TimeoutTransferService(ErrandRepository errandRepository,
                            CandidateQueue candidateQueue,
-                           GrabSlotStore grabSlotPort,
+                           GrabSlotStore grabSlotStore,
                            TimeoutMessageDispatcher messageDispatcher,
                            TimeoutTransferStep step,
                            CacheEvictSupport cacheEvict,
                            CreditRepository creditRepository,
-                           ErrandQueryRepository errandQueryPort,
+                           ErrandQueryRepository errandQueryRepository,
                            int minCreditScore,
                            int maxOngoing,
                            int maxTransferRounds) {
-        this(errandRepository, candidateQueue, grabSlotPort, messageDispatcher, step, cacheEvict,
-                creditRepository, errandQueryPort, minCreditScore, maxOngoing, maxTransferRounds,
+        this(errandRepository, candidateQueue, grabSlotStore, messageDispatcher, step, cacheEvict,
+                creditRepository, errandQueryRepository, minCreditScore, maxOngoing, maxTransferRounds,
                 new RealtimeNotifier() {
                     @Override public void errandStatusChanged(long errandId, long publisherId, Long grabberId,
                                                               String status, int round) { }
@@ -160,7 +160,7 @@ public class TimeoutTransferService {
                         && (errand.grabberId() == null || nextRunner != errand.grabberId())
                         && rolePolicy.isTradable(nextRunner)
                         && creditRepository.scoreOf(nextRunner) >= minCreditScore
-                        && errandQueryPort.countOngoingByRunner(nextRunner) < maxOngoing;
+                        && errandQueryRepository.countOngoingByRunner(nextRunner) < maxOngoing;
             } catch (RuntimeException e) {
                 // 释放当前租约；即使 Redis 也失败，租约到期仍会重新入队。
                 releaseCandidate(errandId, candidate);
@@ -236,14 +236,14 @@ public class TimeoutTransferService {
         // Redis grabbed 集合可能还保存首轮持有人，不能按当前 grabber 做 SREM/INCR。
         // 失效失败也不影响 DB 真值：抢单时若 Redis 显示已满但 DB 开放会走 CAS 兜底。
         try {
-            grabSlotPort.invalidate(errand.id());
+            grabSlotStore.invalidate(errand.id());
         } catch (RuntimeException e) {
             log.warn("回退后 Redis 名额失效失败，后续由数据库 CAS 兜底 errandId={}", errand.id(), e);
         }
         // 重新开放后重建名额键：否则二次开放的热点任务会一直走 SLOT_MISSING→数据库 CAS，
         // 丢失 Redis 削峰能力（正确性仍由数据库保证）。
         try {
-            grabSlotPort.initSlot(errand.id(), errand.slotTotal(), GrabSlotStore.DEFAULT_SLOT_TTL_SECONDS);
+            grabSlotStore.initSlot(errand.id(), errand.slotTotal(), GrabSlotStore.DEFAULT_SLOT_TTL_SECONDS);
         } catch (RuntimeException e) {
             log.warn("回退后 Redis 名额重建失败，后续抢单走数据库 CAS errandId={}", errand.id(), e);
         }

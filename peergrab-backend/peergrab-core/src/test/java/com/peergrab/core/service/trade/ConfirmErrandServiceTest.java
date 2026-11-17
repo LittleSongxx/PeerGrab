@@ -28,12 +28,12 @@ class ConfirmErrandServiceTest {
         when(repository.findById(errand.id())).thenReturn(Optional.of(errand));
         when(repository.casAccept(errand.id(), 2001L, errand.version())).thenReturn(1);
         doThrow(new IllegalStateException("Redis unavailable")).when(queue).clear(errand.id());
-        var useCase = new ConfirmErrandService(repository, mock(CacheEvictSupport.class),
+        var service = new ConfirmErrandService(repository, mock(CacheEvictSupport.class),
                 mock(RealtimeNotifier.class), queue);
 
         TransactionSynchronizationManager.initSynchronization();
         try {
-            assertDoesNotThrow(() -> useCase.confirm(new ConfirmErrandService.Command(errand.id(), 2001L)));
+            assertDoesNotThrow(() -> service.confirm(new ConfirmErrandService.Command(errand.id(), 2001L)));
             verify(queue, never()).clear(errand.id());
             assertDoesNotThrow(() -> TransactionSynchronizationManager.getSynchronizations()
                     .forEach(synchronization -> synchronization.afterCommit()));
@@ -49,11 +49,11 @@ class ConfirmErrandServiceTest {
         var repository = mock(ErrandRepository.class);
         var queue = mock(CandidateQueue.class);
         when(repository.findById(errand.id())).thenReturn(Optional.of(errand));
-        var useCase = new ConfirmErrandService(repository, mock(CacheEvictSupport.class),
+        var service = new ConfirmErrandService(repository, mock(CacheEvictSupport.class),
                 mock(RealtimeNotifier.class), queue);
 
         assertThrows(BizException.class,
-                () -> useCase.confirm(new ConfirmErrandService.Command(errand.id(), 2001L)));
+                () -> service.confirm(new ConfirmErrandService.Command(errand.id(), 2001L)));
         verify(queue, never()).clear(errand.id());
     }
 

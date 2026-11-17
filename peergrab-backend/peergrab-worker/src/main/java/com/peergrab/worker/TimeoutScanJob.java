@@ -41,7 +41,7 @@ public class TimeoutScanJob {
     private static final int RETRY_LIMIT = 50;
 
     private final ErrandRepository errandRepository;
-    private final TimeoutTransferService timeoutTransferUseCase;
+    private final TimeoutTransferService timeoutTransferService;
     private final ScanRetryQueue retryQueue;
     private final long graceSeconds;
     private final int maxBatches;
@@ -52,17 +52,17 @@ public class TimeoutScanJob {
 
     @Autowired
     public TimeoutScanJob(ErrandRepository errandRepository,
-                          TimeoutTransferService timeoutTransferUseCase,
+                          TimeoutTransferService timeoutTransferService,
                           ScanRetryQueue retryQueue,
                           @Value("${peergrab.timeout.scan-grace-seconds:2}") long graceSeconds,
                           @Value("${peergrab.timeout.scan-max-batches:5}") int maxBatches,
                           @Value("${peergrab.timeout.scan-max-run-ms:10000}") long maxRunMs) {
-        this(errandRepository, timeoutTransferUseCase, retryQueue,
+        this(errandRepository, timeoutTransferService, retryQueue,
                 graceSeconds, maxBatches, maxRunMs, System::nanoTime);
     }
 
     TimeoutScanJob(ErrandRepository errandRepository,
-                   TimeoutTransferService timeoutTransferUseCase,
+                   TimeoutTransferService timeoutTransferService,
                    ScanRetryQueue retryQueue,
                    long graceSeconds,
                    int maxBatches,
@@ -72,7 +72,7 @@ public class TimeoutScanJob {
             throw new IllegalArgumentException("timeout scan limits must be positive");
         }
         this.errandRepository = errandRepository;
-        this.timeoutTransferUseCase = timeoutTransferUseCase;
+        this.timeoutTransferService = timeoutTransferService;
         this.retryQueue = retryQueue;
         this.graceSeconds = graceSeconds;
         this.maxBatches = maxBatches;
@@ -119,7 +119,7 @@ public class TimeoutScanJob {
                     continue;
                 }
                 try {
-                    switch (timeoutTransferUseCase.handleTimeout(errand.id(), errand.round())) {
+                    switch (timeoutTransferService.handleTimeout(errand.id(), errand.round())) {
                         case TRANSFERRED -> transferred++;
                         case REVERTED -> reverted++;
                         case SKIPPED -> skipped++;
@@ -184,7 +184,7 @@ public class TimeoutScanJob {
                     retryQueue.complete(ScanRetryQueue.Type.CONFIRM_TIMEOUT, item);
                     continue;
                 }
-                timeoutTransferUseCase.handleTimeout(item.errandId(), item.round());
+                timeoutTransferService.handleTimeout(item.errandId(), item.round());
                 retryQueue.complete(ScanRetryQueue.Type.CONFIRM_TIMEOUT, item);
             } catch (RuntimeException e) {
                 log.warn("重试超时流转失败 errandId={} round={}", item.errandId(), item.round(), e);

@@ -58,18 +58,18 @@ class DisputeArbitrationIT {
     private static final long ARBITRATOR = 9001L;
     private static final long BASE = 980_000_000_000L;
 
-    @Autowired PublishErrandService publishUseCase;
-    @Autowired GrabErrandService grabUseCase;
-    @Autowired ConfirmErrandService confirmUseCase;
-    @Autowired PickUpErrandService pickUpUseCase;
-    @Autowired DeliverErrandService deliverUseCase;
-    @Autowired DisputeErrandService disputeUseCase;
-    @Autowired SubmitDisputeEvidenceService evidenceUseCase;
-    @Autowired ArbitrateErrandService arbitrateUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
+    @Autowired ConfirmErrandService confirmService;
+    @Autowired PickUpErrandService pickUpService;
+    @Autowired DeliverErrandService deliverService;
+    @Autowired DisputeErrandService disputeService;
+    @Autowired SubmitDisputeEvidenceService evidenceService;
+    @Autowired ArbitrateErrandService arbitrateService;
     @Autowired DisputeRepository disputeRepository;
     @Autowired ErrandRepository errandRepository;
     @Autowired FileStorage fileStorage;
-    @Autowired FileService fileUseCase;
+    @Autowired FileService fileService;
     @Autowired JdbcTemplate jdbc;
     @org.springframework.beans.factory.annotation.Value("${peergrab.files.storage-dir:./target/test-files}")
     String storageDir;
@@ -98,21 +98,21 @@ class DisputeArbitrationIT {
     }
 
     private long publishAndDeliver(String title) {
-        var published = publishUseCase.publish(new PublishErrandService.Command(
+        var published = publishService.publish(new PublishErrandService.Command(
                 1L, PUBLISHER, ErrandType.DELIVERY, title, 1000L, 1));
         long errandId = published.errandId();
         assertTrue(errandId >= BASE, "snowflake id 应远大于测试基线: " + errandId);
-        var grabbed = grabUseCase.grab(new GrabErrandService.Command(
+        var grabbed = grabService.grab(new GrabErrandService.Command(
                 errandId, RUNNER, UUID.randomUUID().toString()));
         assertTrue(grabbed.grabbed(), "抢单应成功: " + grabbed.code());
-        confirmUseCase.confirm(new ConfirmErrandService.Command(errandId, RUNNER));
-        pickUpUseCase.pickUp(errandId, RUNNER);
-        deliverUseCase.deliver(errandId, RUNNER);
+        confirmService.confirm(new ConfirmErrandService.Command(errandId, RUNNER));
+        pickUpService.pickUp(errandId, RUNNER);
+        deliverService.deliver(errandId, RUNNER);
         return errandId;
     }
 
     private long openDispute(long errandId) {
-        disputeUseCase.raise(errandId, PUBLISHER, "delivery not received");
+        disputeService.raise(errandId, PUBLISHER, "delivery not received");
         return disputeRepository.findByErrandId(errandId)
                 .orElseThrow(() -> new AssertionError("发起争议后应存在 dispute_case"))
                 .id();
@@ -124,14 +124,14 @@ class DisputeArbitrationIT {
         long errandId = publishAndDeliver("split_arbitration");
         long disputeId = openDispute(errandId);
 
-        var publisherEvidence = evidenceUseCase.submit(errandId, PUBLISHER, null, "did not receive the item");
+        var publisherEvidence = evidenceService.submit(errandId, PUBLISHER, null, "did not receive the item");
         assertEquals("PUBLISHER", publisherEvidence.side().name());
-        var runnerEvidence = evidenceUseCase.submit(errandId, RUNNER, null, "handed over at the door");
+        var runnerEvidence = evidenceService.submit(errandId, RUNNER, null, "handed over at the door");
         assertEquals("RUNNER", runnerEvidence.side().name());
         assertEquals(DisputeCase.Status.ARBITRATING,
                 disputeRepository.findById(disputeId).orElseThrow().status());
 
-        var result = arbitrateUseCase.decideByDisputeId(
+        var result = arbitrateService.decideByDisputeId(
                 disputeId, ArbitrationFavor.SPLIT, 600L, "half refund", ARBITRATOR);
         assertEquals(ArbitrateErrandService.Result.SPLIT_SETTLED, result);
 
@@ -161,7 +161,7 @@ class DisputeArbitrationIT {
         assertEquals(30L, balanceOfCommission(errandId));
 
         // 重放：返回 ALREADY_DONE，不再产生任何资金流水。
-        var replay = arbitrateUseCase.decideByDisputeId(
+        var replay = arbitrateService.decideByDisputeId(
                 disputeId, ArbitrationFavor.SPLIT, 600L, "half refund", ARBITRATOR);
         assertEquals(ArbitrateErrandService.Result.ALREADY_DONE, replay);
         assertEquals(4, countLedger("arbitrate:" + errandId));
@@ -176,15 +176,15 @@ class DisputeArbitrationIT {
         StoredFile file = fileStorage.store(PUBLISHER, StoredFile.Purpose.DISPUTE_EVIDENCE,
                 "proof.png", "image/png", "dispute-proof".getBytes(StandardCharsets.UTF_8));
         try {
-            evidenceUseCase.submit(errandId, PUBLISHER, file.id(), "photo proof");
+            evidenceService.submit(errandId, PUBLISHER, file.id(), "photo proof");
 
-            assertDoesNotThrow(() -> fileUseCase.load(RUNNER, Set.of(Role.USER), file.id()),
+            assertDoesNotThrow(() -> fileService.load(RUNNER, Set.of(Role.USER), file.id()),
                     "对方当事人应能读取争议证据");
-            assertDoesNotThrow(() -> fileUseCase.load(ARBITRATOR, Set.of(Role.ARBITRATOR), file.id()),
+            assertDoesNotThrow(() -> fileService.load(ARBITRATOR, Set.of(Role.ARBITRATOR), file.id()),
                     "仲裁员应能读取争议证据");
 
             BizException denied = assertThrows(BizException.class,
-                    () -> fileUseCase.load(OTHER_RUNNER, Set.of(Role.USER), file.id()));
+                    () -> fileService.load(OTHER_RUNNER, Set.of(Role.USER), file.id()));
             assertEquals(ErrorCode.ROLE_NOT_ALLOWED, denied.code());
         } finally {
             String storageKey = jdbc.queryForObject(

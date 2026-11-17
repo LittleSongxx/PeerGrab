@@ -14,16 +14,16 @@ import java.util.Map;
 @RequestMapping("/api/wallet")
 public class WalletController {
 
-    private final WalletQueryService queryUseCase;
+    private final WalletQueryService queryService;
 
-    public WalletController(WalletQueryService queryUseCase) {
-        this.queryUseCase = queryUseCase;
+    public WalletController(WalletQueryService queryService) {
+        this.queryService = queryService;
     }
 
     @GetMapping
     public Result<Map<String, Object>> balance() {
         long userId = CurrentUser.get();
-        var b = queryUseCase.balance(userId);
+        var b = queryService.balance(userId);
         return Result.ok(Map.of("availableCents", b.availableCents(), "frozenCents", b.frozenCents()));
     }
 
@@ -33,12 +33,12 @@ public class WalletController {
                                  @RequestParam(required = false) String cursor) {
         long userId = CurrentUser.get();
         if (cursor != null) {
-            var result = queryUseCase.ledgerByCursor(userId, cursor, size);
+            var result = queryService.ledgerByCursor(userId, cursor, size);
             return Result.ok(Map.of(
                     "items", result.items().stream().map(WalletController::toLedger).toList(),
                     "nextCursor", result.nextCursor() == null ? "" : result.nextCursor()));
         }
-        return Result.ok(queryUseCase.ledger(userId, page, size).stream()
+        return Result.ok(queryService.ledger(userId, page, size).stream()
                 .map(WalletController::toLedger).toList());
     }
 

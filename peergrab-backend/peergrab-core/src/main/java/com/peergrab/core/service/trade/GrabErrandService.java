@@ -43,7 +43,7 @@ public class GrabErrandService {
 
     private static final Logger log = LoggerFactory.getLogger(GrabErrandService.class);
 
-    private final GrabSlotStore grabSlotPort;
+    private final GrabSlotStore grabSlotStore;
     private final GrabRecordRepository grabRecordRepository;
     private final CandidateQueue candidateQueue;
     private final ErrandRepository errandRepository;
@@ -51,10 +51,10 @@ public class GrabErrandService {
     private final SnowflakeIdGenerator idGenerator;
     private final CacheEvictSupport cacheEvict;
     /** P2 起：抢中后要给抢中者一个确认窗口，超时则流转给候选人 */
-    private final TimeoutTransferService timeoutTransferUseCase;
+    private final TimeoutTransferService timeoutTransferService;
     /** P5 起：资格校验读后端信用分，不再信任客户端传参 */
     private final CreditRepository creditRepository;
-    private final ErrandQueryRepository errandQueryPort;
+    private final ErrandQueryRepository errandQueryRepository;
     private final int minCreditScore;
     private final int maxOngoing;
     private final RealtimeNotifier notifier;
@@ -67,16 +67,16 @@ public class GrabErrandService {
     private final StudentVerificationPolicy verificationPolicy;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public GrabErrandService(GrabSlotStore grabSlotPort,
+    public GrabErrandService(GrabSlotStore grabSlotStore,
                              GrabRecordRepository grabRecordRepository,
                              CandidateQueue candidateQueue,
                              ErrandRepository errandRepository,
                              GrabTransactionalStep transactionalStep,
                              SnowflakeIdGenerator idGenerator,
-                             TimeoutTransferService timeoutTransferUseCase,
+                             TimeoutTransferService timeoutTransferService,
                               CacheEvictSupport cacheEvict,
                               CreditRepository creditRepository,
-                              ErrandQueryRepository errandQueryPort,
+                              ErrandQueryRepository errandQueryRepository,
                               @org.springframework.beans.factory.annotation.Value("${peergrab.credit.min-score:40}") int minCreditScore,
                               @org.springframework.beans.factory.annotation.Value("${peergrab.credit.max-ongoing:5}") int maxOngoing,
                               RealtimeNotifier notifier,
@@ -84,16 +84,16 @@ public class GrabErrandService {
                               GrabPhaseMetrics metrics,
                               ActorRolePolicy rolePolicy,
                               StudentVerificationPolicy verificationPolicy) {
-        this.grabSlotPort = grabSlotPort;
+        this.grabSlotStore = grabSlotStore;
         this.grabRecordRepository = grabRecordRepository;
         this.candidateQueue = candidateQueue;
         this.errandRepository = errandRepository;
         this.transactionalStep = transactionalStep;
         this.idGenerator = idGenerator;
-        this.timeoutTransferUseCase = timeoutTransferUseCase;
+        this.timeoutTransferService = timeoutTransferService;
         this.cacheEvict = cacheEvict;
         this.creditRepository = creditRepository;
-        this.errandQueryPort = errandQueryPort;
+        this.errandQueryRepository = errandQueryRepository;
         this.minCreditScore = minCreditScore;
         this.maxOngoing = maxOngoing;
         this.notifier = notifier;
@@ -104,23 +104,23 @@ public class GrabErrandService {
     }
 
     /** 单测便捷构造：默认仲裁员 ID 与演示环境一致。 */
-    GrabErrandService(GrabSlotStore grabSlotPort,
+    GrabErrandService(GrabSlotStore grabSlotStore,
                       GrabRecordRepository grabRecordRepository,
                       CandidateQueue candidateQueue,
                       ErrandRepository errandRepository,
                       GrabTransactionalStep transactionalStep,
                       SnowflakeIdGenerator idGenerator,
-                      TimeoutTransferService timeoutTransferUseCase,
+                      TimeoutTransferService timeoutTransferService,
                       CacheEvictSupport cacheEvict,
                       CreditRepository creditRepository,
-                      ErrandQueryRepository errandQueryPort,
+                      ErrandQueryRepository errandQueryRepository,
                       int minCreditScore,
                       int maxOngoing,
                       RealtimeNotifier notifier,
                       GrabRateLimiter rateLimiter,
                       GrabPhaseMetrics metrics) {
-        this(grabSlotPort, grabRecordRepository, candidateQueue, errandRepository, transactionalStep,
-                idGenerator, timeoutTransferUseCase, cacheEvict, creditRepository, errandQueryPort,
+        this(grabSlotStore, grabRecordRepository, candidateQueue, errandRepository, transactionalStep,
+                idGenerator, timeoutTransferService, cacheEvict, creditRepository, errandQueryRepository,
                 minCreditScore, maxOngoing, notifier, rateLimiter, metrics, new ActorRolePolicy(9001L), StudentVerificationPolicy.allowAll());
     }
 
@@ -183,7 +183,7 @@ public class GrabErrandService {
             return Result.failed(ErrorCode.CREDIT_TOO_LOW, null);
         }
         if (metrics.time(ONGOING_READ,
-                () -> errandQueryPort.countOngoingByRunner(cmd.runnerId())) >= maxOngoing) {
+                () -> errandQueryRepository.countOngoingByRunner(cmd.runnerId())) >= maxOngoing) {
             return Result.failed(ErrorCode.TOO_MANY_ONGOING, null);
         }
         // L2 追加：学生认证。只对真实注册用户强制（压测/后门合成身份不在用户目录中）。
@@ -207,7 +207,7 @@ public class GrabErrandService {
         SlotOutcome outcome;
         try {
             outcome = metrics.time(SLOT_RESERVE,
-                    () -> grabSlotPort.tryAcquire(cmd.errandId(), cmd.runnerId(), cmd.requestId()));
+                    () -> grabSlotStore.tryAcquire(cmd.errandId(), cmd.runnerId(), cmd.requestId()));
         } catch (RuntimeException e) {
             // Redis 暂不可用时仍由 DB CAS 裁决，不能让开放任务永久失去抢单能力。
             log.warn("Redis 名额裁决不可用，走数据库 CAS errandId={}", cmd.errandId(), e);
@@ -225,7 +225,7 @@ public class GrabErrandService {
                 }
                 try {
                     if (metrics.time(SLOT_PENDING,
-                            () -> grabSlotPort.reservationPending(cmd.errandId()))) {
+                            () -> grabSlotStore.reservationPending(cmd.errandId()))) {
                         return Result.failed(ErrorCode.GRAB_CONFLICT, null);
                     }
                 } catch (RuntimeException e) {
@@ -326,8 +326,8 @@ public class GrabErrandService {
      */
     private void healStaleRedisReservation(Command cmd) {
         try {
-            if (grabSlotPort.reservationPending(cmd.errandId())) return;
-            grabSlotPort.invalidate(cmd.errandId());
+            if (grabSlotStore.reservationPending(cmd.errandId())) return;
+            grabSlotStore.invalidate(cmd.errandId());
         } catch (RuntimeException e) {
             log.warn("陈旧名额快照清理失败，后续走数据库 CAS errandId={}", cmd.errandId(), e);
         }
@@ -337,7 +337,7 @@ public class GrabErrandService {
         if (!reserved) return;
         try {
             metrics.time(SLOT_ROLLBACK,
-                    () -> grabSlotPort.rollback(cmd.errandId(), cmd.runnerId(), cmd.requestId()));
+                    () -> grabSlotStore.rollback(cmd.errandId(), cmd.runnerId(), cmd.requestId()));
         } catch (RuntimeException e) {
             log.warn("Redis 名额补偿失败 errandId={} runnerId={}", cmd.errandId(), cmd.runnerId(), e);
         }
@@ -391,13 +391,13 @@ public class GrabErrandService {
         if (!reservedInRedis) {
             try {
                 // DB 兜底抢中后丢弃可能陈旧的 Redis 名额，避免后续请求继续预占位。
-                grabSlotPort.invalidate(cmd.errandId());
+                grabSlotStore.invalidate(cmd.errandId());
             } catch (RuntimeException e) {
                 log.warn("抢单已提交，Redis 名额快照失效失败 errandId={}", cmd.errandId(), e);
             }
         }
         try {
-            timeoutTransferUseCase.scheduleFirstTimeout(cmd.errandId(), previous.round(), previous.version() + 1);
+            timeoutTransferService.scheduleFirstTimeout(cmd.errandId(), previous.round(), previous.version() + 1);
         } catch (RuntimeException e) {
             // Worker 的超时扫描仍可兜底；数据库抢中事实不能因此被误报为失败。
             log.warn("抢单已提交，首轮超时消息登记失败 errandId={}", cmd.errandId(), e);

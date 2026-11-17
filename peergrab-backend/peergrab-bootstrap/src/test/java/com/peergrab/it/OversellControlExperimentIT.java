@@ -33,7 +33,7 @@ class OversellControlExperimentIT {
 
     private static final int CONCURRENCY = 500;
 
-    @Autowired PublishErrandService publishUseCase;
+    @Autowired PublishErrandService publishService;
     @Autowired StringRedisTemplate redis;
     @Autowired JdbcTemplate jdbc;
 
@@ -59,7 +59,7 @@ class OversellControlExperimentIT {
     }
 
     private long publishErrand(String title) {
-        long id = publishUseCase.publish(new PublishErrandService.Command(
+        long id = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, title, 500L, 1)).errandId();
         run.track(id);
         return id;

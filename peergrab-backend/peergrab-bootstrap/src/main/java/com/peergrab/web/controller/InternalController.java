@@ -23,19 +23,19 @@ import java.util.List;
 @RequestMapping("/api/internal")
 public class InternalController {
 
-    private final ErrandDetailService detailUseCase;
-    private final CacheConsistencyCheckService checkUseCase;
-    private final BloomRebuildService bloomRebuildUseCase;
-    private final ErrandCachePrewarmService prewarmUseCase;
+    private final ErrandDetailService detailService;
+    private final CacheConsistencyCheckService checkService;
+    private final BloomRebuildService bloomRebuildService;
+    private final ErrandCachePrewarmService prewarmService;
 
-    public InternalController(ErrandDetailService detailUseCase,
-                              CacheConsistencyCheckService checkUseCase,
-                              BloomRebuildService bloomRebuildUseCase,
-                              ErrandCachePrewarmService prewarmUseCase) {
-        this.detailUseCase = detailUseCase;
-        this.checkUseCase = checkUseCase;
-        this.bloomRebuildUseCase = bloomRebuildUseCase;
-        this.prewarmUseCase = prewarmUseCase;
+    public InternalController(ErrandDetailService detailService,
+                              CacheConsistencyCheckService checkService,
+                              BloomRebuildService bloomRebuildService,
+                              ErrandCachePrewarmService prewarmService) {
+        this.detailService = detailService;
+        this.checkService = checkService;
+        this.bloomRebuildService = bloomRebuildService;
+        this.prewarmService = prewarmService;
     }
 
     private void requireArbitrator() {
@@ -49,19 +49,19 @@ public class InternalController {
     public Result<Map<String, Object>> cacheStats() {
         requireArbitrator();
         return Result.ok(Map.of(
-                "requests", detailUseCase.requestCount(),
-                "cacheHits", detailUseCase.cacheHitCount(),
-                "dbLoads", detailUseCase.dbLoadCount(),
-                "staleReturns", detailUseCase.staleReturnCount(),
-                "degradedReads", detailUseCase.degradedReadCount(),
-                "degradedLocalHits", detailUseCase.degradedLocalHitCount(),
-                "hitRate", detailUseCase.hitRate()));
+                "requests", detailService.requestCount(),
+                "cacheHits", detailService.cacheHitCount(),
+                "dbLoads", detailService.dbLoadCount(),
+                "staleReturns", detailService.staleReturnCount(),
+                "degradedReads", detailService.degradedReadCount(),
+                "degradedLocalHits", detailService.degradedLocalHitCount(),
+                "hitRate", detailService.hitRate()));
     }
 
     @PostMapping("/cache-stats/reset")
     public Result<Void> resetStats() {
         requireArbitrator();
-        detailUseCase.resetStats();
+        detailService.resetStats();
         return Result.ok(null);
     }
 
@@ -69,7 +69,7 @@ public class InternalController {
     @PostMapping("/cache-check")
     public Result<Map<String, Object>> cacheCheck() {
         requireArbitrator();
-        return Result.ok(Map.of("diffs", checkUseCase.runOnce()));
+        return Result.ok(Map.of("diffs", checkService.runOnce()));
     }
 
     /**
@@ -80,7 +80,7 @@ public class InternalController {
     public Result<ErrandCachePrewarmService.Result> cachePrewarm(
             @RequestBody CachePrewarmRequest request) {
         requireArbitrator();
-        return Result.ok(prewarmUseCase.prewarm(request == null ? List.of() : request.errandIds()));
+        return Result.ok(prewarmService.prewarm(request == null ? List.of() : request.errandIds()));
     }
 
     public record CachePrewarmRequest(List<Long> errandIds) {}
@@ -89,6 +89,6 @@ public class InternalController {
     @PostMapping("/bloom-rebuild")
     public Result<Map<String, Object>> bloomRebuild() {
         requireArbitrator();
-        return Result.ok(Map.of("registered", bloomRebuildUseCase.rebuild()));
+        return Result.ok(Map.of("registered", bloomRebuildService.rebuild()));
     }
 }

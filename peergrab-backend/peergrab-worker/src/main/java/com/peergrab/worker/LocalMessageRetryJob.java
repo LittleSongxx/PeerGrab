@@ -29,33 +29,33 @@ public class LocalMessageRetryJob {
     private static final int MAX_RETRY = 1000;
 
     private final LocalMessageRepository localMessageRepository;
-    private final DelayMessageSender delayMessagePort;
+    private final DelayMessageSender delayMessageSender;
     private final long maxRunNanos;
     private final LongSupplier nanoTime;
 
     public LocalMessageRetryJob(LocalMessageRepository localMessageRepository,
-                                DelayMessageSender delayMessagePort) {
-        this(localMessageRepository, delayMessagePort, 10_000L);
+                                DelayMessageSender delayMessageSender) {
+        this(localMessageRepository, delayMessageSender, 10_000L);
     }
 
     @Autowired
     public LocalMessageRetryJob(LocalMessageRepository localMessageRepository,
-                                DelayMessageSender delayMessagePort,
+                                DelayMessageSender delayMessageSender,
                                 @Value("${peergrab.message.retry-max-run-ms:10000}") long maxRunMs) {
-        this(localMessageRepository, delayMessagePort, maxRunMs, System::nanoTime);
+        this(localMessageRepository, delayMessageSender, maxRunMs, System::nanoTime);
     }
 
     LocalMessageRetryJob(LocalMessageRepository localMessageRepository,
-                         DelayMessageSender delayMessagePort, long maxRunMs, LongSupplier nanoTime) {
+                         DelayMessageSender delayMessageSender, long maxRunMs, LongSupplier nanoTime) {
         this.localMessageRepository = localMessageRepository;
-        this.delayMessagePort = delayMessagePort;
+        this.delayMessageSender = delayMessageSender;
         this.maxRunNanos = Math.max(1, maxRunMs) * 1_000_000L;
         this.nanoTime = nanoTime;
     }
 
     @Scheduled(fixedDelayString = "${peergrab.message.retry-interval-ms:10000}", scheduler = "mqSendScheduler")
     public void retry() {
-        if (!delayMessagePort.available()) {
+        if (!delayMessageSender.available()) {
             return;
         }
         List<LocalMessageRepository.ClaimedMessage> pending = localMessageRepository.claimPending(BATCH_LIMIT);
@@ -77,7 +77,7 @@ public class LocalMessageRetryJob {
                 processed++;
                 var msg = claim.message();
                 try {
-                    delayMessagePort.send(msg.topic(), msg.msgKey(), msg.payload(), msg.deliverAt());
+                    delayMessageSender.send(msg.topic(), msg.msgKey(), msg.payload(), msg.deliverAt());
                     if (!localMessageRepository.markClaimedSent(msg.msgKey(), claim.claimToken())) {
                         log.warn("发送成功但领取已失效，消息可能重复投递 msgKey={}", msg.msgKey());
                     }
