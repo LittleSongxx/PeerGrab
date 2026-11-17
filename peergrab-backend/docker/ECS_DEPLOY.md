@@ -164,6 +164,7 @@ compose=(docker compose --env-file .env.prod -f docker-compose.prod.yaml)
 ### 4.2 文件卷、9002 与追踪开关
 
 - 文件卷：`peergrab-files:/data/files`（app 容器，`PEERGRAB_FILE_STORAGE_DIR=/data/files`）。备份 MySQL 时同时备份该卷；学生认证证件与争议证据都在这里，丢了会破坏认证/仲裁证据链。
+- 容器使用非 root 的 `peergrab` 用户。镜像预建并授权 `/data/files`，新命名卷会继承目录所有者。旧版本已经创建的 root 所有卷不会随镜像升级自动改权；升级前备份文件卷，按当前部署的 Compose 项目执行一次 `docker compose --env-file .env.prod -f docker-compose.prod.yaml exec -u 0:0 app sh -c 'chown -R peergrab:peergrab /data/files'`，再以默认用户执行 `docker compose --env-file .env.prod -f docker-compose.prod.yaml exec app sh -c 'test -w /data/files'`。本机完整栈对应替换为其 Compose 文件与环境文件。权限修复只针对本项目文件卷，不删除文件、不修改数据库。
 - 管理员：9002（`ADMIN`）用于学生认证审核、提现审批与后台查询；密码放 `.env.prod`（`PEERGRAB_AUTH_DEMO_PASSWORD_9002`），生产必须替换并关闭 demo。
 - 链路追踪：默认关闭。叠加 `docker-compose.observability.yaml` 并设置 `PEERGRAB_TRACING_ENABLED=true`、`PEERGRAB_ZIPKIN_ENDPOINT=http://zipkin:9411/api/v2/spans` 打开（app 与 worker 必须同开关，MQ 消费才能串成一条链）。生产 tracing 后端仍未接入。
 

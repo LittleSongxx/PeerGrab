@@ -8,7 +8,9 @@ RUN --mount=type=cache,target=/root/.m2,sharing=locked \
 FROM eclipse-temurin:21-jre-alpine AS runtime
 RUN apk add --no-cache curl \
     && addgroup -S peergrab \
-    && adduser -S -G peergrab peergrab
+    && adduser -S -G peergrab peergrab \
+    && mkdir -p /app /data/files \
+    && chown peergrab:peergrab /app /data/files
 WORKDIR /app
 USER peergrab
 
