@@ -1,9 +1,12 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.application.usecase.SettleErrandUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
 import org.junit.jupiter.api.Assumptions;
+
+import com.peergrab.shared.Result;
+
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.service.trade.SettleErrandService;
+import com.peergrab.core.model.errand.ErrandType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertTimeout;
 @EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class FundOutboxWithoutBrokerIT {
 
-    @Autowired PublishErrandUseCase publish;
-    @Autowired SettleErrandUseCase settle;
+    @Autowired PublishErrandService publish;
+    @Autowired SettleErrandService settle;
     @Autowired JdbcTemplate jdbc;
 
     @Test
@@ -38,7 +41,7 @@ class FundOutboxWithoutBrokerIT {
                 VALUES (?, ?, 'USER', 10000, 0, 0), (?, ?, 'USER', 0, 0, 0)
                 """, publisher, publisher, runner, runner);
 
-        long errandId = publish.publish(new PublishErrandUseCase.Command(
+        long errandId = publish.publish(new PublishErrandService.Command(
                 1, publisher, ErrandType.DELIVERY, "outbox broker outage " + UUID.randomUUID(),
                 1000, 1)).errandId();
         // This test isolates the funds boundary; fulfillment transitions have their own tests.
@@ -51,7 +54,7 @@ class FundOutboxWithoutBrokerIT {
         // The durable fund event is committed in MySQL; an unavailable Broker must not
         // delay the already-committed use-case result through best-effort cache double deletion.
         assertTimeout(Duration.ofSeconds(5), () ->
-                assertEquals(SettleErrandUseCase.Result.SETTLED, settle.settle(errandId, publisher)));
+                assertEquals(SettleErrandService.Result.SETTLED, settle.settle(errandId, publisher)));
         assertEquals("PENDING", jdbc.queryForObject(
                 "SELECT status FROM fund_event_outbox WHERE biz_no = ?", String.class,
                 "settle:" + errandId));

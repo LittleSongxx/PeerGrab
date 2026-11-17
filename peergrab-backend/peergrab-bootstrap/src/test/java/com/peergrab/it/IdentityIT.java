@@ -1,6 +1,7 @@
 package com.peergrab.it;
 
-import com.peergrab.domain.identity.ports.PasswordHasherPort;
+
+import com.peergrab.core.integration.auth.PasswordHasher;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -28,7 +29,7 @@ class IdentityIT {
 
     @Autowired TestRestTemplate rest;
     @Autowired JdbcTemplate jdbc;
-    @Autowired PasswordHasherPort hasher;
+    @Autowired PasswordHasher hasher;
 
     private final List<Long> createdUserIds = new ArrayList<>();
 

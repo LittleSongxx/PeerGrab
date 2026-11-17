@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.infrastructure.persistence.JdbcFundEventOutboxRepository;
+import com.peergrab.core.repository.wallet.JdbcFundEventOutboxRepository;
 import org.apache.rocketmq.client.apis.ClientServiceProvider;
 import org.apache.rocketmq.client.apis.message.Message;
 import org.apache.rocketmq.client.apis.message.MessageBuilder;

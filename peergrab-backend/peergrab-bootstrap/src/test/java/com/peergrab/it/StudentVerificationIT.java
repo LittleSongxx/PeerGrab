@@ -1,7 +1,7 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.security.StudentVerificationPolicy;
-import com.peergrab.domain.identity.ports.StudentVerificationPort;
+import com.peergrab.core.service.security.StudentVerificationPolicy;
+import com.peergrab.core.repository.identity.StudentVerificationRepository;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -26,7 +26,7 @@ class StudentVerificationIT {
 
     @Autowired TestRestTemplate rest;
     @Autowired JdbcTemplate jdbc;
-    @Autowired StudentVerificationPort verificationPort;
+    @Autowired StudentVerificationRepository verificationPort;
     @Autowired StudentVerificationPolicy verificationPolicy;
 
     @BeforeAll

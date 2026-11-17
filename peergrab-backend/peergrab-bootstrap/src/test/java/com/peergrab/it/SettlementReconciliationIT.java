@@ -1,6 +1,6 @@
 package com.peergrab.it;
 
-import com.peergrab.domain.recon.ports.ReconRepository;
+import com.peergrab.core.repository.recon.ReconRepository;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

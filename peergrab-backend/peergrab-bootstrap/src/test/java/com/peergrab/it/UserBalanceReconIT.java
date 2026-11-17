@@ -1,7 +1,8 @@
 package com.peergrab.it;
 
-import com.peergrab.domain.recon.ports.ReconRepository;
 import org.junit.jupiter.api.Assumptions;
+
+import com.peergrab.core.repository.recon.ReconRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;

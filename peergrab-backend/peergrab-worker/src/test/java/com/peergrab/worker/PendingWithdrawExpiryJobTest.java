@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.ExpirePendingWithdrawUseCase;
+import com.peergrab.core.service.trade.ExpirePendingWithdrawService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -10,7 +10,7 @@ import static org.mockito.Mockito.*;
 /** 超时提现清理 job 的调度壳：开关、批大小透传、异常隔离。 */
 class PendingWithdrawExpiryJobTest {
 
-    private final ExpirePendingWithdrawUseCase useCase = mock(ExpirePendingWithdrawUseCase.class);
+    private final ExpirePendingWithdrawService useCase = mock(ExpirePendingWithdrawService.class);
 
     @Test
     @DisplayName("开启时按配置天数/批次调用用例")

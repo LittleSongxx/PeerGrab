@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.domain.credit.ports.CreditRankingPort;
+import com.peergrab.core.integration.ranking.CreditRankingStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -18,12 +18,12 @@ public class CreditRankingRebuildJob {
     private static final Logger log = LoggerFactory.getLogger(CreditRankingRebuildJob.class);
 
     private final JdbcTemplate jdbc;
-    private final CreditRankingPort ranking;
+    private final CreditRankingStore ranking;
     /** 校区列表变化很慢；每分钟全表 DISTINCT 在大表上不划算，缓存 5 分钟。 */
     private volatile List<Long> cachedCampuses = List.of();
     private volatile long cachedAtMillis;
 
-    public CreditRankingRebuildJob(JdbcTemplate jdbc, CreditRankingPort ranking) {
+    public CreditRankingRebuildJob(JdbcTemplate jdbc, CreditRankingStore ranking) {
         this.jdbc = jdbc;
         this.ranking = ranking;
     }
@@ -50,7 +50,7 @@ public class CreditRankingRebuildJob {
             List<Long> campuses = campuses();
             for (Long campusId : campuses) {
                 try {
-                    List<CreditRankingPort.Entry> entries = jdbc.query("""
+                    List<CreditRankingStore.Entry> entries = jdbc.query("""
                             SELECT ce.user_id, COALESCE(cs.score, 60) AS score
                               FROM credit_event ce
                               JOIN errand e ON e.id = ce.ref_id
@@ -58,7 +58,7 @@ public class CreditRankingRebuildJob {
                              WHERE ce.type = 'SETTLE' AND ce.ref_type = 'ERRAND'
                                AND e.campus_id = ?
                              GROUP BY ce.user_id, cs.score
-                            """, (rs, rowNum) -> new CreditRankingPort.Entry(
+                            """, (rs, rowNum) -> new CreditRankingStore.Entry(
                             rs.getLong("user_id"), rs.getInt("score")), campusId);
                     ranking.replace(campusId, entries);
                 } catch (RuntimeException e) {

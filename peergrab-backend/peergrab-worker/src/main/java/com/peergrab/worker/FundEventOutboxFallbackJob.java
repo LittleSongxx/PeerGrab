@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.infrastructure.persistence.JdbcFundEventOutboxRepository;
+import com.peergrab.core.repository.wallet.JdbcFundEventOutboxRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;

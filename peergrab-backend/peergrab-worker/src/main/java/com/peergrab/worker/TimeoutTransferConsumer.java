@@ -1,7 +1,7 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.TimeoutTransferUseCase;
-import com.peergrab.infrastructure.tracing.TraceMessaging;
+import com.peergrab.core.service.trade.TimeoutTransferService;
+import com.peergrab.core.integration.tracing.TraceMessaging;
 import com.peergrab.shared.MessagePayloadCodec;
 import jakarta.annotation.PreDestroy;
 import org.apache.rocketmq.client.apis.ClientConfiguration;
@@ -26,7 +26,7 @@ import java.util.Collections;
  * 超时消息消费者——超时流转的主通道。
  *
  * 消息可能重复投递（MQ 语义是 at-least-once），所以这里完全依赖
- * TimeoutTransferUseCase 的幂等三件套，消费端自己不做去重判断。
+ * TimeoutTransferService 的幂等三件套，消费端自己不做去重判断。
  *
  * 异常处理原则：业务判定为"已失效"的消息要 ACK（SUCCESS），否则会无限重投；
  * 只有真正的系统异常才返回 FAILURE 让 MQ 重试。把这两者搞混是消费端最常见的错误——
@@ -40,7 +40,7 @@ public class TimeoutTransferConsumer {
 
     private final ClientServiceProvider provider;
     private final ClientConfiguration configuration;
-    private final TimeoutTransferUseCase timeoutTransferUseCase;
+    private final TimeoutTransferService timeoutTransferUseCase;
     private final String topic;
     private final String group;
 
@@ -56,7 +56,7 @@ public class TimeoutTransferConsumer {
 
     public TimeoutTransferConsumer(ClientServiceProvider provider,
                                    ClientConfiguration configuration,
-                                   TimeoutTransferUseCase timeoutTransferUseCase,
+                                   TimeoutTransferService timeoutTransferUseCase,
                                    @Value("${peergrab.mq.topic.confirm-timeout:errand-confirm-timeout}") String topic,
                                    @Value("${peergrab.mq.group.confirm-timeout:peergrab-timeout-consumer}") String group) {
         this.provider = provider;

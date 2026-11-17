@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.query.CacheConsistencyCheckUseCase;
+import com.peergrab.core.service.query.CacheConsistencyCheckService;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -11,9 +11,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class CacheConsistencyCheckScheduler {
 
-    private final CacheConsistencyCheckUseCase checkUseCase;
+    private final CacheConsistencyCheckService checkUseCase;
 
-    public CacheConsistencyCheckScheduler(CacheConsistencyCheckUseCase checkUseCase) {
+    public CacheConsistencyCheckScheduler(CacheConsistencyCheckService checkUseCase) {
         this.checkUseCase = checkUseCase;
     }
 

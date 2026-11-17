@@ -1,11 +1,11 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.GrabErrandUseCase;
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.application.usecase.query.GetErrandDetailUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.domain.errand.ports.CacheEvictDelayPort;
-import com.peergrab.domain.errand.ports.ErrandCachePort;
+import com.peergrab.core.service.trade.GrabErrandService;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.service.query.ErrandDetailService;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.integration.cache.CacheEvictionScheduler;
+import com.peergrab.core.integration.cache.ErrandCache;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -44,12 +44,12 @@ class CacheDoubleDeleteControlIT {
     static class RecordingConfig {
         @Bean
         @Primary
-        CacheEvictDelayPort recordingCacheEvictDelayPort() {
+        CacheEvictionScheduler recordingCacheEvictDelayPort() {
             return new RecordingCacheEvictDelayPort();
         }
     }
 
-    static class RecordingCacheEvictDelayPort implements CacheEvictDelayPort {
+    static class RecordingCacheEvictDelayPort implements CacheEvictionScheduler {
         final List<Record> records = new CopyOnWriteArrayList<>();
         record Record(long errandId, Instant deliverAt, Instant scheduledAt) {}
 
@@ -59,11 +59,11 @@ class CacheDoubleDeleteControlIT {
         }
     }
 
-    @Autowired PublishErrandUseCase publishUseCase;
-    @Autowired GrabErrandUseCase grabUseCase;
-    @Autowired GetErrandDetailUseCase detailUseCase;
-    @Autowired ErrandCachePort cache;
-    @Autowired CacheEvictDelayPort delayPort;
+    @Autowired PublishErrandService publishUseCase;
+    @Autowired GrabErrandService grabUseCase;
+    @Autowired ErrandDetailService detailUseCase;
+    @Autowired ErrandCache cache;
+    @Autowired CacheEvictionScheduler delayPort;
     @Autowired JdbcTemplate jdbc;
 
     @BeforeAll
@@ -79,7 +79,7 @@ class CacheDoubleDeleteControlIT {
         ((RecordingCacheEvictDelayPort) unwrap(delayPort)).records.clear();
     }
 
-    private CacheEvictDelayPort unwrap(CacheEvictDelayPort port) {
+    private CacheEvictionScheduler unwrap(CacheEvictionScheduler port) {
         // @Primary 注入的可能被 Spring 包一层，直接类型判断
         return port;
     }
@@ -87,14 +87,14 @@ class CacheDoubleDeleteControlIT {
     @Test
     @DisplayName("双删接线：写用例提交后登记了延迟约 500ms 的第二次删除")
     void double_delete_is_scheduled_after_commit() {
-        var pub = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var pub = publishUseCase.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY,
                 "对照_双删接线_" + UUID.randomUUID().toString().substring(0, 6), 1000L, 1));
         long id = pub.errandId();
         var records = ((RecordingCacheEvictDelayPort) delayPort).records;
         assertEquals(1, records.size(), "发布应清除同 ID 可能存在的空值缓存并登记延迟双删");
 
-        grabUseCase.grab(new GrabErrandUseCase.Command(id, 2001L, UUID.randomUUID().toString(), 60));
+        grabUseCase.grab(new GrabErrandService.Command(id, 2001L, UUID.randomUUID().toString(), 60));
 
         assertEquals(2, records.size(), "抢单成功后应在发布双删之外再登记一次延迟双删");
         var r = records.get(1);
@@ -107,7 +107,7 @@ class CacheDoubleDeleteControlIT {
     @Test
     @DisplayName("慢读窗口模拟：没有第二次删除时，旧值残留到 TTL")
     void slow_read_window_leaves_stale_without_second_delete() {
-        var pub = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var pub = publishUseCase.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY,
                 "对照_慢读窗口_" + UUID.randomUUID().toString().substring(0, 6), 1000L, 1));
         long id = pub.errandId();
@@ -117,7 +117,7 @@ class CacheDoubleDeleteControlIT {
         assertTrue(staleJson.contains("\"status\":\"PUBLISHED\""));
 
         // 2. 写提交：DB 变 LOCKED，afterCommit 第一次删除生效
-        grabUseCase.grab(new GrabErrandUseCase.Command(id, 2001L, UUID.randomUUID().toString(), 60));
+        grabUseCase.grab(new GrabErrandService.Command(id, 2001L, UUID.randomUUID().toString(), 60));
 
         // 3. 慢读完成：把第 1 步读到的旧值写回缓存（发生在第一次删除之后）
         cache.put(id, staleJson);

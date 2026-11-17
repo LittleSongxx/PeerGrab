@@ -1,9 +1,9 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.TimeoutTransferUseCase;
-import com.peergrab.domain.errand.model.Errand;
-import com.peergrab.domain.errand.model.ErrandStatus;
-import com.peergrab.domain.errand.ports.ErrandRepository;
+import com.peergrab.core.service.trade.TimeoutTransferService;
+import com.peergrab.core.model.errand.Errand;
+import com.peergrab.core.model.errand.ErrandStatus;
+import com.peergrab.core.repository.errand.ErrandRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,7 +41,7 @@ public class TimeoutScanJob {
     private static final int RETRY_LIMIT = 50;
 
     private final ErrandRepository errandRepository;
-    private final TimeoutTransferUseCase timeoutTransferUseCase;
+    private final TimeoutTransferService timeoutTransferUseCase;
     private final ScanRetryQueue retryQueue;
     private final long graceSeconds;
     private final int maxBatches;
@@ -52,7 +52,7 @@ public class TimeoutScanJob {
 
     @Autowired
     public TimeoutScanJob(ErrandRepository errandRepository,
-                          TimeoutTransferUseCase timeoutTransferUseCase,
+                          TimeoutTransferService timeoutTransferUseCase,
                           ScanRetryQueue retryQueue,
                           @Value("${peergrab.timeout.scan-grace-seconds:2}") long graceSeconds,
                           @Value("${peergrab.timeout.scan-max-batches:5}") int maxBatches,
@@ -62,7 +62,7 @@ public class TimeoutScanJob {
     }
 
     TimeoutScanJob(ErrandRepository errandRepository,
-                   TimeoutTransferUseCase timeoutTransferUseCase,
+                   TimeoutTransferService timeoutTransferUseCase,
                    ScanRetryQueue retryQueue,
                    long graceSeconds,
                    int maxBatches,

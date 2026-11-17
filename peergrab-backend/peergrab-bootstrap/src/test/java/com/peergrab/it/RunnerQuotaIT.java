@@ -1,10 +1,13 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.GrabErrandUseCase;
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.shared.ErrorCode;
 import org.junit.jupiter.api.Assumptions;
+
+import com.peergrab.shared.Result;
+
+import com.peergrab.core.service.trade.GrabErrandService;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.shared.ErrorCode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,8 +28,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class RunnerQuotaIT {
 
-    @Autowired PublishErrandUseCase publish;
-    @Autowired GrabErrandUseCase grab;
+    @Autowired PublishErrandService publish;
+    @Autowired GrabErrandService grab;
     @Autowired JdbcTemplate jdbc;
 
     @BeforeAll
@@ -62,9 +65,9 @@ class RunnerQuotaIT {
         long runner = System.currentTimeMillis();
         long[] errands = publishThree();
         var start = new CountDownLatch(1);
-        List<GrabErrandUseCase.Result> results = new ArrayList<>();
+        List<GrabErrandService.Result> results = new ArrayList<>();
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            var futures = new ArrayList<java.util.concurrent.Future<GrabErrandUseCase.Result>>();
+            var futures = new ArrayList<java.util.concurrent.Future<GrabErrandService.Result>>();
             for (long errand : errands) {
                 futures.add(pool.submit(() -> {
                     start.await();
@@ -75,7 +78,7 @@ class RunnerQuotaIT {
             for (var future : futures) results.add(future.get(30, TimeUnit.SECONDS));
         }
 
-        assertEquals(2, results.stream().filter(GrabErrandUseCase.Result::grabbed).count());
+        assertEquals(2, results.stream().filter(GrabErrandService.Result::grabbed).count());
         assertEquals(1, results.stream().filter(r -> r.code() == ErrorCode.TOO_MANY_ONGOING).count());
         assertEquals(2, countLocked(runner));
     }
@@ -83,14 +86,14 @@ class RunnerQuotaIT {
     private long[] publishThree() {
         long[] ids = new long[3];
         for (int i = 0; i < ids.length; i++) {
-            ids[i] = publish.publish(new PublishErrandUseCase.Command(
+            ids[i] = publish.publish(new PublishErrandService.Command(
                     1L, 1001L, ErrandType.DELIVERY, "额度并发测试" + i, 100L, 1)).errandId();
         }
         return ids;
     }
 
-    private GrabErrandUseCase.Result grab(long errandId, long runnerId) {
-        return grab.grab(new GrabErrandUseCase.Command(errandId, runnerId, UUID.randomUUID().toString()));
+    private GrabErrandService.Result grab(long errandId, long runnerId) {
+        return grab.grab(new GrabErrandService.Command(errandId, runnerId, UUID.randomUUID().toString()));
     }
 
     private int countLocked(long runnerId) {

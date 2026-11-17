@@ -1,8 +1,9 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.CacheEvictSupport;
-import com.peergrab.domain.errand.ports.ErrandCachePort;
-import com.peergrab.infrastructure.cache.RocketMqCacheEvictAdapter;
+
+import com.peergrab.core.service.trade.CacheEvictSupport;
+import com.peergrab.core.integration.cache.ErrandCache;
+import com.peergrab.core.integration.cache.RocketMqCacheEvictAdapter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.rocketmq.client.apis.ClientServiceProvider;
 import org.apache.rocketmq.client.apis.message.Message;
@@ -27,7 +28,7 @@ class CacheEvictionBrokerOutageTest {
 
     @Test
     void committedWriteReturnsAfterFirstEvictionWhileBrokerSendIsBlocked() throws Exception {
-        ErrandCachePort cache = mock(ErrandCachePort.class);
+        ErrandCache cache = mock(ErrandCache.class);
         Producer producer = mock(Producer.class);
         ClientServiceProvider provider = mock(ClientServiceProvider.class);
         MessageBuilder builder = mock(MessageBuilder.class, RETURNS_SELF);
@@ -52,7 +53,7 @@ class CacheEvictionBrokerOutageTest {
         CacheEvictSupport support = new CacheEvictSupport(cache, delay, 500, true);
         var request = Executors.newSingleThreadExecutor();
         try {
-            // SettleErrandUseCase invokes this after TransactionTemplate has returned.
+            // SettleErrandService invokes this after TransactionTemplate has returned.
             request.submit(() -> support.evictAfterCommit(42)).get(1, TimeUnit.SECONDS);
             verify(cache).evict(42);
             assertTrue(enteredSend.await(1, TimeUnit.SECONDS));

@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.infrastructure.tracing.TraceMessaging;
+import com.peergrab.core.integration.tracing.TraceMessaging;
 import com.peergrab.shared.MessagePayloadCodec;
 import jakarta.annotation.PreDestroy;
 import org.apache.rocketmq.client.apis.ClientConfiguration;

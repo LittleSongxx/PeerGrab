@@ -1,24 +1,26 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.ArbitrateErrandUseCase;
-import com.peergrab.application.usecase.ConfirmErrandUseCase;
-import com.peergrab.application.usecase.DeliverErrandUseCase;
-import com.peergrab.application.usecase.DisputeErrandUseCase;
-import com.peergrab.application.usecase.GrabErrandUseCase;
-import com.peergrab.application.usecase.PickUpErrandUseCase;
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.application.usecase.dispute.SubmitDisputeEvidenceUseCase;
-import com.peergrab.application.usecase.identity.FileUseCase;
-import com.peergrab.domain.dispute.model.ArbitrationRecord;
-import com.peergrab.domain.dispute.model.DisputeCase;
-import com.peergrab.domain.dispute.ports.DisputeRepository;
-import com.peergrab.domain.errand.model.ArbitrationFavor;
-import com.peergrab.domain.errand.model.ErrandStatus;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.domain.errand.ports.ErrandRepository;
-import com.peergrab.domain.identity.model.Role;
-import com.peergrab.domain.identity.model.StoredFile;
-import com.peergrab.domain.identity.ports.FileStoragePort;
+import com.peergrab.shared.Result;
+
+import com.peergrab.core.service.trade.ArbitrateErrandService;
+import com.peergrab.core.service.trade.ConfirmErrandService;
+import com.peergrab.core.service.trade.DeliverErrandService;
+import com.peergrab.core.service.trade.DisputeErrandService;
+import com.peergrab.core.service.trade.GrabErrandService;
+import com.peergrab.core.service.trade.PickUpErrandService;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.service.dispute.SubmitDisputeEvidenceService;
+import com.peergrab.core.service.identity.FileService;
+import com.peergrab.core.model.dispute.ArbitrationRecord;
+import com.peergrab.core.model.dispute.DisputeCase;
+import com.peergrab.core.repository.dispute.DisputeRepository;
+import com.peergrab.core.model.errand.ArbitrationFavor;
+import com.peergrab.core.model.errand.ErrandStatus;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.repository.errand.ErrandRepository;
+import com.peergrab.core.model.identity.Role;
+import com.peergrab.core.model.identity.StoredFile;
+import com.peergrab.core.integration.storage.FileStorage;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import org.junit.jupiter.api.*;
@@ -56,18 +58,18 @@ class DisputeArbitrationIT {
     private static final long ARBITRATOR = 9001L;
     private static final long BASE = 980_000_000_000L;
 
-    @Autowired PublishErrandUseCase publishUseCase;
-    @Autowired GrabErrandUseCase grabUseCase;
-    @Autowired ConfirmErrandUseCase confirmUseCase;
-    @Autowired PickUpErrandUseCase pickUpUseCase;
-    @Autowired DeliverErrandUseCase deliverUseCase;
-    @Autowired DisputeErrandUseCase disputeUseCase;
-    @Autowired SubmitDisputeEvidenceUseCase evidenceUseCase;
-    @Autowired ArbitrateErrandUseCase arbitrateUseCase;
+    @Autowired PublishErrandService publishUseCase;
+    @Autowired GrabErrandService grabUseCase;
+    @Autowired ConfirmErrandService confirmUseCase;
+    @Autowired PickUpErrandService pickUpUseCase;
+    @Autowired DeliverErrandService deliverUseCase;
+    @Autowired DisputeErrandService disputeUseCase;
+    @Autowired SubmitDisputeEvidenceService evidenceUseCase;
+    @Autowired ArbitrateErrandService arbitrateUseCase;
     @Autowired DisputeRepository disputeRepository;
     @Autowired ErrandRepository errandRepository;
-    @Autowired FileStoragePort fileStorage;
-    @Autowired FileUseCase fileUseCase;
+    @Autowired FileStorage fileStorage;
+    @Autowired FileService fileUseCase;
     @Autowired JdbcTemplate jdbc;
     @org.springframework.beans.factory.annotation.Value("${peergrab.files.storage-dir:./target/test-files}")
     String storageDir;
@@ -96,14 +98,14 @@ class DisputeArbitrationIT {
     }
 
     private long publishAndDeliver(String title) {
-        var published = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var published = publishUseCase.publish(new PublishErrandService.Command(
                 1L, PUBLISHER, ErrandType.DELIVERY, title, 1000L, 1));
         long errandId = published.errandId();
         assertTrue(errandId >= BASE, "snowflake id 应远大于测试基线: " + errandId);
-        var grabbed = grabUseCase.grab(new GrabErrandUseCase.Command(
+        var grabbed = grabUseCase.grab(new GrabErrandService.Command(
                 errandId, RUNNER, UUID.randomUUID().toString()));
         assertTrue(grabbed.grabbed(), "抢单应成功: " + grabbed.code());
-        confirmUseCase.confirm(new ConfirmErrandUseCase.Command(errandId, RUNNER));
+        confirmUseCase.confirm(new ConfirmErrandService.Command(errandId, RUNNER));
         pickUpUseCase.pickUp(errandId, RUNNER);
         deliverUseCase.deliver(errandId, RUNNER);
         return errandId;
@@ -131,7 +133,7 @@ class DisputeArbitrationIT {
 
         var result = arbitrateUseCase.decideByDisputeId(
                 disputeId, ArbitrationFavor.SPLIT, 600L, "half refund", ARBITRATOR);
-        assertEquals(ArbitrateErrandUseCase.Result.SPLIT_SETTLED, result);
+        assertEquals(ArbitrateErrandService.Result.SPLIT_SETTLED, result);
 
         assertEquals(ErrandStatus.SETTLED, errandRepository.findById(errandId).orElseThrow().status());
         assertEquals("RELEASED", jdbc.queryForObject(
@@ -161,7 +163,7 @@ class DisputeArbitrationIT {
         // 重放：返回 ALREADY_DONE，不再产生任何资金流水。
         var replay = arbitrateUseCase.decideByDisputeId(
                 disputeId, ArbitrationFavor.SPLIT, 600L, "half refund", ARBITRATOR);
-        assertEquals(ArbitrateErrandUseCase.Result.ALREADY_DONE, replay);
+        assertEquals(ArbitrateErrandService.Result.ALREADY_DONE, replay);
         assertEquals(4, countLedger("arbitrate:" + errandId));
         assertEquals(99400L, balanceOf(PUBLISHER));
     }

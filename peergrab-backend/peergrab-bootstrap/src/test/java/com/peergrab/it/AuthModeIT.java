@@ -1,6 +1,6 @@
 package com.peergrab.it;
 
-import com.peergrab.domain.auth.ports.AuthPort;
+import com.peergrab.core.integration.auth.AuthTokenProvider;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -9,7 +9,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Session vs JWT 对照实验：同一个 AuthPort 接口，两种实现的行为差异。
+ * Session vs JWT 对照实验：同一个 AuthTokenProvider 接口，两种实现的行为差异。
  *
  * 两个 @Nested 类各自带不同的 peergrab.auth.mode，Spring 会建两个独立上下文。
  *
@@ -26,7 +26,7 @@ class AuthModeIT {
     @SpringBootTest(properties = {"peergrab.auth.mode=session", "peergrab.mq.enabled=false"})
     class SessionMode {
 
-        @Autowired AuthPort authPort;
+        @Autowired AuthTokenProvider authPort;
         @Autowired StringRedisTemplate redis;
 
         @BeforeAll
@@ -59,7 +59,7 @@ class AuthModeIT {
     @SpringBootTest(properties = {"peergrab.auth.mode=jwt", "peergrab.mq.enabled=false"})
     class JwtMode {
 
-        @Autowired AuthPort authPort;
+        @Autowired AuthTokenProvider authPort;
         @Autowired StringRedisTemplate redis;
 
         @BeforeAll

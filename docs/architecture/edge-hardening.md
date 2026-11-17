@@ -1,7 +1,7 @@
 # 边缘加固：跑腿双桶限流与内部端点凭证
 
 > 状态：已实施（P13）。本文说明入口侧的两类加固：**可信跑腿的共享预算**与**内部运维端点的第二凭证**。
-> 对应代码：`RunnerRateLimiterPort` / `RedisRunnerRateLimiterAdapter` / `InternalAuthInterceptor`。
+> 对应代码：`RunnerRateLimiter` / `RedisRunnerRateLimiterAdapter` / `InternalAuthInterceptor`。
 
 ## 1. 为什么在抢单 v2 之外还需要跑腿预算
 
@@ -26,7 +26,7 @@
 - **查询另有本机恢复预算**（默认 10/s）：Redis 整体故障时仍允许少量查询把 202 请求收敛掉；
 - 新请求的限流发生在**持久请求登记之前**，避免过热请求先写库再被拒绝；**已登记请求的幂等重放优先于抢单预算**（走查询桶），避免响应丢失后因预算耗尽拿不到已确定结果。
 
-接入点：`GrabRequestUseCase.grab/query`。v1 同步 `/grab` 保持原行为用于回滚，不在此预算内；
+接入点：`GrabRequestService.grab/query`。v1 同步 `/grab` 保持原行为用于回滚，不在此预算内；
 正式切换后应下线 v1，统一走 v2 入口。
 
 ## 2. 内部端点第二凭证
@@ -69,7 +69,7 @@
 ## 5. 测试
 
 - 单元：`InternalAuthInterceptorTest`（未配置/错误/正确/短 token 启动失败）、
-  `GrabRequestUseCaseTest`（429/503/查询预算分支、未知结果非终态）。
+  `GrabRequestServiceTest`（429/503/查询预算分支、未知结果非终态）。
 - HTTP 契约：`GrabV2HttpContractIT`（缺/非法 X-Request-Id=400、首抢/重放/查询、429+Retry-After、202+PROCESSING）。
 - 集成：`RunnerRateLimitIT`（跨任务桶共享、单任务桶独立、查询桶独立、Retry-After > 0）。
 - 全量 `mvn -B -ntp -Dpeergrab.it=true test` 在隔离 MySQL/Redis 上执行：**465 项、0 失败、0 错误、0 跳过，其中 42 个 IT 报表文件真实执行**（2026-11-06，企业化增强后口径；P13 旧口径 350/93 已退役）。

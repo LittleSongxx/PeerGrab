@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.GrabRequestRecoveryUseCase;
+import com.peergrab.core.service.trade.GrabRequestRecoveryService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,10 +21,10 @@ public class GrabRequestRecoveryJob {
 
     private static final Logger log = LoggerFactory.getLogger(GrabRequestRecoveryJob.class);
 
-    private final GrabRequestRecoveryUseCase recoveryUseCase;
+    private final GrabRequestRecoveryService recoveryUseCase;
     private final int batchSize;
 
-    public GrabRequestRecoveryJob(GrabRequestRecoveryUseCase recoveryUseCase,
+    public GrabRequestRecoveryJob(GrabRequestRecoveryService recoveryUseCase,
                                   @Value("${peergrab.grab-request.recovery-batch:200}") int batchSize) {
         if (batchSize < 1) {
             throw new IllegalArgumentException("恢复批次数必须为正");

@@ -1,11 +1,11 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.ConfirmErrandUseCase;
-import com.peergrab.application.usecase.GrabErrandUseCase;
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.application.usecase.query.GetErrandDetailUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.domain.errand.ports.ErrandCachePort;
+import com.peergrab.core.service.trade.ConfirmErrandService;
+import com.peergrab.core.service.trade.GrabErrandService;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.service.query.ErrandDetailService;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.integration.cache.ErrandCache;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -33,11 +33,11 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class CacheConsistencyIT {
 
-    @Autowired PublishErrandUseCase publishUseCase;
-    @Autowired GrabErrandUseCase grabUseCase;
-    @Autowired ConfirmErrandUseCase confirmUseCase;
-    @Autowired GetErrandDetailUseCase detailUseCase;
-    @Autowired ErrandCachePort cache;
+    @Autowired PublishErrandService publishUseCase;
+    @Autowired GrabErrandService grabUseCase;
+    @Autowired ConfirmErrandService confirmUseCase;
+    @Autowired ErrandDetailService detailUseCase;
+    @Autowired ErrandCache cache;
     @Autowired StringRedisTemplate redis;
     @Autowired JdbcTemplate jdbc;
 
@@ -56,7 +56,7 @@ class CacheConsistencyIT {
     }
 
     private long publish(String title) {
-        var r = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var r = publishUseCase.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, title, 1000L, 1));
         return r.errandId();
     }
@@ -169,7 +169,7 @@ class CacheConsistencyIT {
         assertTrue(before.contains("\"status\":\"PUBLISHED\""));
 
         // 抢单：PUBLISHED -> LOCKED，写用例在 afterCommit 失效缓存
-        grabUseCase.grab(new GrabErrandUseCase.Command(id, 2001L, UUID.randomUUID().toString(), 60));
+        grabUseCase.grab(new GrabErrandService.Command(id, 2001L, UUID.randomUUID().toString(), 60));
 
         var after = detailUseCase.detailJson(id).orElseThrow();
         assertTrue(after.contains("\"status\":\"LOCKED\""),

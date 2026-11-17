@@ -1,10 +1,10 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.CreditCalibrationUseCase;
-import com.peergrab.domain.credit.model.CreditEvent;
-import com.peergrab.domain.credit.model.CreditEventType;
-import com.peergrab.domain.credit.ports.CreditRepository;
-import com.peergrab.infrastructure.persistence.JdbcCreditRepository;
+import com.peergrab.core.service.trade.CreditCalibrationService;
+import com.peergrab.core.model.credit.CreditEvent;
+import com.peergrab.core.model.credit.CreditEventType;
+import com.peergrab.core.repository.credit.CreditRepository;
+import com.peergrab.core.repository.credit.JdbcCreditRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,7 +31,7 @@ class CreditCalibrationIT {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired CreditRepository creditRepository;
-    @Autowired CreditCalibrationUseCase calibrationUseCase;
+    @Autowired CreditCalibrationService calibrationUseCase;
 
     @BeforeAll
     static void requireMiddleware() {

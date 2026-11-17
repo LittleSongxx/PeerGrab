@@ -1,7 +1,7 @@
 package com.peergrab.worker;
 
-import com.peergrab.domain.errand.ports.DelayMessagePort;
-import com.peergrab.domain.errand.ports.LocalMessageRepository;
+import com.peergrab.core.integration.messaging.DelayMessageSender;
+import com.peergrab.core.repository.errand.LocalMessageRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,24 +29,24 @@ public class LocalMessageRetryJob {
     private static final int MAX_RETRY = 1000;
 
     private final LocalMessageRepository localMessageRepository;
-    private final DelayMessagePort delayMessagePort;
+    private final DelayMessageSender delayMessagePort;
     private final long maxRunNanos;
     private final LongSupplier nanoTime;
 
     public LocalMessageRetryJob(LocalMessageRepository localMessageRepository,
-                                DelayMessagePort delayMessagePort) {
+                                DelayMessageSender delayMessagePort) {
         this(localMessageRepository, delayMessagePort, 10_000L);
     }
 
     @Autowired
     public LocalMessageRetryJob(LocalMessageRepository localMessageRepository,
-                                DelayMessagePort delayMessagePort,
+                                DelayMessageSender delayMessagePort,
                                 @Value("${peergrab.message.retry-max-run-ms:10000}") long maxRunMs) {
         this(localMessageRepository, delayMessagePort, maxRunMs, System::nanoTime);
     }
 
     LocalMessageRetryJob(LocalMessageRepository localMessageRepository,
-                         DelayMessagePort delayMessagePort, long maxRunMs, LongSupplier nanoTime) {
+                         DelayMessageSender delayMessagePort, long maxRunMs, LongSupplier nanoTime) {
         this.localMessageRepository = localMessageRepository;
         this.delayMessagePort = delayMessagePort;
         this.maxRunNanos = Math.max(1, maxRunMs) * 1_000_000L;

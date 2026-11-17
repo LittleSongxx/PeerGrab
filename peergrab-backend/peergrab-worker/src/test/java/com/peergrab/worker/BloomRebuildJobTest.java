@@ -1,7 +1,7 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.query.BloomRebuildUseCase;
-import com.peergrab.domain.errand.ports.ErrandCachePort;
+import com.peergrab.core.service.query.BloomRebuildService;
+import com.peergrab.core.integration.cache.ErrandCache;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.redisson.api.RLock;
@@ -18,8 +18,8 @@ class BloomRebuildJobTest {
     @Test
     @DisplayName("周期校准在索引就绪时也执行全量重建，修复已就绪但漏登记的 id")
     void periodicRefreshRebuildsEvenWhenReady() throws Exception {
-        BloomRebuildUseCase rebuild = mock(BloomRebuildUseCase.class);
-        ErrandCachePort cache = mock(ErrandCachePort.class);
+        BloomRebuildService rebuild = mock(BloomRebuildService.class);
+        ErrandCache cache = mock(ErrandCache.class);
         RedissonClient redisson = mock(RedissonClient.class);
         RLock lock = mock(RLock.class);
         when(cache.isDegraded()).thenReturn(false);
@@ -39,8 +39,8 @@ class BloomRebuildJobTest {
     @Test
     @DisplayName("Redis 降级时跳过周期重建")
     void degradedCacheSkipsRefresh() {
-        BloomRebuildUseCase rebuild = mock(BloomRebuildUseCase.class);
-        ErrandCachePort cache = mock(ErrandCachePort.class);
+        BloomRebuildService rebuild = mock(BloomRebuildService.class);
+        ErrandCache cache = mock(ErrandCache.class);
         RedissonClient redisson = mock(RedissonClient.class);
         when(cache.isDegraded()).thenReturn(true);
 

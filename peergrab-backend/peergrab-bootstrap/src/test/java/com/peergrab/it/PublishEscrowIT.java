@@ -1,9 +1,9 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.domain.wallet.model.AccountType;
-import com.peergrab.domain.wallet.ports.WalletRepository;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.model.wallet.AccountType;
+import com.peergrab.core.repository.wallet.WalletRepository;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import org.junit.jupiter.api.*;
@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class PublishEscrowIT {
 
-    @Autowired PublishErrandUseCase publishUseCase;
+    @Autowired PublishErrandService publishUseCase;
     @Autowired WalletRepository walletRepository;
     @Autowired JdbcTemplate jdbc;
 
@@ -51,7 +51,7 @@ class PublishEscrowIT {
     void publish_freezes_reward_with_balanced_ledger() {
         long before = walletRepository.findByOwner(1001L, AccountType.USER).orElseThrow().available().cents();
 
-        var result = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var result = publishUseCase.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, "bench_托管测试", 1500L, 1));
         run.track(result.errandId());
 
@@ -89,7 +89,7 @@ class PublishEscrowIT {
         Integer errandsBefore = jdbc.queryForObject("SELECT COUNT(*) FROM errand", Integer.class);
 
         BizException ex = assertThrows(BizException.class, () ->
-                publishUseCase.publish(new PublishErrandUseCase.Command(
+                publishUseCase.publish(new PublishErrandService.Command(
                         1L, 1001L, ErrandType.BUY, "bench_超额悬赏", 999999999L, 1)));
         assertEquals(ErrorCode.INSUFFICIENT_BALANCE, ex.code());
 

@@ -1,10 +1,13 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.SettleErrandUseCase;
-import com.peergrab.domain.errand.model.Errand;
-import com.peergrab.domain.recon.ports.ReconRepository;
-import com.peergrab.domain.wallet.model.AccountType;
-import com.peergrab.domain.wallet.ports.WalletRepository;
+import com.peergrab.core.model.errand.Errand;
+
+import com.peergrab.shared.Result;
+
+import com.peergrab.core.service.trade.SettleErrandService;
+import com.peergrab.core.repository.recon.ReconRepository;
+import com.peergrab.core.model.wallet.AccountType;
+import com.peergrab.core.repository.wallet.WalletRepository;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -41,7 +44,7 @@ class SettleConcurrencyIT {
     private static final long RUNNER = 2001L;
     private static final long PUBLISHER = 1001L;
 
-    @Autowired SettleErrandUseCase settleUseCase;
+    @Autowired SettleErrandService settleUseCase;
     @Autowired WalletRepository walletRepository;
     @Autowired ReconRepository reconRepository;
     @Autowired JdbcTemplate jdbc;
@@ -165,7 +168,7 @@ class SettleConcurrencyIT {
             pool.submit(() -> {
                 try {
                     var r = settleUseCase.settle(errandId, PUBLISHER);
-                    if (r == SettleErrandUseCase.Result.SETTLED) settled.incrementAndGet();
+                    if (r == SettleErrandService.Result.SETTLED) settled.incrementAndGet();
                     else conflict.incrementAndGet();
                 } catch (Exception e) {
                     failed.incrementAndGet();
@@ -254,7 +257,7 @@ class SettleConcurrencyIT {
                 try {
                     fire.await();
                     var r = settleUseCase.settle(errandId, PUBLISHER);
-                    if (r == SettleErrandUseCase.Result.SETTLED) settled.incrementAndGet();
+                    if (r == SettleErrandService.Result.SETTLED) settled.incrementAndGet();
                     else already.incrementAndGet();
                 } catch (Exception ignored) {
                     // 并发下少数请求可能因行锁竞争抛异常，不影响"恰好一次成功"的判定

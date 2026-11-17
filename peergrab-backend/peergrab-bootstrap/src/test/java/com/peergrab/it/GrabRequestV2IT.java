@@ -1,11 +1,11 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.GrabErrandUseCase;
-import com.peergrab.application.usecase.GrabRequestRecoveryUseCase;
-import com.peergrab.application.usecase.GrabRequestUseCase;
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.domain.errand.model.ErrandStatus;
-import com.peergrab.domain.errand.model.ErrandType;
+import com.peergrab.core.service.trade.GrabErrandService;
+import com.peergrab.core.service.trade.GrabRequestRecoveryService;
+import com.peergrab.core.service.trade.GrabRequestService;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.model.errand.ErrandStatus;
+import com.peergrab.core.model.errand.ErrandType;
 import com.peergrab.shared.ErrorCode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -35,10 +35,10 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class GrabRequestV2IT {
 
-    @Autowired PublishErrandUseCase publishUseCase;
-    @Autowired GrabRequestUseCase grabRequestUseCase;
-    @Autowired GrabRequestRecoveryUseCase recoveryUseCase;
-    @Autowired GrabErrandUseCase legacyGrabUseCase;
+    @Autowired PublishErrandService publishUseCase;
+    @Autowired GrabRequestService grabRequestUseCase;
+    @Autowired GrabRequestRecoveryService recoveryUseCase;
+    @Autowired GrabErrandService legacyGrabUseCase;
     @Autowired JdbcTemplate jdbc;
 
     @BeforeAll
@@ -127,7 +127,7 @@ class GrabRequestV2IT {
         long errandId = publish();
         String requestId = UUID.randomUUID().toString();
         // 先用 v1 用例完成抢单事实（grab_record 已落库），再伪造一条未终结的请求行。
-        var grabbed = legacyGrabUseCase.grab(new GrabErrandUseCase.Command(errandId, 2001L, requestId));
+        var grabbed = legacyGrabUseCase.grab(new GrabErrandService.Command(errandId, 2001L, requestId));
         assertTrue(grabbed.grabbed(), "前置抢单应成功: " + grabbed);
         insertStaleRequest(errandId, 2001L, requestId, "PROCESSING");
 
@@ -140,7 +140,7 @@ class GrabRequestV2IT {
     }
 
     private long publish() {
-        var result = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var result = publishUseCase.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, "v2-幂等测试-" + UUID.randomUUID(), 800L, 1));
         assertEquals(ErrandStatus.PUBLISHED, result.status());
         return result.errandId();

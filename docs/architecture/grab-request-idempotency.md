@@ -2,7 +2,7 @@
 
 > 状态：已实施（P12）。本文说明为什么在既有“四层防护 + DB CAS”之外再引入一层**数据库请求事实**，
 > 以及它如何与 Redis 预占、数据库终裁、Worker 恢复协同工作。
-> 对应代码：`peergrab-core/.../GrabRequestUseCase.java`、
+> 对应代码：`peergrab-core/.../GrabRequestService.java`、
 > `peergrab-core/.../JdbcGrabRequestRepository.java`、
 > `peergrab-worker/.../GrabRequestRecoveryJob.java`。
 
@@ -53,7 +53,7 @@ PROCESSING ──(抢中/确定失败)──> SUCCEEDED / REJECTED
 
 与 v1 的关系：
 - v1 `POST /grab` 保留，供灰度与回滚；v2 使用独立路径，不改变旧契约；
-- v2 内部复用 `GrabErrandUseCase`，四层防护、DB CAS、候选队列、超时消息等语义完全一致；
+- v2 内部复用 `GrabErrandService`，四层防护、DB CAS、候选队列、超时消息等语义完全一致；
 - 禁止 v1/v2 写进程长期混跑：切换完成后应下线 v1 端点或加配置开关。
 
 ## 4. 执行流程
@@ -71,7 +71,7 @@ PROCESSING ──(抢中/确定失败)──> SUCCEEDED / REJECTED
 6. 登记 grab_request(PROCESSING, token, lease)
    - 唯一键冲突 → 说明并发同 ID，重读后重放
 7. expectedRound / 任务状态前置校验，不满足则终结为 REJECTED
-8. 调 GrabErrandUseCase.grab（Redis 预占 + DB CAS + 候选队列 + 超时消息）
+8. 调 GrabErrandService.grab（Redis 预占 + DB CAS + 候选队列 + 超时消息）
 9. 把结果写回请求行（条件 UPDATE token+PROCESSING+租约）
    - 成功 → SUCCEEDED / 200
    - 业务失败 → REJECTED / 对应 HTTP 状态码
@@ -131,7 +131,7 @@ PROCESSING ──(抢中/确定失败)──> SUCCEEDED / REJECTED
 
 ## 9. 验证
 
-- 单元测试：`GrabRequestUseCaseTest`（登记/重放/冲突/过期轮次/202 查询）、
+- 单元测试：`GrabRequestServiceTest`（登记/重放/冲突/过期轮次/202 查询）、
   `GrabRequestStepTest`（提交恢复/未提交过期/幂等）；
 - 集成测试：`GrabRequestV2IT`（同 ID 单事实、换轮次冲突、失败重放、恢复收敛）；
 - 压测：沿用 S1/S2/S4 计划，v2 主要新增“同 requestId 重放零额外业务写入”的断言；

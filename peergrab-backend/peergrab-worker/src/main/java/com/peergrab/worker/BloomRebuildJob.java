@@ -1,7 +1,7 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.query.BloomRebuildUseCase;
-import com.peergrab.domain.errand.ports.ErrandCachePort;
+import com.peergrab.core.service.query.BloomRebuildService;
+import com.peergrab.core.integration.cache.ErrandCache;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
@@ -35,13 +35,13 @@ public class BloomRebuildJob {
     private static final Logger log = LoggerFactory.getLogger(BloomRebuildJob.class);
     private static final String REBUILD_LOCK = "bloom:rebuild:lock";
 
-    private final BloomRebuildUseCase rebuildUseCase;
-    private final ErrandCachePort cache;
+    private final BloomRebuildService rebuildUseCase;
+    private final ErrandCache cache;
     private final RedissonClient redisson;
     private final boolean bloomEnabled;
 
-    public BloomRebuildJob(BloomRebuildUseCase rebuildUseCase,
-                           ErrandCachePort cache,
+    public BloomRebuildJob(BloomRebuildService rebuildUseCase,
+                           ErrandCache cache,
                            @Lazy RedissonClient redisson,
                            @Value("${peergrab.cache.bloom-enabled:true}") boolean bloomEnabled) {
         this.rebuildUseCase = rebuildUseCase;

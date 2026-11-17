@@ -1,8 +1,8 @@
 package com.peergrab.worker;
 
-import com.peergrab.domain.errand.ports.CacheEvictDelayPort;
-import com.peergrab.domain.errand.ports.ErrandCachePort;
-import com.peergrab.infrastructure.tracing.TraceMessaging;
+import com.peergrab.core.integration.cache.CacheEvictionScheduler;
+import com.peergrab.core.integration.cache.ErrandCache;
+import com.peergrab.core.integration.tracing.TraceMessaging;
 import com.peergrab.shared.MessagePayloadCodec;
 import jakarta.annotation.PreDestroy;
 import org.apache.rocketmq.client.apis.ClientConfiguration;
@@ -39,7 +39,7 @@ public class CacheEvictConsumer {
 
     private final ClientServiceProvider provider;
     private final ClientConfiguration configuration;
-    private final ErrandCachePort cache;
+    private final ErrandCache cache;
     private final String group;
     private final String topic;
 
@@ -55,7 +55,7 @@ public class CacheEvictConsumer {
 
     public CacheEvictConsumer(ClientServiceProvider provider,
                               ClientConfiguration configuration,
-                              ErrandCachePort cache,
+                              ErrandCache cache,
                               @Value("${peergrab.mq.group.cache-evict:peergrab-cache-evict-consumer}") String group,
                               @Value("${peergrab.mq.topic.cache-evict:errand-cache-evict}") String topic) {
         this.provider = provider;
@@ -87,7 +87,7 @@ public class CacheEvictConsumer {
                         : traceMessaging.withConsumerSpan("cache-evict.consume", topic,
                                 msg.getProperties(), () -> consume(msg)))
                 .build();
-        log.info("延迟双删消费者已启动 topic={} group={}", CacheEvictDelayPort.TOPIC_CACHE_EVICT, group);
+        log.info("延迟双删消费者已启动 topic={} group={}", CacheEvictionScheduler.TOPIC_CACHE_EVICT, group);
     }
 
     private ConsumeResult consume(MessageView msg) {

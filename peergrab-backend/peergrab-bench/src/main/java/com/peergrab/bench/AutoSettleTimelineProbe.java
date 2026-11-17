@@ -1,6 +1,8 @@
 package com.peergrab.bench;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.DriverManager;
+
 import com.peergrab.shared.MessagePayloadCodec;
 import org.apache.rocketmq.client.apis.ClientConfiguration;
 import org.apache.rocketmq.client.apis.ClientServiceProvider;
@@ -9,7 +11,6 @@ import org.apache.rocketmq.client.apis.producer.Producer;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;

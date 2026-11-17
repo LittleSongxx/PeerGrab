@@ -19,8 +19,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 @SpringBootApplication
 @ComponentScan(basePackages = {
         "com.peergrab.worker",
-        "com.peergrab.application",
-        "com.peergrab.infrastructure"
+        "com.peergrab.core"
 })
 @EnableScheduling
 @EnableTransactionManagement

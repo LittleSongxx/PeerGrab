@@ -50,7 +50,7 @@ grep -n "CREATE TABLE\|UNIQUE KEY" peergrab-backend/peergrab-core/src/main/resou
 # 1b) init.sql 由 V1 生成，校验一致：python3 scripts/generate_init_sql.py --check
 
 # 2) 抢单终裁 SQL：状态 + 版本 + 名额三条件
-grep -n "casLockForRunner" -A 14 peergrab-backend/peergrab-core/src/main/java/com/peergrab/infrastructure/persistence/JdbcErrandRepository.java
+grep -n "casLockForRunner" -A 14 peergrab-backend/peergrab-core/src/main/java/com/peergrab/core/repository/errand/JdbcErrandRepository.java
 
 # 3) 配置键总量：@Value 读取的键 vs 仅 @ConditionalOnProperty 的开关
 grep -rhoE '\$\{peergrab\.[a-zA-Z0-9._-]+' --include=*.java peergrab-backend | sort -u | wc -l
@@ -62,8 +62,8 @@ grep -rhoE '\$\{peergrab\.[a-zA-Z0-9._-]+' --include=*.java peergrab-backend | s
 
 PeerGrab 是**校园跑腿悬赏交易平台**：发单人发布悬赏并同步托管资金，跑腿者竞争唯一名额，履约后结算，取消走退款，争议由仲裁员裁决（判给跑腿 / 发单人，或按比例 SPLIT 分账）。它的技术内核不是"跑腿业务"，而是三件事的组合：
 
-1. **发布即托管**：任务、本任务一对 ESCROW/COMMISSION 账户、托管单、扣款、复式分录在同一个 MySQL 本地事务里提交（`PublishErrandUseCase`）。
-2. **并发抢单的零超卖**：Redis Lua 预占削峰 + MySQL CAS 与双唯一索引终裁（`GrabErrandUseCase` / `GrabTransactionalStep`）。
+1. **发布即托管**：任务、本任务一对 ESCROW/COMMISSION 账户、托管单、扣款、复式分录在同一个 MySQL 本地事务里提交（`PublishErrandService`）。
+2. **并发抢单的零超卖**：Redis Lua 预占削峰 + MySQL CAS 与双唯一索引终裁（`GrabErrandService` / `GrabTransactionalStep`）。
 3. **可补偿的异步**：延迟消息主通道 + 本地消息表/outbox + 数据库扫描兜底，MQ 故障时资金事务照常提交（`local_message` / `fund_event_outbox`）。
 
 2026-11 的企业化增强在此之上补齐了身份与 RBAC、学生认证、双向评价、楼栋距离计价、模拟支付/提现、后台审核与链路追踪；这些能力按 `Enterprise-aligned` 落地（外部通道仍是 mock/本地适配器），分级与边界见 [decision-register.md](decision-register.md)。
@@ -74,12 +74,12 @@ PeerGrab 是**校园跑腿悬赏交易平台**：发单人发布悬赏并同步�
 
 | 角色 | 身份来源 | 关键约束 | 代码落点 |
 | --- | --- | --- | --- |
-| 发单人（演示 `1001`） | `app_user` + `user_credential`（BCrypt）；token 生产为 MySQL 真值 JWT | 只能发布、取消、确认结算、发起争议、评价跑腿；不能抢自己的单 | `LoginUseCase`、`PublishErrandUseCase.publish`、`SELF_GRAB_FORBIDDEN` |
-| 跑腿者（演示 `2001`/`2002`） | 同上 | 信用分 ≥ `credit.min-score`、在途任务 < `credit.max-ongoing`、**学生认证必须 APPROVED**（`identity.verification.require-approved-runner=true`；`app_user` 中不存在的历史/压测合成身份按兼容放行）、同一轮只能占一个名额 | `GrabErrandUseCase`、`StudentVerificationPolicy`、`grab_record` 双唯一索引 |
-| 仲裁员（演示 `9001`） | `user_role` = `ARBITRATOR` | 禁止发布与抢单；不得是争议当事人；裁决 `RUNNER`/`PUBLISHER`/`SPLIT` | `ActorRolePolicy`、`ArbitrateErrandUseCase`、`ArbitrationSplitCalculator` |
+| 发单人（演示 `1001`） | `app_user` + `user_credential`（BCrypt）；token 生产为 MySQL 真值 JWT | 只能发布、取消、确认结算、发起争议、评价跑腿；不能抢自己的单 | `LoginService`、`PublishErrandService.publish`、`SELF_GRAB_FORBIDDEN` |
+| 跑腿者（演示 `2001`/`2002`） | 同上 | 信用分 ≥ `credit.min-score`、在途任务 < `credit.max-ongoing`、**学生认证必须 APPROVED**（`identity.verification.require-approved-runner=true`；`app_user` 中不存在的历史/压测合成身份按兼容放行）、同一轮只能占一个名额 | `GrabErrandService`、`StudentVerificationPolicy`、`grab_record` 双唯一索引 |
+| 仲裁员（演示 `9001`） | `user_role` = `ARBITRATOR` | 禁止发布与抢单；不得是争议当事人；裁决 `RUNNER`/`PUBLISHER`/`SPLIT` | `ActorRolePolicy`、`ArbitrateErrandService`、`ArbitrationSplitCalculator` |
 | 管理员（演示 `9002`） | `user_role` = `ADMIN` | 学生认证审核、提现审批、后台查询；不得成为交易当事人 | `/api/admin/**` 控制器、`admin_audit_log` |
 
-**身份真值进入数据库**：`app_user`（用户名唯一、`ACTIVE`/`DISABLED`、评分聚合）、`user_credential`（BCrypt）、`user_role`（`USER`/`ARBITRATOR`/`ADMIN`）、`student_verification`（一用户一活跃档案，`PENDING`/`APPROVED`/`REJECTED`）。登录不再信任固定演示口令，`LoginUseCase` 校验 BCrypt 与账号状态；演示身份 `1001/2001/2002/9001/9002` 由 V2 seed 写入，密码走环境变量。钱包仍按需幂等开户：`USER` 按用户 ID，`ESCROW`/`COMMISSION` 按 `errandId`，`PLATFORM` 固定 `owner_id=0`。
+**身份真值进入数据库**：`app_user`（用户名唯一、`ACTIVE`/`DISABLED`、评分聚合）、`user_credential`（BCrypt）、`user_role`（`USER`/`ARBITRATOR`/`ADMIN`）、`student_verification`（一用户一活跃档案，`PENDING`/`APPROVED`/`REJECTED`）。登录不再信任固定演示口令，`LoginService` 校验 BCrypt 与账号状态；演示身份 `1001/2001/2002/9001/9002` 由 V2 seed 写入，密码走环境变量。钱包仍按需幂等开户：`USER` 按用户 ID，`ESCROW`/`COMMISSION` 按 `errandId`，`PLATFORM` 固定 `owner_id=0`。
 
 ### 1.3 主链路时序
 
@@ -120,13 +120,13 @@ sequenceDiagram
 
 | 分支 | 触发 | 资金结果 | 代码落点 |
 | --- | --- | --- | --- |
-| 取消退款 | `PUBLISHED` 且无人接单 | 托管全额退回发单人，escrow → REFUNDED | `RefundErrandUseCase`、`casEscrowStatus` |
-| 确认超时递补 | `LOCKED` 且 `confirm_deadline_at <= NOW(3)` | 资金不动，只换人；连续 5 次后回退重开 | `TimeoutTransferUseCase.handleTimeout` |
-| 自动结算 | `DELIVERED` 且 `auto_settle_deadline_at <= NOW(3)` | 托管 → 跑腿 + 佣金 | `SettleErrandUseCase.settle` / `settleAutoBatch` |
-| 争议仲裁 | 三方任一状态下发起 | 资金原地冻结；裁决后按 `RUNNER`/`PUBLISHER` 单向释放，或 `SPLIT` 按比例分账 | `DisputeErrandUseCase`、`ArbitrateErrandUseCase`、`ArbitrationSplitCalculator` |
-| 消息早到 | 自动结算消息早于数据库截止时间 | 不动账，返回 `NOT_DUE` 并 ACK | `SettleErrandUseCase.settle`、`AutoSettleConsumer` |
+| 取消退款 | `PUBLISHED` 且无人接单 | 托管全额退回发单人，escrow → REFUNDED | `RefundErrandService`、`casEscrowStatus` |
+| 确认超时递补 | `LOCKED` 且 `confirm_deadline_at <= NOW(3)` | 资金不动，只换人；连续 5 次后回退重开 | `TimeoutTransferService.handleTimeout` |
+| 自动结算 | `DELIVERED` 且 `auto_settle_deadline_at <= NOW(3)` | 托管 → 跑腿 + 佣金 | `SettleErrandService.settle` / `settleAutoBatch` |
+| 争议仲裁 | 三方任一状态下发起 | 资金原地冻结；裁决后按 `RUNNER`/`PUBLISHER` 单向释放，或 `SPLIT` 按比例分账 | `DisputeErrandService`、`ArbitrateErrandService`、`ArbitrationSplitCalculator` |
+| 消息早到 | 自动结算消息早于数据库截止时间 | 不动账，返回 `NOT_DUE` 并 ACK | `SettleErrandService.settle`、`AutoSettleConsumer` |
 | 部分分账仲裁 | 仲裁员选 `SPLIT` 并给出 `runnerAmountCents` | `runnerGross ∈ (0,total)`，佣金向下取整、余额归退款；三者相加恒等于托管额 | `ArbitrationSplitCalculator`、`arbitration_record` |
-| 提现审核 | 用户提交提现（可用→冻结）→ 管理员通过/拒绝/超时 | 通过：冻结转出到 `PLATFORM`；拒绝或超时：解冻回可用（不写流水） | `RequestWithdrawUseCase`、`ApproveWithdrawUseCase`、`PendingWithdrawExpiryJob` |
+| 提现审核 | 用户提交提现（可用→冻结）→ 管理员通过/拒绝/超时 | 通过：冻结转出到 `PLATFORM`；拒绝或超时：解冻回可用（不写流水） | `RequestWithdrawService`、`ApproveWithdrawService`、`PendingWithdrawExpiryJob` |
 
 ### 1.5 业务能力边界（能跑通的）
 
@@ -228,14 +228,14 @@ INV-1 是硬约束，验收方式是"成功数严格等于名额数 + 数据库 
 
 | 阶段 | 代码 | 关键行为 |
 | --- | --- | --- |
-| 前置 | `GrabErrandUseCase.grab` | requestId 校验 → `ActorRolePolicy.isArbitrator` → 任务存在 → 自抢拒绝 → 幂等回放 |
+| 前置 | `GrabErrandService.grab` | requestId 校验 → `ActorRolePolicy.isArbitrator` → 任务存在 → 自抢拒绝 → 幂等回放 |
 | L1 限流 | `RedisGrabRateLimiterAdapter`（`errand-rate-limit.lua`，跨副本令牌桶） | 按 `errandId` 限流，默认 500/s、burst 1000，`grab.limit.*`；Redis 不可用降级本机固定窗口 |
-| 跑腿预算 | `RunnerRateLimiterPort` / `RedisRunnerRateLimiterAdapter` | 跨任务桶 2/s(burst 4)、单任务桶 0.5/s(burst 2)、查询桶 5/s(burst 10)；Lua 先检查后扣减，Redis 不可用返回 503 |
-| L2 资格 | `CreditRepository.scoreOf`、`ErrandQueryPort.countOngoingByRunner`、`StudentVerificationPolicy` | 信用分读 `credit_score`、学生认证查 `student_verification`（`APPROVED` 才能抢），客户端传值被忽略 |
+| 跑腿预算 | `RunnerRateLimiter` / `RedisRunnerRateLimiterAdapter` | 跨任务桶 2/s(burst 4)、单任务桶 0.5/s(burst 2)、查询桶 5/s(burst 10)；Lua 先检查后扣减，Redis 不可用返回 503 |
+| L2 资格 | `CreditRepository.scoreOf`、`ErrandQueryRepository.countOngoingByRunner`、`StudentVerificationPolicy` | 信用分读 `credit_score`、学生认证查 `student_verification`（`APPROVED` 才能抢），客户端传值被忽略 |
 | L3 预占 | `RedisGrabSlotAdapter` + `RedisLuaConfig` | hash tag 同槽、requestId 幂等、名额守恒、同用户防重、pending 窗口 |
 | L4 终裁 | `GrabTransactionalStep.lockAndRecord` | `runner_quota_lock` → `casLockForRunner` → `ensureUserAccount` → `grab_record` → 状态日志 |
-| 失败补偿 | `GrabErrandUseCase.rollbackIfReserved` / `healStaleRedisReservation` | 仅在确认未落库时回滚预占；DB 仍 PUBLISHED 时清理陈旧快照 |
-| 候选入队 | `CandidateQueuePort` / `JdbcCandidateQueueAdapter` | 失败者写 `candidate_offer`（DB 权威，`FOR UPDATE SKIP LOCKED` 领取；`candidate.store=redis` 时才走旧 ZSET） |
+| 失败补偿 | `GrabErrandService.rollbackIfReserved` / `healStaleRedisReservation` | 仅在确认未落库时回滚预占；DB 仍 PUBLISHED 时清理陈旧快照 |
+| 候选入队 | `CandidateQueue` / `JdbcCandidateQueueAdapter` | 失败者写 `candidate_offer`（DB 权威，`FOR UPDATE SKIP LOCKED` 领取；`candidate.store=redis` 时才走旧 ZSET） |
 | 观测 | `GrabPhaseMetrics` | 按阶段打点：限流、信用读、在途读、预占、DB 事务、回放、候选入队 |
 
 终裁 SQL 一共四个条件，缺一不可：
@@ -264,7 +264,7 @@ v1 的请求幂等只在“抢中落库后”可回放（`grab_record.uk_errand_
 | 未知结果 | v1 的 `GRAB_CONFLICT`/`INTERNAL_ERROR` 不直接落 REJECTED：先按 `grab_record` 复核，未提交则保持 PROCESSING 交给重放/租约 | 避免把“可能已提交”永久记成失败 |
 | 过期轮次 | 登记时记录 `expectedRound`（执行前比对）与 `baseErrandVersion`（存档用于审计/恢复定位），round 不匹配即 `STALE_VERSION` | 客户端必须回传详情里的 round |
 
-执行仍复用 `GrabErrandUseCase`：Redis Lua 预占、DB CAS、双唯一索引、候选队列、超时消息全部不变；
+执行仍复用 `GrabErrandService`：Redis Lua 预占、DB CAS、双唯一索引、候选队列、超时消息全部不变；
 v2 只是把“请求生命周期”持久化。接口并存：v1 `/grab`、v2 `/grab-v2`，可独立回滚。
 
 ### 3.3 方案演进矩阵
@@ -285,11 +285,11 @@ v2 只是把“请求生命周期”持久化。接口并存：v1 `/grab`、v2 `
 1. **Redis 是可丢的**：生产 `allkeys-lru`，名额键可能被淘汰。此时 `SlotOutcome.SLOT_MISSING` 走 DB CAS，正确性不变，削峰能力下降。这是刻意选择：缓存/名额/榜单都可重建，唯一真值在 MySQL。
 2. **预占残留**：Lua 成功但进程崩溃时，`grabbed` 集合可能残留。抢单路径在"DB 仍 PUBLISHED"时清理陈旧快照（`healStaleRedisReservation`），把最长 7 天的误判压到一次请求。
 3. **pending 窗口**：`SLOT_FULL` 且存在并发预占位时返回 `GRAB_CONFLICT`，窗口约 10 秒；该分支不入候选队列，属于已知边界（见分析报告 §10.1）。
-4. **单名额**：`PublishErrandUseCase` 显式拒绝 `slotTotal != 1`，因为托管单、确认窗口、当前跑腿都按"一个名额"建模。多名额是模型改造，不是配置项。
+4. **单名额**：`PublishErrandService` 显式拒绝 `slotTotal != 1`，因为托管单、确认窗口、当前跑腿都按"一个名额"建模。多名额是模型改造，不是配置项。
 5. **候选队列容量与排序**：DB 权威表 `candidate_offer`，`priority = 抢单时间毫秒 − 信用分×10`，`idx_candidate_poll(status, priority, id)` 支撑领取；终态按 `retention.candidate-cleanup-days=7` 清理。队列深度对递补时延的影响仍未压测 `[待补充]`。
 6. **限流是跨副本热点桶，不是全局限流**：`RedisGrabRateLimiterAdapter` 按 `errandId` 走 Redis Lua 令牌桶（跨副本共享），Redis 不可用降级本机固定窗口；它只保护单任务热点，不做 IP/路由级预算（留给 Nginx）。
 7. **v2 与 v1 并存**：当前 `/grab` 与 `/grab-v2` 同时可用，切换期需要明确前端版本；禁止 v1/v2 写进程长期混跑，否则同一 requestId 的持久化位置不同、重放口径会分叉。
-8. **跑腿预算只覆盖 v2 入口**：跨任务/单任务/查询桶在 `GrabRequestUseCase` 内执行，v1 同步端点不在此预算内；切换完成后应删除 v1。限流维度是已认证 `runnerId`，来源 IP/路由预算留给 Nginx 层。429/503 响应带 `Retry-After`（秒），客户端保留 requestId 等待后重试；终态重放优先于抢单预算。
+8. **跑腿预算只覆盖 v2 入口**：跨任务/单任务/查询桶在 `GrabRequestService` 内执行，v1 同步端点不在此预算内；切换完成后应删除 v1。限流维度是已认证 `runnerId`，来源 IP/路由预算留给 Nginx 层。429/503 响应带 `Retry-After`（秒），客户端保留 requestId 等待后重试；终态重放优先于抢单预算。
 
 ## 4. 链路 L2：超时递补与自动结算
 
@@ -319,9 +319,9 @@ v2 只是把“请求生命周期”持久化。接口并存：v1 `/grab`、v2 `
 
 | 环节 | 代码 | 关键行为 |
 | --- | --- | --- |
-| 抢中后登记 | `GrabErrandUseCase.afterCommittedGrab` → `TimeoutTransferUseCase.scheduleFirstTimeout` → `TimeoutTransferStep.enqueueTimeout` | 独立事务写 `local_message`（PENDING），返回待发消息 |
+| 抢中后登记 | `GrabErrandService.afterCommittedGrab` → `TimeoutTransferService.scheduleFirstTimeout` → `TimeoutTransferStep.enqueueTimeout` | 独立事务写 `local_message`（PENDING），返回待发消息 |
 | 即时投递 | `TimeoutMessageDispatcher` | 有界队列 + 独立线程池；队列满/不可用只计数（`deferred`），消息留 PENDING |
-| 到期消费 | `TimeoutTransferConsumer` → `TimeoutTransferUseCase.handleTimeout` | 先查库复核状态与 round，再用数据库时钟判断是否真到期 |
+| 到期消费 | `TimeoutTransferConsumer` → `TimeoutTransferService.handleTimeout` | 先查库复核状态与 round，再用数据库时钟判断是否真到期 |
 | 递补事务 | `TimeoutTransferStep.transfer` | 额度行锁 → `casTransferToNext` → 补 `grab_record` → 状态日志（`LOCKED→LOCKED`） → 下一轮 `local_message` |
 | 回退事务 | `TimeoutTransferStep.revert` | `casRevertToPublished`（`slot_taken-1`、`transfer_count=0`、`round+1`） → 扣信用分 → 站内消息 |
 | 兜底扫描 | `TimeoutScanJob` / `AutoSettleScanJob` | 游标分页 + 时间预算；失败项先落 `worker_scan_retry` 再推进游标 |
@@ -386,13 +386,13 @@ v2 只是把“请求生命周期”持久化。接口并存：v1 `/grab`、v2 `
 
 | 动作 | 同一事务内 | 事务外/提交后 | 代码 |
 | --- | --- | --- | --- |
-| 发布 | 本任务 ESCROW/COMMISSION 开户、扣款分录、本任务 ESCROW 入账、`escrow_order` HELD、`errand` DRAFT→PUBLISHED、`publish_request` 完成 | 名额键、Bloom、缓存失效 | `PublishErrandUseCase.publish` |
-| 结算 | `errand` CAS、`escrow_order` CAS、两条/三条分录、信用事件、`fund_event_outbox` | 审计、榜单、缓存、实时推送 | `SettleErrandUseCase.settle` |
-| 退款 | `errand` CAS、escrow CAS、退款分录、outbox | 同上 | `RefundErrandUseCase` |
+| 发布 | 本任务 ESCROW/COMMISSION 开户、扣款分录、本任务 ESCROW 入账、`escrow_order` HELD、`errand` DRAFT→PUBLISHED、`publish_request` 完成 | 名额键、Bloom、缓存失效 | `PublishErrandService.publish` |
+| 结算 | `errand` CAS、`escrow_order` CAS、两条/三条分录、信用事件、`fund_event_outbox` | 审计、榜单、缓存、实时推送 | `SettleErrandService.settle` |
+| 退款 | `errand` CAS、escrow CAS、退款分录、outbox | 同上 | `RefundErrandService` |
 | 仲裁 | escrow CAS、按 favor 单向释放（`RUNNER`/`PUBLISHER`）或按比例分账（`SPLIT`）、outbox | 同上 | `ArbitrateSettleStep`、`ArbitrationSplitCalculator` |
-| 充值 | `recharge_order` SUCCEEDED、`PLATFORM` 扣减、用户 `USER` 入账、两腿流水 `recharge:{orderId}` | Mock 渠道调用（同步成功） | `RechargeUseCase`、`MockPaymentGatewayAdapter` |
-| 提现申请 | 用户 `available → frozen`、`wallet_hold(HELD)` | 无账本流水 | `RequestWithdrawUseCase` |
-| 提现审核 | 提现单 CAS、用户 `frozen` 扣减、`PLATFORM` 入账、两腿流水 `withdraw:{withdrawId}`、hold `HELD → RELEASED` | Mock 出款、审计、通知 | `ApproveWithdrawUseCase`、`RejectWithdrawUseCase` |
+| 充值 | `recharge_order` SUCCEEDED、`PLATFORM` 扣减、用户 `USER` 入账、两腿流水 `recharge:{orderId}` | Mock 渠道调用（同步成功） | `RechargeService`、`MockPaymentGatewayAdapter` |
+| 提现申请 | 用户 `available → frozen`、`wallet_hold(HELD)` | 无账本流水 | `RequestWithdrawService` |
+| 提现审核 | 提现单 CAS、用户 `frozen` 扣减、`PLATFORM` 入账、两腿流水 `withdraw:{withdrawId}`、hold `HELD → RELEASED` | Mock 出款、审计、通知 | `ApproveWithdrawService`、`RejectWithdrawService` |
 
 提交后的副作用逐项 `try/catch` 并计数（`peergrab.settle.side_effect.failures`）：资金已提交的事实不能因为审计或推送失败而被误报为失败。
 
@@ -463,7 +463,7 @@ flowchart TD
 | --- | --- | --- |
 | 提交后删除 | 让下一次读回源 | `CacheEvictSupport.evictAfterCommit` |
 | 延迟双删（可选，默认关闭） | 覆盖"读回填与写并发"的窗口；`cache.double-delete-enabled` 默认 `false`（decision-register 列为可选对照） | `RocketMqCacheEvictAdapter`（有界发送池，失败计数） |
-| 抽样校验 | 主动发现不一致并修正 | `CacheConsistencyCheckUseCase`（含负值/空值缓存核对）、`sync_diff` |
+| 抽样校验 | 主动发现不一致并修正 | `CacheConsistencyCheckService`（含负值/空值缓存核对）、`sync_diff` |
 | Bloom 判否 | 防穿透 | `bloom-enabled`、`bloom-audit-denominator=100`、`bloom-refresh-interval-ms=1800000` |
 | 本地降级 | Redis 故障时短期复用已验证详情 | `cache.local-fallback-ttl-millis=1000`、`local-fallback-max-entries=10000` |
 | 失效通知 | 跨实例失效 | `errand-cache-evict` 延迟 Topic |
@@ -507,10 +507,10 @@ flowchart TD
 | --- | --- | --- |
 | JWT 校验 | `JwtAuthAdapter.resolve` | 查 `auth_token_session`（未撤销、未过期），本地正结果缓存 `auth.resolve-cache-ms=1000` |
 | 刷新令牌 | `auth_refresh_token` | 256 位随机、只存 SHA-256、一次一用轮换（`uk_auth_refresh_session`） |
-| 注册/登录 | `RegisterUseCase`、`LoginUseCase`、`AuthController` | 用户名唯一、BCrypt 校验、账号 `ACTIVE`；`POST /api/auth/register|login|refresh|logout` |
-| 学生认证 | `StudentVerificationUseCase`、`StudentVerificationPolicy`、`StudentVerificationController` | 实名/学号/证件文件 + GPS 半径校验（`identity.verification.gps-radius-m=3000`）；管理员 `/api/admin/student-verifications/{id}/approve|reject`；`APPROVED` 才能抢单 |
+| 注册/登录 | `RegisterService`、`LoginService`、`AuthController` | 用户名唯一、BCrypt 校验、账号 `ACTIVE`；`POST /api/auth/register|login|refresh|logout` |
+| 学生认证 | `StudentVerificationService`、`StudentVerificationPolicy`、`StudentVerificationController` | 实名/学号/证件文件 + GPS 半径校验（`identity.verification.gps-radius-m=3000`）；管理员 `/api/admin/student-verifications/{id}/approve|reject`；`APPROVED` 才能抢单 |
 | RBAC 角色 | `ActorRolePolicy`（读 `user_role`） | `USER` 可交易；`ARBITRATOR` 只处理争议；`ADMIN` 只做审核/运维；管理员/仲裁员不得成为交易当事人 |
-| 文件上传 | `FileController`、`FileStoragePort`（本地存储） | 用途 `STUDENT_CARD`/`DISPUTE_EVIDENCE`；MIME 白名单 + 5MB 上限；未接 OSS |
+| 文件上传 | `FileController`、`FileStorage`（本地存储） | 用途 `STUDENT_CARD`/`DISPUTE_EVIDENCE`；MIME 白名单 + 5MB 上限；未接 OSS |
 | 实时推送 | `WsHandler`、`WsSessionRegistry`、`WsAuthHandshakeInterceptor`、`RedisFanoutRealtimeNotifier` | 握手校验 token + Origin 白名单；推送前复核会话；单用户 8 连接、单连接 5 条/秒；`1008` 鉴权失败 vs `1013` 限流 |
 | 内部端点 | `InternalAuthInterceptor` | 仲裁员 Bearer 之外可要求 `X-Internal-Token`（≥32 字节）；空配置不启用，Nginx 仍对 `/api/internal/` 返回 404 |
 | 后台端点 | `/api/admin/**`（AdminUser/AdminPayment/AdminOps/AdminDispute） | 需 `ADMIN` 角色；审核动作写 `admin_audit_log` |

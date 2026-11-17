@@ -18,7 +18,7 @@
 
 | 组件 | 实现位置 | 证据/边界 |
 | --- | --- | --- |
-| 发布即托管：任务/托管单/账户/复式分录同一本地事务 | `PublishErrandUseCase`、`WalletPosting` | 同一 MySQL 事务；无跨服务写 |
+| 发布即托管：任务/托管单/账户/复式分录同一本地事务 | `PublishErrandService`、`WalletPosting` | 同一 MySQL 事务；无跨服务写 |
 | 抢单防超卖：Redis Lua 预占 + DB CAS + 唯一索引终裁 | `grab.lua`、`JdbcErrandRepository` | 不超卖对照实验 + 唯一约束 |
 | 持久幂等抢单 v2 + Worker 恢复 | `grab_request`、`GrabRequestRecoveryJob` | requestId/payload hash/租约；崩溃收敛 |
 | 一单一户 + 复式记账 + 三层对账 | `wallet_account`、`wallet_ledger`、`ReconciliationJob` | L1/L2/L3；资金不变式 |
@@ -36,7 +36,7 @@
 | 仲裁证据与部分分账 | `dispute_case`/`dispute_evidence`/`arbitration_record` + 比例分账 | 证据文件本地存储；未接对象存储 |
 | 双向评价与信用联动 | `review` + `credit_event`（30 天窗口、幂等） | 规则可配置；未接反作弊 |
 | 校区楼栋距离计价 | `campus_building`/`pricing_rule` + Haversine + 报价接口 | 单校区 seed；未接地图 SDK/ETA |
-| 模拟支付/充值/提现 | `PaymentGatewayPort` + `MockPaymentGatewayAdapter`、平台户、冻结 | 真实支付/银行存管未接 |
+| 模拟支付/充值/提现 | `PaymentGateway` + `MockPaymentGatewayAdapter`、平台户、冻结 | 真实支付/银行存管未接 |
 | 后台运营 | 管理员角色 + 审核/查询/对账/outbox 端点 + 审计 | 无独立运营前端产品化 |
 | Flyway 增量迁移 | V1 基线 + V2+ 迁移；`init.sql` 由 V1 生成 | 演示/测试默认走 Flyway |
 | 链路追踪 | Micrometer Tracing + Brave/Zipkin + MQ 头传播 | 本地 Zipkin；未接生产 Collector/告警 |

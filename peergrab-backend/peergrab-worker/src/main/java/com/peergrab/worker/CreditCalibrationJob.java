@@ -1,7 +1,7 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.CreditCalibrationUseCase;
-import com.peergrab.domain.credit.model.CreditEventType;
+import com.peergrab.core.service.trade.CreditCalibrationService;
+import com.peergrab.core.model.credit.CreditEventType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,10 +18,10 @@ public class CreditCalibrationJob {
 
     private static final Logger log = LoggerFactory.getLogger(CreditCalibrationJob.class);
 
-    private final CreditCalibrationUseCase useCase;
+    private final CreditCalibrationService useCase;
     private final int batchSize;
 
-    public CreditCalibrationJob(CreditCalibrationUseCase useCase,
+    public CreditCalibrationJob(CreditCalibrationService useCase,
                                 @Value("${peergrab.credit.calibration-batch-size:1000}") int batchSize) {
         this.useCase = useCase;
         this.batchSize = batchSize;

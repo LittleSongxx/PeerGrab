@@ -1,10 +1,10 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.GrabErrandUseCase;
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.application.usecase.query.GetErrandDetailUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.domain.errand.ports.ErrandCachePort;
+import com.peergrab.core.service.trade.GrabErrandService;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.service.query.ErrandDetailService;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.integration.cache.ErrandCache;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -23,10 +23,10 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class CacheStaleReaderWindowIT {
 
-    @Autowired PublishErrandUseCase publishUseCase;
-    @Autowired GrabErrandUseCase grabUseCase;
-    @Autowired GetErrandDetailUseCase detailUseCase;
-    @Autowired ErrandCachePort cache;
+    @Autowired PublishErrandService publishUseCase;
+    @Autowired GrabErrandService grabUseCase;
+    @Autowired ErrandDetailService detailUseCase;
+    @Autowired ErrandCache cache;
     @Autowired JdbcTemplate jdbc;
 
     @BeforeAll
@@ -44,7 +44,7 @@ class CacheStaleReaderWindowIT {
     @Test
     @DisplayName("慢读在提交后失效结束才回填，详情可能暂时陈旧")
     void slow_reader_can_repopulate_after_commit_eviction() {
-        var pub = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var pub = publishUseCase.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY,
                 "对照_先删后更_" + UUID.randomUUID().toString().substring(0, 6), 1000L, 1));
         long id = pub.errandId();
@@ -57,7 +57,7 @@ class CacheStaleReaderWindowIT {
         cache.evict(id);
 
         // 3. Commit PUBLISHED -> LOCKED. The normal afterCommit delete runs.
-        grabUseCase.grab(new GrabErrandUseCase.Command(id, 2001L, UUID.randomUUID().toString(), 60));
+        grabUseCase.grab(new GrabErrandService.Command(id, 2001L, UUID.randomUUID().toString(), 60));
 
         // 4. The earlier read finally writes its stale result. A fixed second
         // delete cannot prove strict consistency if this happens after its delay.

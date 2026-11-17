@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.ExpirePendingWithdrawUseCase;
+import com.peergrab.core.service.trade.ExpirePendingWithdrawService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,20 +12,20 @@ import org.springframework.stereotype.Component;
  * 超时未审核提现申请的清理 job：超过 {@code peergrab.retention.pending-withdraw-days}
  * 仍 PENDING 的申请自动取消并解冻，避免用户余额长期卡在 frozen。
  *
- * <p>业务逻辑在应用层 {@link ExpirePendingWithdrawUseCase}（可单测），worker 只做调度。</p>
+ * <p>业务逻辑在应用层 {@link ExpirePendingWithdrawService}（可单测），worker 只做调度。</p>
  */
 @Component
 public class PendingWithdrawExpiryJob {
 
     private static final Logger log = LoggerFactory.getLogger(PendingWithdrawExpiryJob.class);
 
-    private final ExpirePendingWithdrawUseCase useCase;
+    private final ExpirePendingWithdrawService useCase;
     private final boolean enabled;
     private final int pendingDays;
     private final int batchSize;
 
     @Autowired
-    public PendingWithdrawExpiryJob(ExpirePendingWithdrawUseCase useCase,
+    public PendingWithdrawExpiryJob(ExpirePendingWithdrawService useCase,
                                     @Value("${peergrab.retention.enabled:true}") boolean enabled,
                                     @Value("${peergrab.retention.pending-withdraw-days:7}") int pendingDays,
                                     @Value("${peergrab.retention.batch-size:500}") int batchSize) {

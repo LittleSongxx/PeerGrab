@@ -190,7 +190,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 
 **交付内容**
 
-- `GrabRateLimiterPort` 抽象；Sentinel 热点参数限流与本地固定窗口两种实现，按 `errandId` 限流。
+- `GrabRateLimiter` 抽象；Sentinel 热点参数限流与本地固定窗口两种实现，按 `errandId` 限流。
 - 限流放在所有下游调用之前；默认单实例单任务每秒 500 次放行；`GrabPhaseMetrics` 记录读任务、信用、在途、名额预占、DB 事务、候选入队等阶段。
 - S2 固定到达率/固定线程两种模型的压测资产与场景分工。
 
@@ -280,8 +280,8 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 **交付内容**
 
 - 账户拓扑：`wallet_account` 的 `ESCROW`/`COMMISSION` 从“全局共享两行”改为“每任务一对”，`owner_id=errandId`；`WalletRepository` 新增 `ensureAccount(ownerId, type)`（ODKU 幂等，`ensureUserAccount` 委托它），`docker/init.sql` 删除固定 `-1`/`-2` 系统户种子。
-- 发布：`PublishErrandUseCase.publish` 在同一事务内 `ensureAccount(errandId, ESCROW/COMMISSION)` 后过账；发单人 USER 账户只做存在性校验，不再在发布路径开户。
-- 结算/退款/仲裁/批量：`SettleErrandUseCase`（在线单笔 `settle` 与离线 `settleAutoBatch`）、`RefundErrandUseCase`、`ArbitrateSettleStep` 一律按 `(errandId, ESCROW/COMMISSION)` 查本任务账户，移除固定常量与 `accountOrFallback` 兼容兜底；批量页事务一次锁本页各任务账户。
+- 发布：`PublishErrandService.publish` 在同一事务内 `ensureAccount(errandId, ESCROW/COMMISSION)` 后过账；发单人 USER 账户只做存在性校验，不再在发布路径开户。
+- 结算/退款/仲裁/批量：`SettleErrandService`（在线单笔 `settle` 与离线 `settleAutoBatch`）、`RefundErrandService`、`ArbitrateSettleStep` 一律按 `(errandId, ESCROW/COMMISSION)` 查本任务账户，移除固定常量与 `accountOrFallback` 兼容兜底；批量页事务一次锁本页各任务账户。
 - 迁移与决策记录：新增 `docker/migrate-wallet-per-errand.sql`，为在途 `HELD` 任务建每单账户并搬迁托管余额（`wallet-migrate:{errandId}` 两腿流水），旧 `-1`/`-2` 行保留为历史；设计决策见 [账户拓扑 ADR](../architecture/wallet-account-topology.md)。
 
 **关键取舍**
@@ -306,7 +306,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
   reservation token 与 30s 租约、持久结果列；新库在 `init.sql`、旧库用 `migrate-grab-request-v2.sql` 建表。
 - 新增 `POST /api/errands/{id}/grab-v2`（Header `X-Request-Id`，Body `expectedRound`）与
   `GET /api/errands/{id}/grab-requests/{requestId}`：200/202/409/429/503 语义，终态可重放。
-- 应用层 `GrabRequestUseCase` 复用既有 `GrabErrandUseCase`（四层防护/DB CAS/候选队列/超时消息不变），
+- 应用层 `GrabRequestService` 复用既有 `GrabErrandService`（四层防护/DB CAS/候选队列/超时消息不变），
   在其外层做登记、租约、终态写回；`GrabCommitSideEffects` 统一补跑超时消息/缓存失效/实时通知。
 - Worker 新增 `GrabRequestRecoveryJob`：扫描租约过期的 PROCESSING，按 `grab_record` 复核收敛为
   SUCCEEDED（补副作用）或 EXPIRED（清理任务仍 PUBLISHED 时的陈旧 Redis 快照）。
@@ -321,7 +321,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 
 **验证**
 
-- 新增 `GrabRequestUseCaseTest`、`GrabRequestStepTest` 与 `GrabRequestV2IT`；IT 需隔离 MySQL/Redis，覆盖
+- 新增 `GrabRequestServiceTest`、`GrabRequestStepTest` 与 `GrabRequestV2IT`；IT 需隔离 MySQL/Redis，覆盖
   同 ID 单事实、换轮次冲突、失败重放、提交恢复、过期回收。
 - 压测沿用 S1/S2/S4；故障注入计划：在 Redis 预占后/DB 提交后强杀 API，验证恢复扫描收敛。
 - 2026-10-28 隔离 MySQL/Redis 全量运行：`mvn -B -ntp -Dpeergrab.it=true test` 合计 **332 项、0 失败、0 错误、0 跳过，其中 85 项 IT 真实执行**（32 个 IT 报表文件）；迁移脚本 `migrate-grab-request-v2.sql` 已在旧库上执行并验证幂等。
@@ -330,14 +330,14 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 
 **交付内容**
 
-- 新增 `RunnerRateLimiterPort` 与 `RedisRunnerRateLimiterAdapter`：跨任务桶（2/s，burst 4）、
+- 新增 `RunnerRateLimiter` 与 `RedisRunnerRateLimiterAdapter`：跨任务桶（2/s，burst 4）、
   单任务桶（0.5/s，burst 2）、查询桶（5/s，burst 10），统一 Lua 令牌桶、Redis TIME 高水位、
-  查询另带本机恢复预算；`GrabRequestUseCase` 的 grab/query 在持久请求登记前接入。
+  查询另带本机恢复预算；`GrabRequestService` 的 grab/query 在持久请求登记前接入。
 - 新增 `InternalAuthInterceptor`：`/api/internal/**` 在仲裁员 Bearer 之外可要求
   `X-Internal-Token`（`peergrab.auth.internal-token`，非空必须 ≥32 字节，空=不启用），
   常量时间比较；失败计 `peergrab.internal.auth{outcome=rejected}`。
 - 配置、测试与文档：`edge-hardening.md`、config-reference、invariants 口径说明；
-  `RunnerRateLimitIT`、`InternalAuthInterceptorTest` 与 `GrabRequestUseCaseTest` 限流分支。
+  `RunnerRateLimitIT`、`InternalAuthInterceptorTest` 与 `GrabRequestServiceTest` 限流分支。
 
 **关键取舍**
 
@@ -382,7 +382,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 
 **验证与边界**
 
-- 新增/更新 IT：`IdentityIT`、`RegisterIT`、`StudentVerificationIT`、`ReviewCreditIT`、`DisputeArbitrationIT`、`PricingPublishIT`、`FileAuthIT`、`FlywayMigrationIT`；单测覆盖 `ArbitrationSplitCalculator`、`PricingCalculator`、`PaymentUseCasesTest`、`JdbcAccountArchiveRepositoryTest`、`AccountArchiveJobTest` 等。
+- 新增/更新 IT：`IdentityIT`、`RegisterIT`、`StudentVerificationIT`、`ReviewCreditIT`、`DisputeArbitrationIT`、`PricingPublishIT`、`FileAuthIT`、`FlywayMigrationIT`；单测覆盖 `ArbitrationSplitCalculator`、`PricingCalculator`、`PaymentServicesTest`、`JdbcAccountArchiveRepositoryTest`、`AccountArchiveJobTest` 等。
 - **已做有限复测**：2026-11-06 VPC 跨机 S2/S4/S5/S6 + S1；企业化增强后全量口径为 **465 项/42 个 IT 报表/0 失败**（2026-11-06）；350 项/93 IT 是 P13（2026-10-28）旧测试集口径。
 - 边界：真实支付/银行存管/KYC/OSS/短信未接；无生产级 tracing 后端；高可用/分片/微服务仍不做。
 
@@ -401,22 +401,22 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 
 | 能力 | 端口（domain） | 现行适配器 | 选择方式 | 装配位置 |
 | --- | --- | --- | --- | --- |
-| 鉴权 | `auth/ports/AuthPort` | `RedisAuthAdapter` / `JwtAuthAdapter` | `peergrab.auth.mode=session`（默认）/`jwt` | infrastructure 组件扫描；生产 compose 设 `PEERGRAB_AUTH_MODE=jwt` |
-| 刷新令牌 | `auth/ports/RefreshTokenPort` | `JwtAuthAdapter`（`RefreshTokenPort extends AuthPort`） | 仅 `peergrab.auth.mode=jwt` | infrastructure 组件扫描 |
-| 延迟消息 | `errand/ports/DelayMessagePort` | `RocketMqDelayMessageAdapter` / `NoopDelayMessageAdapter` | `peergrab.mq.enabled=true/false` | infrastructure 组件扫描 |
-| 缓存失效延迟 | `errand/ports/CacheEvictDelayPort` | `RocketMqCacheEvictAdapter` / `NoopCacheEvictAdapter` | 同上 | infrastructure 组件扫描 |
-| 详情缓存 | `errand/ports/ErrandCachePort` | `RedisErrandCacheAdapter` / `NoopErrandCacheAdapter` | `peergrab.cache.enabled=true/false` | infrastructure 组件扫描 |
-| 名额槽位 | `grab/ports/GrabSlotPort` | `RedisGrabSlotAdapter` | 无开关；Redis 异常时用例降级到 DB CAS | infrastructure 组件扫描 |
-| 候选队列 | `grab/ports/CandidateQueuePort` | `RedisCandidateQueueAdapter` | 无开关 | infrastructure 组件扫描 |
-| 抢单限流 | `grab/ports/GrabRateLimiterPort` | `RedisGrabRateLimiterAdapter`（跨副本令牌桶）/ `LocalGrabRateLimiterAdapter`（降级） | 默认 Redis；Redis 不可用降级本机固定窗口 | infrastructure 组件扫描；Redis 适配器加 `@Primary` |
+| 鉴权 | `auth/ports/AuthTokenProvider` | `RedisAuthAdapter` / `JwtAuthAdapter` | `peergrab.auth.mode=session`（默认）/`jwt` | infrastructure 组件扫描；生产 compose 设 `PEERGRAB_AUTH_MODE=jwt` |
+| 刷新令牌 | `auth/ports/RefreshTokenProvider` | `JwtAuthAdapter`（`RefreshTokenProvider extends AuthTokenProvider`） | 仅 `peergrab.auth.mode=jwt` | infrastructure 组件扫描 |
+| 延迟消息 | `errand/ports/DelayMessageSender` | `RocketMqDelayMessageAdapter` / `NoopDelayMessageAdapter` | `peergrab.mq.enabled=true/false` | infrastructure 组件扫描 |
+| 缓存失效延迟 | `errand/ports/CacheEvictionScheduler` | `RocketMqCacheEvictAdapter` / `NoopCacheEvictAdapter` | 同上 | infrastructure 组件扫描 |
+| 详情缓存 | `errand/ports/ErrandCache` | `RedisErrandCacheAdapter` / `NoopErrandCacheAdapter` | `peergrab.cache.enabled=true/false` | infrastructure 组件扫描 |
+| 名额槽位 | `grab/ports/GrabSlotStore` | `RedisGrabSlotAdapter` | 无开关；Redis 异常时用例降级到 DB CAS | infrastructure 组件扫描 |
+| 候选队列 | `grab/ports/CandidateQueue` | `RedisCandidateQueueAdapter` | 无开关 | infrastructure 组件扫描 |
+| 抢单限流 | `grab/ports/GrabRateLimiter` | `RedisGrabRateLimiterAdapter`（跨副本令牌桶）/ `LocalGrabRateLimiterAdapter`（降级） | 默认 Redis；Redis 不可用降级本机固定窗口 | infrastructure 组件扫描；Redis 适配器加 `@Primary` |
 | 实时通知 | `notify/ports/RealtimeNotifier` | `RealtimePushService`（API）/ `RedisFanoutRealtimeNotifier`（Worker） | `peergrab.ws.enabled=true/false` | presentation / infrastructure 组件扫描 |
-| 信用排行 | `credit/ports/CreditRankingPort` | `RedisCreditRankingAdapter` | 无开关 | infrastructure 组件扫描 |
-| 任务仓储/查询 | `errand/ports/ErrandRepository`、`ErrandQueryPort` | `JdbcErrandRepository`、`JdbcErrandQueryAdapter` | 无开关 | infrastructure 组件扫描 |
+| 信用排行 | `credit/ports/CreditRankingStore` | `RedisCreditRankingAdapter` | 无开关 | infrastructure 组件扫描 |
+| 任务仓储/查询 | `errand/ports/ErrandRepository`、`ErrandQueryRepository` | `JdbcErrandRepository`、`JdbcErrandQueryAdapter` | 无开关 | infrastructure 组件扫描 |
 | 发布幂等 | `errand/ports/PublishRequestRepository` | `JdbcPublishRequestRepository` | 无开关 | infrastructure 组件扫描 |
 | 本地消息 | `errand/ports/LocalMessageRepository` | `JdbcLocalMessageRepository` | 无开关 | infrastructure 组件扫描 |
-| 跑腿额度 | `errand/ports/RunnerQuotaPort` | `JdbcRunnerQuotaAdapter` | 无开关 | infrastructure 组件扫描 |
-| 钱包/钱包查询 | `wallet/ports/WalletRepository`、`WalletQueryPort` | `JdbcWalletRepository`、`JdbcWalletQueryAdapter` | 无开关 | infrastructure 组件扫描 |
-| 资金审计/事件 | `wallet/ports/FundAuditPort`、`FundEventPort` | `JdbcFundAuditAdapter`、`JdbcFundEventOutboxAdapter` | 无开关 | infrastructure 组件扫描 |
+| 跑腿额度 | `errand/ports/RunnerQuotaRepository` | `RunnerQuotaRepository` | 无开关 | infrastructure 组件扫描 |
+| 钱包/钱包查询 | `wallet/ports/WalletRepository`、`WalletQueryRepository` | `JdbcWalletRepository`、`JdbcWalletQueryAdapter` | 无开关 | infrastructure 组件扫描 |
+| 资金审计/事件 | `wallet/ports/FundAuditRepository`、`FundEventOutboxWriter` | `JdbcFundAuditAdapter`、`JdbcFundEventOutboxWriter` | 无开关 | infrastructure 组件扫描 |
 | 对账 | `recon/ports/ReconRepository` | `JdbcReconRepository` | 无开关 | infrastructure 组件扫描 |
 | 缓存差异 | `errand/ports/SyncDiffRepository` | `JdbcSyncDiffRepository` | 无开关 | infrastructure 组件扫描 |
 
@@ -435,7 +435,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 
 ### 1. 仲裁员可以先抢单、再裁决自己的争议
 - **现象**：9001 能被前端引导抢单，成为任务跑腿；随后对涉及自己的争议做裁决，资金去向由当事人自己决定。
-- **根因与修法**：只校验 `operatorId == arbitratorId`，没有“仲裁员不得为发单人/当前跑腿”的校验；`ErrandActionResolver` 给仲裁员下发 `GRAB`，`GrabErrandUseCase` 也不限制角色。 新增 `ActorRolePolicy`，发布与抢单入口拒绝仲裁员；`ArbitrateErrandUseCase` 二次校验仲裁员不是当事人；`availableActions` 不再给仲裁员 `GRAB`；补 `ArbitratorSeparationIT`。
+- **根因与修法**：只校验 `operatorId == arbitratorId`，没有“仲裁员不得为发单人/当前跑腿”的校验；`ErrandActionResolver` 给仲裁员下发 `GRAB`，`GrabErrandService` 也不限制角色。 新增 `ActorRolePolicy`，发布与抢单入口拒绝仲裁员；`ArbitrateErrandService` 二次校验仲裁员不是当事人；`availableActions` 不再给仲裁员 `GRAB`；补 `ArbitratorSeparationIT`。
 - **教训**：权限不能只靠“按钮不显示”。当时没有一条“仲裁员走完整交易生命周期”的集成测试，角色矩阵也没有被当成一等测试对象。
 
 ### 2. 无钱包账户的身份抢单后，结算必然中毒
@@ -455,7 +455,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 
 ### 5. Broker 长故障时 MQ 发送占满调度池，outbox 还空占租约
 - **现象**：`LocalMessageRetryJob` 与 `FundEventOutboxJob` 都跑在 fast 池（3 线程），逐条同步 `producer.send`；Broker 黑洞时单轮可阻塞十几分钟，与超时/自动结算扫描争线程。预算耗尽后，未处理消息仍被 120 秒租约占住。
-- **根因与修法**：MQ 发送与兜底扫描共用调度池；`DelayMessagePort.available()` 在 Rocket 适配器里默认 true，重试任务不会提前退出；领取 100 条后只处理了少量就退出，剩余租约没释放。 新增 `mqSendScheduler`（默认 2 线程）；单轮预算 10 秒；`RocketMqDelayMessageAdapter.available()` 失败冷却 5 秒；预算结束/异常时逐条 `releaseClaim`；补单测。
+- **根因与修法**：MQ 发送与兜底扫描共用调度池；`DelayMessageSender.available()` 在 Rocket 适配器里默认 true，重试任务不会提前退出；领取 100 条后只处理了少量就退出，剩余租约没释放。 新增 `mqSendScheduler`（默认 2 线程）；单轮预算 10 秒；`RocketMqDelayMessageAdapter.available()` 失败冷却 5 秒；预算结束/异常时逐条 `releaseClaim`；补单测。
 - **教训**：S6 只验证了“资金最终正确”，没有断言“Broker 故障时兜底扫描仍在推进”。故障注入如果不看调度器指标，就会漏掉“正确但慢到不可用”的退化。
 
 ### 6. 容器时区缺失，对账/信用校准落在业务高峰
@@ -465,7 +465,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 
 ### 7. 延迟消息 Topic 配置没接线：发到 A、订阅 B
 - **现象**：发送端用 `DelayTaskPolicy.TOPIC_*` 常量，消费端读 `${peergrab.mq.topic.*}`；运维改配置后主通道静默失效，只剩扫描兜底。
-- **根因与修法**：配置项写进了 yaml，但没有真正驱动发送端；生产者和消费者各有一套“真相”。 四个 Topic 配置同时驱动发送端与消费端：`TimeoutTransferStep`、`DeliverErrandUseCase`、`RocketMqCacheEvictAdapter`、`FundEventOutboxJob` 都读配置；`SharedConfigConsistencyTest` 要求 API/Worker 同名键同值。
+- **根因与修法**：配置项写进了 yaml，但没有真正驱动发送端；生产者和消费者各有一套“真相”。 四个 Topic 配置同时驱动发送端与消费端：`TimeoutTransferStep`、`DeliverErrandService`、`RocketMqCacheEvictAdapter`、`FundEventOutboxJob` 都读配置；`SharedConfigConsistencyTest` 要求 API/Worker 同名键同值。
 - **教训**：配置键“存在”不等于“生效”。当时没有 producer/consumer 契约测试；CI 的 MQ contract 只验证资金 Topic，不覆盖四个延迟 Topic。
 
 ### 8. 递补轮次只增不减，达到上限后候选永久失效

@@ -1,6 +1,6 @@
 package com.peergrab.it;
 
-import com.peergrab.domain.auth.ports.RefreshTokenPort;
+import com.peergrab.core.integration.auth.RefreshTokenProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -27,7 +27,7 @@ class JwtRedisOutageIT {
 
     @Autowired TestRestTemplate rest;
     @Autowired JdbcTemplate jdbc;
-    @Autowired RefreshTokenPort tokens;
+    @Autowired RefreshTokenProvider tokens;
 
     @SuppressWarnings("unchecked")
     private Map<String, Object> successfulData(Map<?, ?> body) {

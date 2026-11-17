@@ -110,7 +110,7 @@ checker(msg):
 | `local_message` | `msg_key`、`topic`、`payload`、`deliver_at`、`status(PENDING/SENT/DEAD)`、`retry_count`、`next_retry_at`、`claim_token`、`claim_until` | `uk_msg_key(msg_key)` 唯一；同一轮超时消息只登记一次 |
 | `fund_event_outbox` | `biz_no`（主键，同时是 MQ key）、`event_type`、`amount_cents`、`commission_cents`、`status(PENDING/SENT)`、`claim_token`、`claim_until` | 主键 `biz_no` 与账本业务号同源，天然幂等 |
 
-两张表都是"业务写入与消息登记在同一个本地事务"：`TimeoutTransferStep.enqueueTimeout` 在流转事务里写 `local_message`；`SettleErrandUseCase.settle` 在结算事务里 `fundEventPort.append(event)`。事务提交即"消息一定会被投递"的承诺成立。
+两张表都是"业务写入与消息登记在同一个本地事务"：`TimeoutTransferStep.enqueueTimeout` 在流转事务里写 `local_message`；`SettleErrandService.settle` 在结算事务里 `fundEventPort.append(event)`。事务提交即"消息一定会被投递"的承诺成立。
 
 ### 4.2 两条投递路径
 
@@ -119,7 +119,7 @@ checker(msg):
 | 快路径（仅延迟消息） | `TimeoutMessageDispatcher` | 提交后交给有界队列异步发送；队列满或端口不可用时只计数（`peergrab.timeout.dispatch.deferred`），消息仍 `PENDING` |
 | 兜底路径 | `LocalMessageRetryJob`（`mqSendScheduler`，10 秒周期 / 10 秒单轮预算）、`FundEventOutboxJob`（2 秒周期 / 10 秒预算） | `claimPending` 批量 100 条，`claim_until` 120 秒租约，逐条同步发送；失败指数退避（上限 5 分钟），1000 次转 `DEAD` |
 
-资金事件**没有快路径**：`JdbcFundEventOutboxAdapter.append` 只做 `INSERT`（类注释写明“只写 outbox；事务边界由调用方持有，投递由 worker 异步完成”），投递延迟上限由 `FundEventOutboxJob` 的 2 秒周期决定。
+资金事件**没有快路径**：`JdbcFundEventOutboxWriter.append` 只做 `INSERT`（类注释写明“只写 outbox；事务边界由调用方持有，投递由 worker 异步完成”），投递延迟上限由 `FundEventOutboxJob` 的 2 秒周期决定。
 
 claim 租约的作用：多个 worker 副本不会重复发同一条；预算耗尽或异常退出时释放未处理租约（`releaseUnprocessedClaims`），避免空占 120 秒。发送成功但标记 `SENT` 失败会导致重复投递——由消费端幂等兜住。
 

@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.domain.wallet.ports.AccountArchiveRepository;
+import com.peergrab.core.repository.wallet.AccountArchiveRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;

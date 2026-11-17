@@ -1,8 +1,10 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.SettleErrandUseCase;
-import com.peergrab.domain.errand.model.Errand;
-import com.peergrab.infrastructure.tracing.TraceMessaging;
+import com.peergrab.shared.Result;
+
+import com.peergrab.core.service.trade.SettleErrandService;
+import com.peergrab.core.model.errand.Errand;
+import com.peergrab.core.integration.tracing.TraceMessaging;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import com.peergrab.shared.MessagePayloadCodec;
@@ -29,7 +31,7 @@ import java.util.Collections;
  * 自动结算消费者：送达后 24h 未确认，定时消息到期触发。
  *
  * 与超时流转消费者同一个形态：主通道（MQ 定时消息）+ 兜底（AutoSettleScanJob）。
- * 幂等完全交给 SettleErrandUseCase 的三道闸门，
+ * 幂等完全交给 SettleErrandService 的三道闸门，
  * 主通道与兜底同时到达也只会结算一次。
  */
 @Component
@@ -40,7 +42,7 @@ public class AutoSettleConsumer {
 
     private final ClientServiceProvider provider;
     private final ClientConfiguration configuration;
-    private final SettleErrandUseCase settleUseCase;
+    private final SettleErrandService settleUseCase;
     private final String topic;
     private final String group;
 
@@ -56,7 +58,7 @@ public class AutoSettleConsumer {
 
     public AutoSettleConsumer(ClientServiceProvider provider,
                               ClientConfiguration configuration,
-                              SettleErrandUseCase settleUseCase,
+                              SettleErrandService settleUseCase,
                               @Value("${peergrab.mq.topic.auto-settle:errand-auto-settle}") String topic,
                               @Value("${peergrab.mq.group.auto-settle:peergrab-autosettle-consumer}") String group) {
         this.provider = provider;
@@ -101,7 +103,7 @@ public class AutoSettleConsumer {
         }
         try {
             var result = settleUseCase.settle(errandId, Errand.SYSTEM_OPERATOR);
-            if (result == SettleErrandUseCase.Result.NOT_DUE) {
+            if (result == SettleErrandService.Result.NOT_DUE) {
                 // 消息早于数据库截止时间：不重试（避免重试风暴），到期扫描会在截止后处理。
                 log.info("自动结算消息早到，交由到期扫描处理 errandId={}", errandId);
                 return ConsumeResult.SUCCESS;

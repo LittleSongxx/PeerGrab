@@ -1,7 +1,7 @@
 package com.peergrab.worker;
 
-import com.peergrab.domain.wallet.model.AccountType;
-import com.peergrab.domain.wallet.ports.AccountArchiveRepository;
+import com.peergrab.core.model.wallet.AccountType;
+import com.peergrab.core.repository.wallet.AccountArchiveRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.SimpleTransactionStatus;

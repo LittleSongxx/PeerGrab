@@ -1,11 +1,11 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.application.usecase.query.CacheConsistencyCheckUseCase;
-import com.peergrab.application.usecase.query.GetErrandDetailUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.domain.errand.ports.ErrandCachePort;
-import com.peergrab.domain.errand.ports.SyncDiffRepository;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.service.query.CacheConsistencyCheckService;
+import com.peergrab.core.service.query.ErrandDetailService;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.integration.cache.ErrandCache;
+import com.peergrab.core.repository.errand.SyncDiffRepository;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,10 +30,10 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class CacheCheckIT {
 
-    @Autowired PublishErrandUseCase publishUseCase;
-    @Autowired GetErrandDetailUseCase detailUseCase;
-    @Autowired CacheConsistencyCheckUseCase checkUseCase;
-    @Autowired ErrandCachePort cache;
+    @Autowired PublishErrandService publishUseCase;
+    @Autowired ErrandDetailService detailUseCase;
+    @Autowired CacheConsistencyCheckService checkUseCase;
+    @Autowired ErrandCache cache;
     @Autowired SyncDiffRepository syncDiffRepository;
     @Autowired JdbcTemplate jdbc;
     @Autowired StringRedisTemplate redis;
@@ -58,7 +58,7 @@ class CacheCheckIT {
     @Test
     @DisplayName("正常情况：缓存与 DB 一致，校验零差异")
     void no_diff_when_consistent() {
-        var pub = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var pub = publishUseCase.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY,
                 "校验_正常_" + UUID.randomUUID().toString().substring(0, 6), 1000L, 1));
         detailUseCase.detailJson(pub.errandId()); // 回填缓存
@@ -71,7 +71,7 @@ class CacheCheckIT {
     @Test
     @DisplayName("脏缓存：检出差异、落 sync_diff、删缓存修正")
     void dirty_cache_detected_and_fixed() {
-        var pub = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var pub = publishUseCase.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY,
                 "校验_脏_" + UUID.randomUUID().toString().substring(0, 6), 1000L, 1));
         long id = pub.errandId();

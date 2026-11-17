@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.domain.recon.ports.ReconRepository;
+import com.peergrab.core.repository.recon.ReconRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;

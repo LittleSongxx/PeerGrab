@@ -1,7 +1,7 @@
 package com.peergrab.worker;
 
-import com.peergrab.domain.notify.ports.NotificationRepository;
-import com.peergrab.domain.notify.ports.RealtimeNotifier;
+import com.peergrab.core.repository.notify.NotificationRepository;
+import com.peergrab.core.integration.realtime.RealtimeNotifier;
 import com.peergrab.shared.FundEventTexts;
 import com.peergrab.shared.SnowflakeIdGenerator;
 import org.slf4j.Logger;

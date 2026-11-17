@@ -1,8 +1,8 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.query.CursorPage;
-import com.peergrab.application.usecase.query.QueryErrandListUseCase;
-import com.peergrab.domain.errand.model.Errand;
+import com.peergrab.core.service.query.CursorPage;
+import com.peergrab.core.service.query.ErrandQueryService;
+import com.peergrab.core.model.errand.Errand;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class CursorPaginationIT {
 
     @Autowired JdbcTemplate jdbc;
-    @Autowired QueryErrandListUseCase queryUseCase;
+    @Autowired ErrandQueryService queryUseCase;
 
     @BeforeAll
     static void requireMiddleware() {

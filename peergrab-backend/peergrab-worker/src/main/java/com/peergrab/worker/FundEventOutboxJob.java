@@ -1,7 +1,7 @@
 package com.peergrab.worker;
 
-import com.peergrab.infrastructure.persistence.JdbcFundEventOutboxRepository;
-import com.peergrab.infrastructure.tracing.TraceMessaging;
+import com.peergrab.core.repository.wallet.JdbcFundEventOutboxRepository;
+import com.peergrab.core.integration.tracing.TraceMessaging;
 import com.peergrab.shared.MessagePayloadCodec;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;

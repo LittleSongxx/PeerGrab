@@ -76,12 +76,12 @@
 
 ## 8. 相关代码位置
 
-- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/domain/wallet/ports/WalletRepository.java`
-- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/infrastructure/persistence/JdbcWalletRepository.java`
-- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/application/usecase/PublishErrandUseCase.java`
-- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/application/usecase/SettleErrandUseCase.java`
-- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/application/usecase/RefundErrandUseCase.java`
-- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/application/usecase/ArbitrateSettleStep.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/core/repository/wallet/WalletRepository.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/core/repository/wallet/JdbcWalletRepository.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/application/usecase/PublishErrandService.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/application/usecase/SettleErrandService.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/application/usecase/RefundErrandService.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/core/service/trade/ArbitrateSettleStep.java`
 - `peergrab-backend/docker/init.sql`
 - `peergrab-backend/docker/migrate-wallet-per-errand.sql`
 
@@ -90,9 +90,9 @@
 | 能力 | 表/代码 | 语义与不变量 |
 | --- | --- | --- |
 | 平台运营户 | `wallet_account(id=1000, owner_id=0, owner_type='PLATFORM')`（V6 seed） | 充值资金的来源、提现资金的去向；虚拟资金池，只做内部账账对账 |
-| 充值 | `recharge_order`、`RechargeUseCase`、`MockPaymentGatewayAdapter` | Mock 渠道同步成功 → `PLATFORM` 扣减、用户 `USER` 入账、两腿流水 `recharge:{orderId}`；`uk_recharge_biz` 幂等 |
-| 提现申请 | `withdraw_request`、`wallet_hold`、`RequestWithdrawUseCase` | `available → frozen` + `wallet_hold(HELD)`；不写流水；同 requestId 重试返回已有申请 |
-| 提现审核 | `ApproveWithdrawUseCase` / `RejectWithdrawUseCase` | 通过：提现单 CAS、`frozen` 扣减、`PLATFORM` 入账、两腿流水 `withdraw:{withdrawId}`、hold `HELD→RELEASED`；拒绝：解冻回 `available`、hold `HELD→REFUNDED` |
+| 充值 | `recharge_order`、`RechargeService`、`MockPaymentGatewayAdapter` | Mock 渠道同步成功 → `PLATFORM` 扣减、用户 `USER` 入账、两腿流水 `recharge:{orderId}`；`uk_recharge_biz` 幂等 |
+| 提现申请 | `withdraw_request`、`wallet_hold`、`RequestWithdrawService` | `available → frozen` + `wallet_hold(HELD)`；不写流水；同 requestId 重试返回已有申请 |
+| 提现审核 | `ApproveWithdrawService` / `RejectWithdrawService` | 通过：提现单 CAS、`frozen` 扣减、`PLATFORM` 入账、两腿流水 `withdraw:{withdrawId}`、hold `HELD→RELEASED`；拒绝：解冻回 `available`、hold `HELD→REFUNDED` |
 | 待审超时 | `PendingWithdrawExpiryJob` | 超过 `retention.pending-withdraw-days=7` 的 `PENDING` 提现自动取消并解冻 |
 | 账户归档 | `wallet_account_archive`（V8）、`AccountArchiveJob` | 终态任务超过 `retention.account-archive-days=90` 后，把**零余额且无 HELD 托管单**的 ESCROW/COMMISSION 搬入归档表并删源行；`FOR UPDATE SKIP LOCKED` + 单事务；流水/托管单不归档 |
 
