@@ -96,6 +96,35 @@ class SettlementReconciliationIT {
         assertFlagged(true);
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {0, 50})
+    void historicalSharedWalletSettlementsRemainValid(long commission) throws Exception {
+        settlement(false, commission);
+        sharedWallets();
+        jdbc.update("UPDATE wallet_ledger SET account_id = -1 WHERE id = ?", TASK + 11);
+        jdbc.update("UPDATE wallet_ledger SET account_id = -2 WHERE id = ?", TASK + 13);
+        jdbc.update("DELETE FROM wallet_account WHERE id IN (?, ?)", ESCROW, COMMISSION);
+        assertFlagged(false);
+    }
+
+    @Test
+    void newTaskCannotUseHistoricalSharedWallets() throws Exception {
+        settlement(false, 50);
+        sharedWallets();
+        jdbc.update("UPDATE wallet_ledger SET account_id = -1 WHERE id = ?", TASK + 11);
+        jdbc.update("UPDATE wallet_ledger SET account_id = -2 WHERE id = ?", TASK + 13);
+        // The task wallet still exists: this is a wrong destination, not historical topology.
+        assertFlagged(true);
+    }
+
+    private void sharedWallets() {
+        jdbc.update("""
+                INSERT INTO wallet_account (id, owner_id, owner_type)
+                VALUES (-1, -1, 'ESCROW'), (-2, -2, 'COMMISSION')
+                ON DUPLICATE KEY UPDATE owner_id = VALUES(owner_id)
+                """);
+    }
+
     private void settlement(boolean split, long commission) {
         String bizNo = (split ? "arbitrate:" : "settle:") + TASK;
         long gross = split ? 600 : 1000;

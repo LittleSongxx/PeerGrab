@@ -61,7 +61,14 @@ SELECT e.errand_id, e.status AS escrow_status,
                AND SUM(CASE
                    WHEN l.direction = 'DEBIT'
                         AND COALESCE(w.owner_type, a.owner_type) = 'ESCROW'
-                        AND COALESCE(w.owner_id, a.owner_id) = e.errand_id
+                        AND (COALESCE(w.owner_id, a.owner_id) = e.errand_id
+                             OR (COALESCE(w.owner_id, a.owner_id) = -1
+                                 AND NOT EXISTS (SELECT 1 FROM wallet_account task_account
+                                        WHERE task_account.owner_type = 'ESCROW'
+                                          AND task_account.owner_id = e.errand_id)
+                             AND NOT EXISTS (SELECT 1 FROM wallet_account_archive task_archive
+                                              WHERE task_archive.owner_type = 'ESCROW'
+                                                AND task_archive.owner_id = e.errand_id)))
                         AND l.amount = e.amount THEN 1
                    WHEN l.direction = 'CREDIT'
                         AND COALESCE(w.owner_type, a.owner_type) = 'USER'
@@ -69,7 +76,14 @@ SELECT e.errand_id, e.status AS escrow_status,
                         AND (s.id IS NULL OR l.amount = s.runner_net_cents) THEN 1
                    WHEN l.direction = 'CREDIT'
                         AND COALESCE(w.owner_type, a.owner_type) = 'COMMISSION'
-                        AND COALESCE(w.owner_id, a.owner_id) = e.errand_id
+                        AND (COALESCE(w.owner_id, a.owner_id) = e.errand_id
+                             OR (COALESCE(w.owner_id, a.owner_id) = -2
+                                 AND NOT EXISTS (SELECT 1 FROM wallet_account task_account
+                                        WHERE task_account.owner_type = 'ESCROW'
+                                          AND task_account.owner_id = e.errand_id)
+                             AND NOT EXISTS (SELECT 1 FROM wallet_account_archive task_archive
+                                              WHERE task_archive.owner_type = 'ESCROW'
+                                                AND task_archive.owner_id = e.errand_id)))
                         AND (s.id IS NULL OR l.amount = s.commission_cents) THEN 1
                    WHEN s.id IS NOT NULL AND l.direction = 'CREDIT'
                         AND COALESCE(w.owner_type, a.owner_type) = 'USER'
