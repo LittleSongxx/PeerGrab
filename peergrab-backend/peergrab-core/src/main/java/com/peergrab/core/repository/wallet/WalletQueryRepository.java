@@ -1,5 +1,9 @@
 package com.peergrab.core.repository.wallet;
 
+import com.peergrab.core.model.wallet.WalletLedgerView;
+
+import com.peergrab.core.model.wallet.WalletBalanceView;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -13,20 +17,19 @@ import java.util.Optional;
 public interface WalletQueryRepository {
 
     /** 余额 */
-    Optional<BalanceView> findBalance(long ownerId);
+    Optional<WalletBalanceView> findBalance(long ownerId);
 
     /** 兼容旧客户端的页码分页；深页请使用 ledgerByCursor。 */
-    List<LedgerView> ledger(long ownerId, int page, int size);
+    List<WalletLedgerView> ledger(long ownerId, int page, int size);
 
     /** 按流水归属用户、时间和 ID 游标分页，走 idx_ledger_user_time。 */
-    List<LedgerView> ledgerByCursor(long ownerId, Instant beforeCreatedAt, Long beforeId, int size);
+    List<WalletLedgerView> ledgerByCursor(long ownerId, Instant beforeCreatedAt, Long beforeId, int size);
 
-    record BalanceView(long availableCents, long frozenCents) {}
+
 
     /**
      * @param accountType 该笔流水所在账户的类型（USER/ESCROW/COMMISSION）；
      *                    托管/佣金账户的流水也归到当事人名下，前端需要区分展示。
      */
-    record LedgerView(long id, Instant time, String direction, long amountCents,
-                      String refType, long refId, String bizNo, String accountType) {}
+
 }

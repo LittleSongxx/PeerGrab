@@ -9,7 +9,7 @@
   <version>1.0.0-SNAPSHOT</version>
   <packaging>pom</packaging>
   <name>PeerGrab</name>
-  <description>校园跑腿抢单市场 - DDD 洋葱架构高并发后端</description>
+  <description>校园跑腿抢单市场 - 传统分层与独立后台任务后端</description>
 
   <modules>
     <module>peergrab-shared</module>

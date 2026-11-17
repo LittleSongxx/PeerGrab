@@ -2,9 +2,9 @@ package com.peergrab.web.auth;
 
 import com.peergrab.core.model.identity.Role;
 
-import com.peergrab.core.integration.auth.AuthTokenProvider;
+import com.peergrab.core.service.identity.AuthSessionService;
 import com.peergrab.core.model.identity.UserProfile;
-import com.peergrab.core.repository.identity.UserRepository;
+import com.peergrab.core.service.identity.UserQueryService;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -22,7 +22,7 @@ class AuthInterceptorTest {
 
     @Test
     void records_bearer_resolution_without_changing_authentication_result() {
-        AuthTokenProvider auth = mock(AuthTokenProvider.class);
+        AuthSessionService auth = mock(AuthSessionService.class);
         when(auth.resolve("good")).thenReturn(Optional.of(42L));
         when(auth.resolve("bad")).thenReturn(Optional.empty());
 
@@ -49,9 +49,9 @@ class AuthInterceptorTest {
 
     @Test
     void disabled_user_is_rejected_with_403() {
-        AuthTokenProvider auth = mock(AuthTokenProvider.class);
+        AuthSessionService auth = mock(AuthSessionService.class);
         when(auth.resolve("disabled-token")).thenReturn(Optional.of(7L));
-        UserRepository directory = mock(UserRepository.class);
+        UserQueryService directory = mock(UserQueryService.class);
         when(directory.findById(7L)).thenReturn(Optional.of(new UserProfile(
                 7L, "disabled", "禁用用户", 1L, UserProfile.Status.DISABLED,
                 BigDecimal.ZERO, 0, Instant.now())));
@@ -67,9 +67,9 @@ class AuthInterceptorTest {
 
     @Test
     void roles_come_from_directory_for_token_identity() {
-        AuthTokenProvider auth = mock(AuthTokenProvider.class);
+        AuthSessionService auth = mock(AuthSessionService.class);
         when(auth.resolve("admin-token")).thenReturn(Optional.of(9002L));
-        UserRepository directory = mock(UserRepository.class);
+        UserQueryService directory = mock(UserQueryService.class);
         when(directory.findById(9002L)).thenReturn(Optional.of(new UserProfile(
                 9002L, "admin9002", "管理员", 1L, UserProfile.Status.ACTIVE,
                 BigDecimal.ZERO, 0, Instant.now())));

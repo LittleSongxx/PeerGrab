@@ -1,5 +1,7 @@
 package com.peergrab.core.service.query;
 
+import com.peergrab.core.model.notify.NotificationView;
+
 import com.peergrab.core.repository.notify.NotificationQueryRepository;
 import com.peergrab.core.repository.notify.NotificationRepository;
 import org.springframework.stereotype.Service;
@@ -18,7 +20,7 @@ public class NotificationQueryService {
         this.repository = repository;
     }
 
-    public List<NotificationQueryRepository.NotificationView> list(long userId, int page, int size) {
+    public List<NotificationView> list(long userId, int page, int size) {
         return queryPort.list(userId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
     }
 

@@ -4,6 +4,7 @@ import com.peergrab.core.model.identity.Credential;
 import com.peergrab.shared.BizException;
 
 import com.peergrab.core.service.identity.LoginService;
+import com.peergrab.core.service.identity.AuthSessionService;
 import com.peergrab.core.service.identity.RegisterService;
 import com.peergrab.core.integration.auth.RefreshTokenProvider;
 import com.peergrab.core.model.identity.Role;
@@ -35,7 +36,7 @@ class AuthControllerTest {
     private final InMemoryIdentity identity = new InMemoryIdentity();
     private final LoginService loginUseCase = new LoginService(identity, identity, identity);
     private final RegisterService registerUseCase = new RegisterService(identity, identity, identity);
-    private final AuthController controller = new AuthController(authPort, loginUseCase,
+    private final AuthController controller = new AuthController(new AuthSessionService(authPort), loginUseCase,
             registerUseCase, new LoginAttemptGuard(false, 5, 60, 300));
 
     @Test

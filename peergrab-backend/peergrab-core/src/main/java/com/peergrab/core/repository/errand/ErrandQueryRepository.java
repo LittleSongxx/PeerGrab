@@ -1,5 +1,7 @@
 package com.peergrab.core.repository.errand;
 
+import com.peergrab.core.model.errand.ErrandStatusChange;
+
 import java.util.Optional;
 
 
@@ -36,7 +38,7 @@ public interface ErrandQueryRepository {
     List<Errand> listByRunner(long runnerId, int page, int size);
 
     /** 状态时间线：事件溯源的展示面 */
-    List<StatusChange> statusLog(long campusId, long errandId);
+    List<ErrandStatusChange> statusLog(long campusId, long errandId);
 
     /**
      * 随机抽样任务 id，供一致性校验 job 使用。
@@ -55,7 +57,7 @@ public interface ErrandQueryRepository {
         return 0L;
     }
 
-    record StatusChange(Instant time, String from, String to, int round, long operatorId) {}
+
 
     record CursorItem(Errand errand, Instant createdAt) {}
 }

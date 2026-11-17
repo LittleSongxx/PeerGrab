@@ -1,5 +1,7 @@
 package com.peergrab.worker;
 
+import com.peergrab.core.model.credit.CreditRankingEntry;
+
 import com.peergrab.core.integration.ranking.CreditRankingStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,7 +52,7 @@ public class CreditRankingRebuildJob {
             List<Long> campuses = campuses();
             for (Long campusId : campuses) {
                 try {
-                    List<CreditRankingStore.Entry> entries = jdbc.query("""
+                    List<CreditRankingEntry> entries = jdbc.query("""
                             SELECT ce.user_id, COALESCE(cs.score, 60) AS score
                               FROM credit_event ce
                               JOIN errand e ON e.id = ce.ref_id
@@ -58,7 +60,7 @@ public class CreditRankingRebuildJob {
                              WHERE ce.type = 'SETTLE' AND ce.ref_type = 'ERRAND'
                                AND e.campus_id = ?
                              GROUP BY ce.user_id, cs.score
-                            """, (rs, rowNum) -> new CreditRankingStore.Entry(
+                            """, (rs, rowNum) -> new CreditRankingEntry(
                             rs.getLong("user_id"), rs.getInt("score")), campusId);
                     ranking.replace(campusId, entries);
                 } catch (RuntimeException e) {

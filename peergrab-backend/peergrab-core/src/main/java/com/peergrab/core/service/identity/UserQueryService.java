@@ -6,11 +6,13 @@ import com.peergrab.core.model.identity.UserProfile;
 import com.peergrab.core.repository.identity.StudentVerificationRepository;
 import com.peergrab.core.repository.errand.ErrandQueryRepository;
 import com.peergrab.core.repository.identity.UserRepository;
+import com.peergrab.core.repository.credit.CreditRepository;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import org.springframework.stereotype.Service;
 
 import java.util.Set;
+import java.util.Optional;
 
 /** 用户资料查询：/api/users/me 与公开资料 /api/users/{id}。 */
 @Service
@@ -19,12 +21,30 @@ public class UserQueryService {
     private final UserRepository directory;
     private final StudentVerificationRepository verifications;
     private final ErrandQueryRepository errands;
+    private final CreditRepository credits;
 
     public UserQueryService(UserRepository directory, StudentVerificationRepository verifications,
-                            ErrandQueryRepository errands) {
+                            ErrandQueryRepository errands, CreditRepository credits) {
         this.directory = directory;
         this.verifications = verifications;
         this.errands = errands;
+        this.credits = credits;
+    }
+
+    public Optional<UserProfile> findById(long userId) {
+        return directory.findById(userId);
+    }
+
+    public Set<Role> rolesOf(long userId) {
+        return directory.rolesOf(userId);
+    }
+
+    public boolean isApproved(long userId) {
+        return verifications.isApproved(userId);
+    }
+
+    public int creditScore(long userId) {
+        return credits.scoreOf(userId);
     }
 
     public long completedCount(long userId) {

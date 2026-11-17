@@ -1,5 +1,7 @@
 package com.peergrab.core.service.review;
 
+import com.peergrab.core.model.review.UserRating;
+
 import com.peergrab.shared.Result;
 
 import com.peergrab.core.model.credit.CreditEvent;
@@ -73,7 +75,7 @@ public class SubmitReviewService {
     }
 
     /** 响应里带上被评价人最新评分快照与是否触发信用事件，便于前端即时刷新。 */
-    public record Result(Review review, ReviewRepository.UserRating revieweeRating,
+    public record Result(Review review, UserRating revieweeRating,
                          CreditEventType creditEvent, int creditDelta) {
     }
 
@@ -124,7 +126,7 @@ public class SubmitReviewService {
             throw new BizException(ErrorCode.ALREADY_REVIEWED,
                     "errandId=" + cmd.errandId() + " reviewer=" + cmd.reviewerId());
         }
-        ReviewRepository.UserRating rating =
+        UserRating rating =
                 reviews.updateUserRating(revieweeId, cmd.rating());
 
         CreditEventType creditEvent = null;

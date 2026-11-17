@@ -1,6 +1,6 @@
 package com.peergrab.web.realtime;
 
-import com.peergrab.core.integration.auth.AuthTokenProvider;
+import com.peergrab.core.service.identity.AuthSessionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.http.server.ServletServerHttpResponse;
@@ -21,7 +21,7 @@ class WsSessionAuthTest {
 
     @Test
     void handshakeBindsTheValidatedTokenAndRejectsInvalidTokens() {
-        AuthTokenProvider auth = mock(AuthTokenProvider.class);
+        AuthSessionService auth = mock(AuthSessionService.class);
         when(auth.resolve("valid-token")).thenReturn(Optional.of(42L));
         WsAuthHandshakeInterceptor interceptor = new WsAuthHandshakeInterceptor(auth);
         Map<String, Object> attributes = new HashMap<>();
@@ -42,7 +42,7 @@ class WsSessionAuthTest {
 
     @Test
     void logoutOrExpiryClosesTheOldConnectionAndRemovesItFromBroadcasts() throws Exception {
-        AuthTokenProvider auth = mock(AuthTokenProvider.class);
+        AuthSessionService auth = mock(AuthSessionService.class);
         when(auth.resolve("token")).thenReturn(Optional.of(42L), Optional.empty());
         WsSessionRegistry registry = new WsSessionRegistry();
         WsHandler handler = new WsHandler(registry, auth);
@@ -62,7 +62,7 @@ class WsSessionAuthTest {
 
     @Test
     void changedIdentityAndUnverifiableSessionsAreClosed() throws Exception {
-        AuthTokenProvider auth = mock(AuthTokenProvider.class);
+        AuthSessionService auth = mock(AuthSessionService.class);
         when(auth.resolve("token")).thenReturn(Optional.of(43L));
         WsSessionRegistry registry = new WsSessionRegistry();
         WsHandler handler = new WsHandler(registry, auth);

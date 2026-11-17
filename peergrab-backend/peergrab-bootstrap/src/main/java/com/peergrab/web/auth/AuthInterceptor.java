@@ -1,9 +1,9 @@
 package com.peergrab.web.auth;
 
-import com.peergrab.core.integration.auth.AuthTokenProvider;
+import com.peergrab.core.service.identity.AuthSessionService;
 import com.peergrab.core.model.identity.Role;
 import com.peergrab.core.model.identity.UserProfile;
-import com.peergrab.core.repository.identity.UserRepository;
+import com.peergrab.core.service.identity.UserQueryService;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import jakarta.servlet.http.HttpServletRequest;
@@ -20,7 +20,7 @@ import java.util.Set;
 /**
  * 认证拦截器：解析 Bearer token 得到当前用户，并补齐账号状态与角色。
  *
- * <p>身份 id 来自 AuthTokenProvider（Session / JWT）；状态与角色来自 user_directory。
+ * <p>身份 id 来自 AuthSessionService（Session / JWT）；状态与角色来自 user_directory。
  * 目录实现自带 1s 本地缓存（peergrab.auth.actor-cache-ms），所以每请求的
  * “禁用/改角色”最坏延迟 1 秒，换取鉴权链路不查库。</p>
  *
@@ -30,16 +30,16 @@ import java.util.Set;
 @Component
 public class AuthInterceptor implements HandlerInterceptor {
 
-    private final AuthTokenProvider authPort;
-    private final UserRepository directory;
+    private final AuthSessionService authPort;
+    private final UserQueryService directory;
     private final boolean allowHeaderIdentity;
     private final Timer acceptedResolve;
     private final Timer rejectedResolve;
     private final Timer failedResolve;
 
     @Autowired
-    public AuthInterceptor(AuthTokenProvider authPort,
-                           UserRepository directory,
+    public AuthInterceptor(AuthSessionService authPort,
+                           UserQueryService directory,
                            @Value("${peergrab.auth.allow-header-identity:false}") boolean allowHeaderIdentity,
                            MeterRegistry registry) {
         this.authPort = authPort;
@@ -51,7 +51,7 @@ public class AuthInterceptor implements HandlerInterceptor {
     }
 
     /** 单测便捷构造：不查用户目录，解析出的 id 一律视为 ACTIVE USER。 */
-    AuthInterceptor(AuthTokenProvider authPort, boolean allowHeaderIdentity, MeterRegistry registry) {
+    AuthInterceptor(AuthSessionService authPort, boolean allowHeaderIdentity, MeterRegistry registry) {
         this(authPort, null, allowHeaderIdentity, registry);
     }
 

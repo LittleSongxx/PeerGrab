@@ -1,5 +1,9 @@
 package com.peergrab.core.service.query;
 
+import com.peergrab.core.model.wallet.WalletLedgerView;
+
+import com.peergrab.core.model.wallet.WalletBalanceView;
+
 import com.peergrab.core.repository.wallet.WalletQueryRepository;
 import org.springframework.stereotype.Service;
 
@@ -18,22 +22,22 @@ public class WalletQueryService {
         this.queryPort = queryPort;
     }
 
-    public WalletQueryRepository.BalanceView balance(long userId) {
+    public WalletBalanceView balance(long userId) {
         return queryPort.findBalance(userId)
-                .orElse(new WalletQueryRepository.BalanceView(0, 0));
+                .orElse(new WalletBalanceView(0, 0));
     }
 
-    public List<WalletQueryRepository.LedgerView> ledger(long userId, int page, int size) {
+    public List<WalletLedgerView> ledger(long userId, int page, int size) {
         return queryPort.ledger(userId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
     }
 
-    public CursorPage<WalletQueryRepository.LedgerView> ledgerByCursor(long userId, String cursor, int size) {
+    public CursorPage<WalletLedgerView> ledgerByCursor(long userId, String cursor, int size) {
         int normalizedSize = Math.min(Math.max(size, 1), 50);
         LedgerCursor before = decode(cursor);
-        List<WalletQueryRepository.LedgerView> rows = queryPort.ledgerByCursor(
+        List<WalletLedgerView> rows = queryPort.ledgerByCursor(
                 userId, before.createdAt(), before.id(), normalizedSize + 1);
         boolean hasNext = rows.size() > normalizedSize;
-        List<WalletQueryRepository.LedgerView> page = hasNext ? rows.subList(0, normalizedSize) : rows;
+        List<WalletLedgerView> page = hasNext ? rows.subList(0, normalizedSize) : rows;
         String nextCursor = hasNext ? encode(page.get(page.size() - 1)) : null;
         return new CursorPage<>(page, nextCursor);
     }
@@ -51,7 +55,7 @@ public class WalletQueryService {
         }
     }
 
-    private String encode(WalletQueryRepository.LedgerView last) {
+    private String encode(WalletLedgerView last) {
         // DATETIME(3) 与 epoch 毫秒精度相同；ID 全程使用十进制文本，避免 JS 精度截断。
         String raw = last.time().toEpochMilli() + ":" + last.id();
         return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.UTF_8));

@@ -1,5 +1,7 @@
 package com.peergrab.core.service.query;
 
+import com.peergrab.core.model.errand.ErrandStatusChange;
+
 import com.peergrab.core.model.errand.Errand;
 import com.peergrab.core.model.errand.ErrandStatus;
 import com.peergrab.core.model.errand.ErrandType;
@@ -71,7 +73,7 @@ class ErrandQueryServiceTest {
         @Override public List<Errand> list(long campusId, String status, int page, int size) { return List.of(); }
         @Override public List<Errand> listByPublisher(long publisherId, int page, int size) { return List.of(); }
         @Override public List<Errand> listByRunner(long runnerId, int page, int size) { return List.of(); }
-        @Override public List<StatusChange> statusLog(long campusId, long errandId) { return List.of(); }
+        @Override public List<ErrandStatusChange> statusLog(long campusId, long errandId) { return List.of(); }
         @Override public List<Long> sampleIds(int limit) { return List.of(); }
         @Override public List<Long> scanIdsAfter(long afterId, int limit) { return List.of(); }
         @Override public int countOngoingByRunner(long runnerId) { return 0; }

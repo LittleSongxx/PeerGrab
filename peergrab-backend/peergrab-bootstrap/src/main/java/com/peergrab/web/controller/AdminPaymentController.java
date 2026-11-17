@@ -5,7 +5,7 @@ import com.peergrab.core.service.trade.ApproveWithdrawService;
 import com.peergrab.core.service.query.PaymentQueryService;
 import com.peergrab.core.service.security.ActorRolePolicy;
 import com.peergrab.core.service.trade.RejectWithdrawService;
-import com.peergrab.core.repository.identity.UserRepository;
+import com.peergrab.core.service.identity.UserQueryService;
 import com.peergrab.core.model.payment.WithdrawRequest;
 import com.peergrab.web.auth.CurrentUser;
 import com.peergrab.shared.BizException;
@@ -32,14 +32,14 @@ public class AdminPaymentController {
     private final RejectWithdrawService rejectWithdrawUseCase;
     private final PaymentQueryService queryPaymentsUseCase;
     private final ActorRolePolicy rolePolicy;
-    private final UserRepository userDirectory;
+    private final UserQueryService userDirectory;
     private final AdminAuditService audit;
 
     public AdminPaymentController(ApproveWithdrawService approveWithdrawUseCase,
                                   RejectWithdrawService rejectWithdrawUseCase,
                                   PaymentQueryService queryPaymentsUseCase,
                                   ActorRolePolicy rolePolicy,
-                                  UserRepository userDirectory,
+                                  UserQueryService userDirectory,
                                   AdminAuditService audit) {
         this.approveWithdrawUseCase = approveWithdrawUseCase;
         this.rejectWithdrawUseCase = rejectWithdrawUseCase;

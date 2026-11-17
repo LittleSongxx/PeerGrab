@@ -5,7 +5,7 @@ import com.peergrab.core.service.admin.AdminAuditService;
 import com.peergrab.core.service.identity.StudentVerificationService;
 import com.peergrab.core.service.security.ActorRolePolicy;
 import com.peergrab.core.model.identity.StudentVerification;
-import com.peergrab.core.repository.identity.UserRepository;
+import com.peergrab.core.service.identity.UserQueryService;
 import com.peergrab.web.auth.CurrentUser;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
@@ -32,11 +32,11 @@ public class AdminUserController {
 
     private final StudentVerificationService useCase;
     private final ActorRolePolicy rolePolicy;
-    private final UserRepository userDirectory;
+    private final UserQueryService userDirectory;
     private final AdminAuditService audit;
 
     public AdminUserController(StudentVerificationService useCase, ActorRolePolicy rolePolicy,
-                               UserRepository userDirectory, AdminAuditService audit) {
+                               UserQueryService userDirectory, AdminAuditService audit) {
         this.useCase = useCase;
         this.rolePolicy = rolePolicy;
         this.userDirectory = userDirectory;

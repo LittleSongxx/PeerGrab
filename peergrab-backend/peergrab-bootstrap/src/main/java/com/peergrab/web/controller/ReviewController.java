@@ -1,6 +1,7 @@
 package com.peergrab.web.controller;
 
-import com.peergrab.core.repository.review.ReviewRepository;
+import com.peergrab.core.model.review.UserRating;
+
 
 import com.peergrab.core.service.review.ReviewsQueryService;
 import com.peergrab.core.service.review.SubmitReviewService;
@@ -95,7 +96,7 @@ public class ReviewController {
         return view;
     }
 
-    private static Map<String, Object> ratingView(com.peergrab.core.repository.review.ReviewRepository.UserRating rating) {
+    private static Map<String, Object> ratingView(UserRating rating) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("userId", String.valueOf(rating.userId()));
         view.put("ratingAvg", rating.ratingAvg());

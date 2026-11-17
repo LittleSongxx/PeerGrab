@@ -10,6 +10,7 @@
   </parent>
   <artifactId>peergrab-bootstrap</artifactId>
   <dependencies>
+    <dependency><groupId>com.tngtech.archunit</groupId><artifactId>archunit-junit5</artifactId><scope>test</scope></dependency>
     
     <dependency><groupId>com.peergrab</groupId><artifactId>peergrab-core</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-actuator</artifactId></dependency>

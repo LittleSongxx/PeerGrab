@@ -1,6 +1,7 @@
 package com.peergrab.web.controller;
 
-import com.peergrab.core.repository.wallet.WalletQueryRepository;
+import com.peergrab.core.model.wallet.WalletLedgerView;
+
 
 import com.peergrab.core.service.query.WalletQueryService;
 import com.peergrab.web.auth.CurrentUser;
@@ -41,7 +42,7 @@ public class WalletController {
                 .map(WalletController::toLedger).toList());
     }
 
-    private static Map<String, Object> toLedger(com.peergrab.core.repository.wallet.WalletQueryRepository.LedgerView v) {
+    private static Map<String, Object> toLedger(WalletLedgerView v) {
         // 账户行可能缺失，accountType 为 null；Map.of 不允许 null，这里用有序 Map 兜底。
         Map<String, Object> row = new java.util.LinkedHashMap<>();
         row.put("id", String.valueOf(v.id()));

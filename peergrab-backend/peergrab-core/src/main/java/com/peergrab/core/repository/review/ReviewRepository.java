@@ -1,5 +1,7 @@
 package com.peergrab.core.repository.review;
 
+import com.peergrab.core.model.review.UserRating;
+
 
 import com.peergrab.core.model.review.Review;
 
@@ -41,5 +43,5 @@ public interface ReviewRepository {
 
     Optional<UserRating> findUserRating(long userId);
 
-    record UserRating(long userId, double ratingAvg, int ratingCount) {}
+
 }

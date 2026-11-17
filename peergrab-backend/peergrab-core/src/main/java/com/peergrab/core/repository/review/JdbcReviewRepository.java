@@ -1,5 +1,7 @@
 package com.peergrab.core.repository.review;
 
+import com.peergrab.core.model.review.UserRating;
+
 import com.peergrab.core.repository.review.ReviewRepository;
 
 import com.fasterxml.jackson.core.JsonProcessingException;

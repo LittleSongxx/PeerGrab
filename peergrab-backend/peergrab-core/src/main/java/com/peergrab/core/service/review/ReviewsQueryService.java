@@ -1,5 +1,7 @@
 package com.peergrab.core.service.review;
 
+import com.peergrab.core.model.review.UserRating;
+
 import com.peergrab.core.repository.errand.ErrandRepository;
 import com.peergrab.core.model.review.Review;
 import com.peergrab.core.repository.review.ReviewRepository;
@@ -46,7 +48,7 @@ public class ReviewsQueryService {
         }
         int boundedSize = Math.min(Math.max(size, 1), 50);
         int boundedPage = Math.min(Math.max(page, 0), 1000);
-        ReviewRepository.UserRating rating = reviews.findUserRating(userId)
+        UserRating rating = reviews.findUserRating(userId)
                 .orElseThrow(() -> new BizException(ErrorCode.USER_NOT_FOUND, "userId=" + userId));
         return new UserReviews(userId, rating.ratingAvg(), rating.ratingCount(),
                 reviews.findByReviewee(userId, boundedPage * boundedSize, boundedSize));

@@ -1,5 +1,7 @@
 package com.peergrab.core.integration.ranking;
 
+import com.peergrab.core.model.credit.CreditRankingEntry;
+
 import com.peergrab.core.integration.ranking.CreditRankingStore;
 
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -38,7 +40,7 @@ public class RedisCreditRankingAdapter implements CreditRankingStore {
     }
 
     @Override
-    public void replace(long campusId, List<Entry> entries) {
+    public void replace(long campusId, List<CreditRankingEntry> entries) {
         String liveKey = KEY_PREFIX + campusId;
         if (entries.isEmpty()) {
             redis.delete(liveKey);
@@ -46,7 +48,7 @@ public class RedisCreditRankingAdapter implements CreditRankingStore {
         }
         String stagingKey = liveKey + ":building:" + UUID.randomUUID();
         try {
-            for (Entry entry : entries) {
+            for (CreditRankingEntry entry : entries) {
                 redis.opsForZSet().add(stagingKey, String.valueOf(entry.userId()), entry.score());
             }
             // 同一个 Redis 内 RENAME 是原子操作，读者看不到半张榜单。
@@ -57,14 +59,14 @@ public class RedisCreditRankingAdapter implements CreditRankingStore {
     }
 
     @Override
-    public List<Entry> top(long campusId, int limit) {
-        List<Entry> result = new ArrayList<>();
+    public List<CreditRankingEntry> top(long campusId, int limit) {
+        List<CreditRankingEntry> result = new ArrayList<>();
         try {
             Set<ZSetOperations.TypedTuple<String>> tuples =
                     redis.opsForZSet().reverseRangeWithScores(KEY_PREFIX + campusId, 0, limit - 1L);
             if (tuples != null) {
                 for (var t : tuples) {
-                    result.add(new Entry(Long.parseLong(t.getValue()), t.getScore().intValue()));
+                    result.add(new CreditRankingEntry(Long.parseLong(t.getValue()), t.getScore().intValue()));
                 }
             }
         } catch (RuntimeException ignored) {

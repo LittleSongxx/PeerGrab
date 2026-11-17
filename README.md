@@ -98,34 +98,36 @@
 
 ```mermaid
 flowchart LR
-    U[React 18 / TypeScript] --> N[Nginx]
-    N -->|REST / WebSocket| P[Spring Boot API]
-    P --> A[应用用例]
-    A --> D[领域模型与状态规则]
-    A --> I[基础设施适配器]
-    I --> M[(MySQL 8)]
-    I --> R[(Redis 7)]
-    I --> Q[RocketMQ 5]
-    Q --> W[独立 Worker]
-    W --> A
+    U[React / TypeScript] -->|HTTP / WebSocket| P[API Controller]
+    P -->|业务调用| S[core Service]
+    W[独立 Worker] -->|复用业务代码| S
+    S -->|数据访问| D[Repository]
+    S -->|外部组件| I[Integration]
+    S -->|状态与金额规则| M[Model / Support]
+    D -->|本地事务 / CAS| DB[(MySQL)]
+    I -->|缓存 / 限流| R[(Redis)]
+    I -->|可靠异步| Q[RocketMQ]
+    Q -->|消费 / 重试| W
 ```
 
-API 与 Worker 复用应用用例；领域层定义状态规则和端口，基础设施层实现 MySQL、Redis、RocketMQ 适配。资金链路基于单 MySQL 本地事务，跨进程一致性交给本地消息表 / Outbox；ArchUnit 在测试中检查依赖边界。
+API 与 Worker 各自加载同一套 core 业务代码，分别运行自己的线程池和连接池。资金正确性由 MySQL 本地事务、CAS、业务号唯一约束与对账保证；状态规则和金额类型保留为普通 Java 业务对象。ArchUnit 验证 Model、Service、Repository 与 Web 的依赖边界。
 
 ```text
 peergrab-backend/
-├── peergrab-core/          领域模型、状态规则、仓储端口
-├── peergrab-core/     发布、抢单、履约、结算、退款、仲裁用例
-├── peergrab-core/  MySQL / Redis / MQ 适配器与对账
-├── peergrab-bootstrap/    REST 控制器、鉴权与统一返回
-├── peergrab-bootstrap/       Spring Boot API 启动与配置
-├── peergrab-worker/          MQ 消费、定时任务、outbox 投递
-└── docker/                   MySQL / Redis / RocketMQ / Nginx / Compose
+├── peergrab-shared/          金额、错误码、ID、消息与实时协议
+├── peergrab-core/            Model / Service / Repository / Integration / Support
+├── peergrab-bootstrap/       API 启动、Controller、鉴权与 WebSocket
+├── peergrab-worker/          消费者、扫描、补偿、自动结算和对账
+├── peergrab-bench/           离线压测客户端
+├── peergrab-sharding-lab/    离线分片规则实验
+└── peergrab-txmsg-lab/       离线事务消息协议实验
 peergrab-frontend/
-├── src/pages/                广场、发布、我的任务、详情、钱包、信用、消息
-├── src/components/           导航、任务卡、动作按钮、Toast、骨架屏
-└── tests/                    mock UI、live smoke、截图与验收
+├── src/pages/               用户与运营工作台
+├── src/api/                 类型化 API、查询与变更
+└── tests/                   mock UI、真实 API 与浏览器验收
 ```
+
+改造实施与验收见[传统分层改造实施记录](docs/architecture/传统分层改造实施路线.md)。
 
 ## 技术栈
 
@@ -189,6 +191,8 @@ python3 peergrab-backend/bench/scripts/verify_grab_v2_live.py --base http://127.
 当前基线：**465 项后端测试，0 失败、0 错误、0 跳过；其中 42 个 IT 报表文件真实执行**（`mvn -B -ntp -Dpeergrab.it=true clean test`，2026-11-06 企业化增强后口径；比 P13 的 350/93 旧口径多出身份、评价、计价、争议、支付、Flyway、追踪等测试）。测试数量由 [`tools/summarize_tests.py`](peergrab-backend/tools/summarize_tests.py) 从同一批 surefire 报表汇总。
 
 ## 实测与边界
+
+以下性能数字属于 **2026-11-06 的历史版本**，不作为 2026-11-17 架构改造后的全站容量声明；本轮回归口径见实施记录。
 
 2026-11-06 企业化增强后，在 8 vCPU / 14 GiB 单 ECS 上做了一轮当前 HEAD 复测；S2 走两台同 VPC 的**跨机内网**（发压机 4C / 目标 8C），不再受公网流量限制。**旧 2026-11-04 最终评测是改造前基线，旧 `/bench` 路径在当前 Nginx/前端镜像中不可复现为 API，不能与新数字混算或算提升。** 本轮不是全站 SLA；S4/S5 的部分准备步骤使用了隔离压测配置，边界见下表。
 

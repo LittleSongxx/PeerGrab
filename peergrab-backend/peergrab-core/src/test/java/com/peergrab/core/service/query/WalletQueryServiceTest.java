@@ -1,5 +1,7 @@
 package com.peergrab.core.service.query;
 
+import com.peergrab.core.model.wallet.WalletLedgerView;
+
 import com.peergrab.core.repository.wallet.WalletQueryRepository;
 import org.junit.jupiter.api.Test;
 
@@ -28,12 +30,12 @@ class WalletQueryServiceTest {
         when(port.ledgerByCursor(eq(1001L), eq(sameTime), eq(lastId), eq(3)))
                 .thenReturn(List.of(next));
 
-        CursorPage<WalletQueryRepository.LedgerView> page1 = useCase.ledgerByCursor(1001L, "", 2);
-        assertEquals(List.of(firstId, lastId), page1.items().stream().map(WalletQueryRepository.LedgerView::id).toList());
+        CursorPage<WalletLedgerView> page1 = useCase.ledgerByCursor(1001L, "", 2);
+        assertEquals(List.of(firstId, lastId), page1.items().stream().map(WalletLedgerView::id).toList());
         assertNotNull(page1.nextCursor());
 
-        CursorPage<WalletQueryRepository.LedgerView> page2 = useCase.ledgerByCursor(1001L, page1.nextCursor(), 2);
-        assertEquals(List.of(lastId - 1), page2.items().stream().map(WalletQueryRepository.LedgerView::id).toList());
+        CursorPage<WalletLedgerView> page2 = useCase.ledgerByCursor(1001L, page1.nextCursor(), 2);
+        assertEquals(List.of(lastId - 1), page2.items().stream().map(WalletLedgerView::id).toList());
         assertNull(page2.nextCursor());
         verify(port).ledgerByCursor(1001L, sameTime, lastId, 3);
     }
@@ -44,8 +46,8 @@ class WalletQueryServiceTest {
         assertThrows(IllegalArgumentException.class, () -> useCase.ledgerByCursor(1L, "invalid!", 20));
     }
 
-    private static WalletQueryRepository.LedgerView row(long id, Instant time) {
-        return new WalletQueryRepository.LedgerView(id, time, "CREDIT", 100,
+    private static WalletLedgerView row(long id, Instant time) {
+        return new WalletLedgerView(id, time, "CREDIT", 100,
                 "SETTLE", id, "settle:" + id, "USER");
     }
 }

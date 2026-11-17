@@ -132,84 +132,44 @@ sequenceDiagram
 
 账户与钱包流水、发布与幂等、并发抢单、履约状态机、结算/退款/仲裁（含 SPLIT 分账）、超时治理、信用分、站内通知与 WebSocket、双鉴权实现、Prometheus 指标与四层对账（L1–L4，L4 为冻结口径）、多套 Compose（本地基础/全栈/生产/多主机/压测/可观测/tune/scan-only overlay）与单 ECS 部署脚本。企业化增强后新增：注册/登录与 RBAC、学生认证（文件上传 + 管理员审核）、争议证据链、双向评价与信用联动、楼栋距离报价、模拟充值/提现与冻结、后台审核与审计、Flyway 增量迁移、可选 Zipkin 链路追踪、DB 权威候选队列、账户归档。这些能力都有代码/迁移/IT，分级见 decision-register。
 
-## 2. 限界上下文与模块边界
+## 2. 传统分层与模块边界
 
-### 2.1 十个 Maven 模块
+### 2.1 七个 Maven 模块
 
-| 模块 | 职责 | 进入运行包 | 事实核对点 |
-| --- | --- | --- | --- |
-| `peergrab-shared` | 值对象（`Money`）、错误码、雪花 ID、MQ 消息协议、实时事件协议 | API 与 worker | `shared/RealtimeEvents`、`MessagePayloadCodec` |
-| `peergrab-domain` | 12 个领域包、40 个端口：状态机、聚合规则、身份/计价/评价/支付/争议规则；纯 JDK | API 与 worker | `ArchitectureRuleTest` 禁止框架依赖 |
-| `peergrab-application` | `usecase` 下 58 个类：发布、抢单、履约、结算、退款、仲裁、身份、评价、计价、支付、争议、查询 | API 与 worker | `application/usecase/**` |
-| `peergrab-infrastructure` | JDBC、Redis（Lua/限流令牌桶/候选/榜单/缓存）、RocketMQ、鉴权、文件本地存储、Mock 支付、Micrometer Tracing | API 与 worker | `infrastructure/**` |
-| `peergrab-presentation` | REST（18 个控制器，含 `/api/admin/**`）、WebSocket、DTO、鉴权入口、异常映射 | 仅 API | `ErrandController`、`AdminUserController`、`GlobalExceptionHandler` |
-| `peergrab-bootstrap` | API 进程装配、Flyway 启动迁移、集成测试 | 仅 API | `peergrab-bootstrap/src/test/java/com/peergrab/it/**` |
-| `peergrab-worker` | 超时扫描、自动结算、重发、对账、账户归档、待审提现过期、校准、保留清理（25 个类） | 仅 worker | `worker/*Job`、`*Consumer` |
-| `peergrab-bench` | 压测客户端与探针 | 否 | `bench/**` |
-| `peergrab-sharding-lab` | ShardingSphere 规则与路由策略离线验证 | 否 | `PeerGrabShardingPolicy`、`PeerGrabShardingRuleFactory` |
-| `peergrab-txmsg-lab` | RocketMQ 事务消息协议仿真（内存 Broker + 三态回查）与 outbox 对照 | 否 | `InMemoryTransactionBroker`、`TransactionMessageLabTest` |
-
-**为什么离线模块必须独立**：`peergrab-sharding-lab` 引入 ShardingSphere 5.x 依赖，`peergrab-txmsg-lab` 用内存 Broker 仿真协议、不需要真实 MQ。把它们放进 `bootstrap`/`worker` 会让运行包的依赖与启动路径都变重，还会让“未接线”的分片/事务消息能力看起来像已上线。隔离在独立模块里，测试可以跑，运行包不受影响。
-
-### 2.2 上下文地图
-
-```mermaid
-flowchart LR
-    subgraph 在线进程
-      ID[identity 身份/RBAC] --> AU[auth 认证]
-      ID --> ER[errand 任务]
-      PR[pricing 计价] --> ER
-      ER --> GR[grab 抢单]
-      GR --> WA[wallet 资金]
-      ER --> WA
-      ER --> CR[credit 信用]
-      ER --> NO[notify 通知]
-      ER --> DI[dispute 争议/仲裁]
-      DI --> WA
-      RV[review 评价] --> CR
-      PY[payment 支付/提现] --> WA
-    end
-    subgraph 后台进程
-      RE[recon 对账]
-      WA --> RE
-      NO --> WSpush[WebSocket 推送 / Redis PubSub]
-    end
-```
-
-十二个领域包：`auth`、`identity`、`errand`、`grab`、`wallet`、`credit`、`notify`、`recon`、`dispute`、`review`、`pricing`、`payment`；端口共 40 个（`errand` 9、`grab` 6、`wallet` 5、`identity` 5、`notify` 3、`payment` 3、`auth` 2、`credit` 2、`pricing` 2、`recon`/`dispute`/`review` 各 1）。
-
-上下文之间**不做同步 RPC**，只有两种通信方式：
-
-1. **同库事务**：发布时 errand + 每单 ESCROW/COMMISSION 开户 + wallet + escrow 在一个事务里；结算时 errand CAS + escrow CAS + 本任务账户过账 + outbox 在一个事务里。
-2. **异步事件**：资金事件 outbox → 普通 Topic → worker 落库通知 → Redis Pub/Sub → API 推 WebSocket；`peergrab.mq.enabled=false` 时由 `FundEventOutboxFallbackJob` 直接消费 outbox 落通知（scan-only 也保留通知能力）。
-
-这是"不拆微服务"的直接技术后果：只要上下文之间允许同库事务，就不需要分布式事务；一旦拆开，发布链路立刻变成 TCC/Saga 问题（见 §10）。
-
-### 2.3 依赖方向与 ArchUnit 规则
-
-| 规则 | 断言 | 代码 | 违反后的后果 |
-| --- | --- | --- | --- |
-| R1 领域无框架 | `domain` 不得依赖 Spring/JDBC/RocketMQ/Redisson | `ArchitectureRuleTest.domain_should_be_framework_free` | 换中间件要改业务规则，六边形退化成三层 |
-| R2 端口在领域 | `*Repository`/`*Port` 接口必须位于 `..domain..ports..` | `repository_ports_live_in_domain_ports` | 依赖倒置反转，infrastructure 变成被依赖方 |
-| R3 模型不依赖端口 | `domain.model` 不得依赖 `domain.ports` | `model_should_not_depend_on_ports` | 聚合知道自己怎么被持久化，领域规则被存储细节污染 |
-
-依赖方向固定为 `presentation`/`bootstrap`/`worker` → `application` → `domain`，`infrastructure` 实现 `domain` 的端口。`@Transactional` 的边界画在 application 层，且必须拆成独立 Bean（`GrabTransactionalStep`、`TimeoutTransferStep`），否则同类自调用会绕过代理——这条在代码注释里被反复解释，因为它真的踩过。新增的 12 个上下文仍只受这三条规则约束：新端口都放在 `domain/*/ports`，规则自动覆盖；不新增模块、不绕过 ArchUnit。
-
-### 2.4 双进程装配差异
-
-| 维度 | API（`peergrab-bootstrap`） | worker（`peergrab-worker`） |
+| 模块 | 职责 | 进入运行包 |
 | --- | --- | --- |
-| 端口 | `server.port=8080` | `server.port=8082` |
-| 雪花节点 | `peergrab.worker-id=1` | `peergrab.worker-id=2` |
-| WebSocket | `ws.enabled=true`，直接持有连接 | `ws.enabled=false`，装配 `RedisFanoutRealtimeNotifier` |
-| MQ 角色 | 生产延迟消息（超时/双删） | 消费延迟消息与资金事件，重发 PENDING |
-| 调度池 | 无 Spring 调度池 | `fast`/`maintenance`/`mqConsumer`/`mqSend` 四池 |
-| readiness | `readinessState,db,redis,snowflakeLease` | 追加 `workerScheduler` |
-| 连接池 | Hikari 20 | Hikari 10 |
-| 数据库迁移 | Flyway 自动执行 V1–V10 | worker 禁用 Flyway，只由 API 执行，避免空库并发交错 |
-| 链路追踪 | 默认关闭；observability overlay 打开 `PEERGRAB_TRACING_ENABLED` + Zipkin | 同左（MQ 消费侧需要同开关才能串成一条链） |
+| `peergrab-shared` | Money、错误码、统一结果、ID 与消息协议 | API / Worker |
+| `peergrab-core` | Model、业务 Service、Repository、Integration、Support、配置 | API / Worker |
+| `peergrab-bootstrap` | API 启动、Controller、鉴权、WebSocket 和集成测试 | API |
+| `peergrab-worker` | 消费者、超时扫描、自动结算、重试、对账与清理 | Worker |
+| `peergrab-bench` | 离线压测客户端 | 否 |
+| `peergrab-sharding-lab` | 离线分片规则实验 | 否 |
+| `peergrab-txmsg-lab` | 离线事务消息协议实验 | 否 |
 
-两个进程复用同一套 application/domain，只换适配器与调度器。这带来一个必须守住的纪律：**共享键必须两边一致**，例如 `settle.commission-rate`、`timeout.confirm-seconds`、`mq.topic.*`。门禁是 `SharedConfigConsistencyTest`（解析两份 yaml、对交集键做值相等断言），说明见 [config-reference.md](config-reference.md)。
+### 2.2 代码组织
+
+Controller 负责 HTTP 入参、身份上下文和响应映射；Service 组织业务流程与事务；Repository 负责 JDBC 查询、CAS 和行锁；Integration 封装 Redis、MQ、支付、认证和文件组件。Model 保留任务状态规则及数据类型，查询视图是独立的 Model 类型，Controller 不依赖 Repository 内部类型。
+
+Service 仍按职责拆分：发布、抢单、履约、结算、退款和仲裁各有自己的类。独立事务 Step Bean 保留，避免同类自调用绕过 Spring 代理。任务、钱包和支付共享的包级辅助类与交易服务保留在 service.trade，无须扩大可见性。
+
+### 2.3 依赖规则
+
+| 门禁 | 检查内容 |
+| --- | --- |
+| ArchitectureRuleTest.models_are_independent | Model 不依赖 Service、Repository、Integration 和框架 |
+| ArchitectureRuleTest.services_use_data_access_components | Service 不直接访问 JDBC/Redis/MQ，不依赖 Web/Worker |
+| ArchitectureRuleTest.repositories_do_not_call_services | Repository 不回调 Service 或入口模块 |
+| ArchitectureRuleTest.integrations_do_not_depend_on_entrypoints | Integration 不依赖 Service、Web 或 Worker |
+| WebLayeringTest.controllers_call_services | Controller 不依赖 Repository、Integration 和底层数据客户端 |
+| WebLayeringTest.web_does_not_start_worker_tasks | Web 不引用 Worker |
+
+测试分别扫描实际 core 和 web 包，默认不允许空范围规则悄悄通过。三个无独立契约的单实现接口已合并为 RunnerQuotaRepository、NotificationRepository 和 CampusBuildingRepository；资金、幂等、外部网关、多实现和测试替身所需接口继续保留。
+
+### 2.4 API / Worker 装配
+
+API 与 Worker 是两个独立 JVM，分别加载同一套 core 代码；不是通过 HTTP 互相调用业务。API 处理在线请求并持有 WebSocket，Worker 承担消息消费、定时扫描和补偿。它们共用 MySQL、Redis 和 MQ，因此进程隔离不能消除数据库资源竞争。
+
+API 执行 Flyway，Worker 默认不执行迁移。Worker 仅扫描 com.peergrab.worker 与 com.peergrab.core，不包含 Web Controller。共享业务参数继续由 SharedConfigConsistencyTest 检查。启动类、两个 Jar 名称、现有配置入口保持不变，详见[配置参考](config-reference.md)和[改造实施记录](传统分层改造实施路线.md)。
 
 ## 3. 链路 L1：抢单（N 抢 1）
 

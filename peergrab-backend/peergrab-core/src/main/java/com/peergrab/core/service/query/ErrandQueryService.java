@@ -1,5 +1,7 @@
 package com.peergrab.core.service.query;
 
+import com.peergrab.core.model.errand.ErrandStatusChange;
+
 import com.peergrab.core.model.errand.Errand;
 import com.peergrab.core.model.errand.ErrandStatus;
 import com.peergrab.core.repository.errand.ErrandQueryRepository;
@@ -66,7 +68,7 @@ public class ErrandQueryService {
         return queryPort.listByRunner(runnerId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
     }
 
-    public List<ErrandQueryRepository.StatusChange> statusLog(long errandId) {
+    public List<ErrandStatusChange> statusLog(long errandId) {
         Errand errand = errandRepository.findById(errandId)
                 .orElseThrow(() -> new BizException(ErrorCode.ERRAND_NOT_FOUND, "id=" + errandId));
         return queryPort.statusLog(errand.campusId(), errandId);

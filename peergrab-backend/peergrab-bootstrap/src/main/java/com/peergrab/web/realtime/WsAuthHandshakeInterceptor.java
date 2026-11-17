@@ -1,7 +1,7 @@
 package com.peergrab.web.realtime;
 
-import com.peergrab.core.integration.auth.AuthTokenProvider;
-import com.peergrab.core.repository.identity.UserRepository;
+import com.peergrab.core.service.identity.AuthSessionService;
+import com.peergrab.core.service.identity.UserQueryService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
@@ -24,17 +24,17 @@ import java.util.Optional;
 @ConditionalOnProperty(name = "peergrab.ws.enabled", havingValue = "true", matchIfMissing = true)
 public class WsAuthHandshakeInterceptor implements HandshakeInterceptor {
 
-    private final AuthTokenProvider authPort;
-    private final UserRepository directory;
+    private final AuthSessionService authPort;
+    private final UserQueryService directory;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public WsAuthHandshakeInterceptor(AuthTokenProvider authPort, UserRepository directory) {
+    public WsAuthHandshakeInterceptor(AuthSessionService authPort, UserQueryService directory) {
         this.authPort = authPort;
         this.directory = directory;
     }
 
     /** 单测便捷构造：不校验账号禁用状态。 */
-    WsAuthHandshakeInterceptor(AuthTokenProvider authPort) {
+    WsAuthHandshakeInterceptor(AuthSessionService authPort) {
         this.authPort = authPort;
         this.directory = null;
     }

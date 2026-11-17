@@ -1,5 +1,7 @@
 package com.peergrab.core.service.review;
 
+import com.peergrab.core.model.review.UserRating;
+
 import com.peergrab.shared.Result;
 
 import com.peergrab.core.model.credit.CreditEvent;
@@ -44,7 +46,7 @@ class SubmitReviewServiceTest {
         credits = mock(CreditRepository.class);
         when(reviews.insert(any())).thenReturn(true);
         when(reviews.updateUserRating(anyLong(), anyInt())).thenAnswer(invocation ->
-                new ReviewRepository.UserRating(
+                new UserRating(
                         ((Number) invocation.getArgument(0)).longValue(),
                         ((Number) invocation.getArgument(1)).doubleValue(), 1));
         when(credits.applyEvent(any())).thenReturn(true);

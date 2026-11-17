@@ -1,21 +1,18 @@
 # PeerGrab 后端
 
-PeerGrab 的 Java 后端负责任务状态、抢单裁决、资金过账及异步流转。API 与 Worker 分进程，复用同一领域模型和用例；[项目展示、架构图与功能截图](../README.md)位于仓库首页。
+PeerGrab 的 Java 后端负责任务状态、抢单裁决、资金过账及异步流转。API 与 Worker 分进程，复用同一套业务 Service、模型和数据访问组件；[项目展示、架构图与功能截图](../README.md)位于仓库首页。
 
 ## 业务与模块
 
 ```text
 peergrab-backend/
-├── peergrab-shared/          通用值对象、错误码、ID 与消息协议
-├── peergrab-core/          任务状态机、业务规则、端口
-├── peergrab-core/     发布、抢单、履约、结算、退款、仲裁用例
-├── peergrab-core/  MySQL、Redis、RocketMQ 与限流适配器
-├── peergrab-bootstrap/    REST、WebSocket、鉴权与 DTO
-├── peergrab-bootstrap/       API 进程装配与集成测试
-├── peergrab-worker/          延迟流转、自动结算、补偿、校验和对账
-├── peergrab-bench/           实验客户端
-├── peergrab-sharding-lab/   离线 ShardingSphere 规则实验，不进入 API/Worker 运行包
-└── peergrab-txmsg-lab/      离线 RocketMQ 事务消息协议仿真，不进入 API/Worker 运行包
+├── peergrab-shared/          金额、错误码、ID、消息与实时协议
+├── peergrab-core/            Model / Service / Repository / Integration / Support
+├── peergrab-bootstrap/       API 启动、Controller、鉴权与 WebSocket
+├── peergrab-worker/          消费者、扫描、补偿、自动结算和对账
+├── peergrab-bench/           离线压测客户端
+├── peergrab-sharding-lab/    离线分片规则实验
+└── peergrab-txmsg-lab/       离线事务消息协议实验
 ```
 
 发布时资金进入托管；一个任务目前只有一个名额。并发抢单以 Redis Lua 降低冲突、MySQL CAS 和唯一索引作最终裁决。确认、取货、送达后结算；取消走退款，争议由仲裁员处理。`availableActions` 从服务端按身份和状态计算，前端依此显示按钮。雪花 ID 在 JSON 中序列化为字符串，防止 JavaScript 精度损失。
@@ -71,7 +68,7 @@ docker compose --env-file .env -f docker-compose.yaml -f docker-compose.full.yam
 
 如果旧环境调整过确认或自动结算期限，执行 `migrate-runtime.sql` 前先按[生产迁移说明](docker/ECS_DEPLOY.md)在同一 MySQL 会话中设置原期限并验证回填。升级后检查 app、worker 的健康状态与 `/actuator/health/readiness`。
 
-2026-09-27 首次在单 ECS 演示站部署 `2370c45`：旧卷先备份、在隔离 MySQL 中恢复并试跑迁移，再停写执行正式迁移。新资金事件使用 `errand-fund-event-v2` 普通 Topic；一笔上线验收交易的 outbox 为 `SENT`、持久通知已落库、消费组积压为 0。S5 压测夹具的截止时间修正见后续提交 `7da0a92`。2026-09-28 生产 API 与 Worker 已切换到 `5ace500`；[2026-11-04 最终评测](bench/reports/peergrab-current/report-20261104-final.md)覆盖当前 HEAD 的读容量、S4 结算、自动结算、S6 故障、S1 抢单与旧 IT 复验。
+2026-09-27 首次在单 ECS 演示站部署 `2370c45`：旧卷先备份、在隔离 MySQL 中恢复并试跑迁移，再停写执行正式迁移。新资金事件使用 `errand-fund-event-v2` 普通 Topic；一笔上线验收交易的 outbox 为 `SENT`、持久通知已落库、消费组积压为 0。S5 压测夹具的截止时间修正见后续提交 `7da0a92`。2026-09-28 生产 API 与 Worker 已切换到 `5ace500`；[2026-11-04 最终评测](bench/reports/peergrab-current/report-20261104-final.md)覆盖当时版本的读容量、S4 结算、自动结算、S6 故障、S1 抢单与旧 IT 复验。
 
 ## 本机开发
 

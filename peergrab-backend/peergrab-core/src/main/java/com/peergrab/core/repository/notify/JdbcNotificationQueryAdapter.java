@@ -1,5 +1,7 @@
 package com.peergrab.core.repository.notify;
 
+import com.peergrab.core.model.notify.NotificationView;
+
 import com.peergrab.core.repository.notify.NotificationQueryRepository;
 
 import org.springframework.jdbc.core.JdbcTemplate;

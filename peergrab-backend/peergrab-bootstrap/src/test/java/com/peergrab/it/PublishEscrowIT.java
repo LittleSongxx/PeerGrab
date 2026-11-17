@@ -69,6 +69,10 @@ class PublishEscrowIT {
         String escrowStatus = jdbc.queryForObject(
                 "SELECT status FROM escrow_order WHERE errand_id = ?", String.class, result.errandId());
         assertEquals("HELD", escrowStatus);
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM errand_status_log WHERE errand_id = ? AND from_status = 'DRAFT' AND to_status = 'PUBLISHED'",
+                Integer.class, result.errandId()), "状态日志必须与发布事务一起持久化");
+
 
         // 复式记账：这笔业务的借贷金额必须相等
         Long debit = jdbc.queryForObject("""

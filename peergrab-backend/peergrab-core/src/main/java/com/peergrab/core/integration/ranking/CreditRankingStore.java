@@ -1,5 +1,7 @@
 package com.peergrab.core.integration.ranking;
 
+import com.peergrab.core.model.credit.CreditRankingEntry;
+
 import java.util.List;
 
 /**
@@ -13,10 +15,10 @@ public interface CreditRankingStore {
     void update(long campusId, long userId, int score);
 
     /** 从 MySQL 投影重建某校区榜单；空列表会清除旧榜单。 */
-    void replace(long campusId, List<Entry> entries);
+    void replace(long campusId, List<CreditRankingEntry> entries);
 
     /** Top N：返回 userId 与分数，按分数降序 */
-    List<Entry> top(long campusId, int limit);
+    List<CreditRankingEntry> top(long campusId, int limit);
 
-    record Entry(long userId, int score) {}
+
 }

@@ -2,7 +2,7 @@ package com.peergrab.web.realtime;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.peergrab.core.integration.auth.AuthTokenProvider;
+import com.peergrab.core.service.identity.AuthSessionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -31,7 +31,7 @@ class RealtimePushServiceTest {
         when(session.isOpen()).thenReturn(true);
         when(session.getAttributes()).thenReturn(Map.of(WsHandler.ATTR_USER_ID, 42L,
                 WsHandler.ATTR_TOKEN, "token"));
-        AuthTokenProvider auth = mock(AuthTokenProvider.class);
+        AuthSessionService auth = mock(AuthSessionService.class);
         when(auth.resolve("token")).thenReturn(Optional.of(42L));
         CountDownLatch sent = new CountDownLatch(2);
         doAnswer(invocation -> { sent.countDown(); return null; })
@@ -68,7 +68,7 @@ class RealtimePushServiceTest {
         when(session.isOpen()).thenReturn(true);
         when(session.getAttributes()).thenReturn(Map.of(WsHandler.ATTR_USER_ID, 42L,
                 WsHandler.ATTR_TOKEN, "token"));
-        AuthTokenProvider auth = mock(AuthTokenProvider.class);
+        AuthSessionService auth = mock(AuthSessionService.class);
         when(auth.resolve("token")).thenReturn(Optional.of(42L));
         AtomicReference<TextMessage> delivered = new AtomicReference<>();
         CountDownLatch sent = new CountDownLatch(1);
@@ -98,7 +98,7 @@ class RealtimePushServiceTest {
     void revokedTokenCannotReceiveLocalOrRemoteEvents() throws Exception {
         WsSessionRegistry registry = new WsSessionRegistry();
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
-        AuthTokenProvider auth = mock(AuthTokenProvider.class);
+        AuthSessionService auth = mock(AuthSessionService.class);
         when(auth.resolve("revoked")).thenReturn(Optional.empty());
         WebSocketSession local = mock(WebSocketSession.class);
         when(local.isOpen()).thenReturn(true);

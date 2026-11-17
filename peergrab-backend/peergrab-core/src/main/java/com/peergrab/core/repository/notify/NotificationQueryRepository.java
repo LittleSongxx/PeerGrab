@@ -1,5 +1,7 @@
 package com.peergrab.core.repository.notify;
 
+import com.peergrab.core.model.notify.NotificationView;
+
 import java.time.Instant;
 import java.util.List;
 
@@ -10,5 +12,5 @@ public interface NotificationQueryRepository {
 
     int unreadCount(long userId);
 
-    record NotificationView(long id, long errandId, String type, String content, Instant time, boolean read) {}
+
 }

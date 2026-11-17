@@ -1,8 +1,7 @@
 package com.peergrab.web.auth;
 
 
-import com.peergrab.core.integration.auth.AuthTokenProvider;
-import com.peergrab.core.integration.auth.RefreshTokenProvider;
+import com.peergrab.core.service.identity.AuthSessionService;
 import com.peergrab.core.model.identity.Actor;
 import com.peergrab.core.model.identity.Role;
 import com.peergrab.core.model.identity.UserProfile;
@@ -30,17 +29,17 @@ import java.util.Set;
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    private final AuthTokenProvider authPort;
+    private final AuthSessionService sessions;
     private final LoginService loginUseCase;
     private final RegisterService registerUseCase;
     private final LoginAttemptGuard loginAttemptGuard;
 
     @Autowired
-    public AuthController(AuthTokenProvider authPort,
+    public AuthController(AuthSessionService sessions,
                           LoginService loginUseCase,
                           RegisterService registerUseCase,
                           LoginAttemptGuard loginAttemptGuard) {
-        this.authPort = authPort;
+        this.sessions = sessions;
         this.loginUseCase = loginUseCase;
         this.registerUseCase = registerUseCase;
         this.loginAttemptGuard = loginAttemptGuard;
@@ -98,17 +97,8 @@ public class AuthController {
 
     @PostMapping("/refresh")
     public Result<Map<String, Object>> refresh(@RequestBody RefreshRequest req) {
-        if (!(authPort instanceof RefreshTokenProvider refreshTokenPort)) {
-            return Result.fail(ErrorCode.UNAUTHORIZED);
-        }
-        return refreshTokenPort.refresh(req == null ? null : req.refreshToken())
-                .map(pair -> {
-                    Map<String, Object> data = new LinkedHashMap<>();
-                    data.put("token", pair.accessToken());       // 兼容旧前端
-                    data.put("accessToken", pair.accessToken());
-                    data.put("refreshToken", pair.refreshToken());
-                    return Result.ok(data);
-                })
+        return sessions.refresh(req == null ? null : req.refreshToken())
+                .map(Result::ok)
                 .orElseGet(() -> Result.fail(ErrorCode.UNAUTHORIZED));
     }
 
@@ -116,39 +106,12 @@ public class AuthController {
     public Result<Void> logout(@RequestHeader(value = "Authorization", required = false) String auth,
                                @RequestBody(required = false) LogoutRequest req) {
         String accessToken = auth != null && auth.startsWith("Bearer ") ? auth.substring(7).trim() : null;
-        boolean validAccess = accessToken != null && authPort.resolve(accessToken).isPresent();
-        boolean validRefresh = false;
-        if (req != null && authPort instanceof RefreshTokenProvider refreshTokenPort) {
-            validRefresh = refreshTokenPort.revokeRefresh(req.refreshToken());
-        }
-        if (!validAccess && !validRefresh) {
-            return Result.fail(ErrorCode.UNAUTHORIZED);
-        }
-        if (validAccess) {
-            authPort.logout(accessToken);
-        }
-        return Result.ok(null);
+        return sessions.logout(accessToken, req == null ? null : req.refreshToken())
+                ? Result.ok(null) : Result.fail(ErrorCode.UNAUTHORIZED);
     }
 
     private Result<Map<String, Object>> issueTokens(LoginService.Authenticated authenticated) {
-        long userId = authenticated.userId();
-        Map<String, Object> data = new LinkedHashMap<>();
-        if (authPort instanceof RefreshTokenProvider refreshTokenPort) {
-            var pair = refreshTokenPort.loginWithRefresh(userId);
-            data.put("token", pair.accessToken());       // 兼容旧前端
-            data.put("accessToken", pair.accessToken());
-            data.put("refreshToken", pair.refreshToken());
-        } else {
-            String token = authPort.login(userId);
-            data.put("token", token);
-            data.put("accessToken", token);
-        }
-        data.put("userId", userId);
-        data.put("username", authenticated.actor().username());
-        data.put("displayName", authenticated.actor().nickname());
-        data.put("roles", authenticated.roles().stream().map(Role::name).sorted().toList());
-        data.put("role", authenticated.legacyRole());
-        return Result.ok(data);
+        return Result.ok(sessions.issueTokens(authenticated));
     }
 
     private static String attemptIdentity(LoginRequest req) {

@@ -1,5 +1,7 @@
 package com.peergrab.core.repository.errand;
 
+import com.peergrab.core.model.errand.ErrandStatusChange;
+
 import com.peergrab.core.repository.errand.ErrandQueryRepository;
 
 
@@ -77,13 +79,13 @@ public class JdbcErrandQueryAdapter implements ErrandQueryRepository {
     }
 
     @Override
-    public List<StatusChange> statusLog(long campusId, long errandId) {
+    public List<ErrandStatusChange> statusLog(long campusId, long errandId) {
         return jdbc.query("""
                 SELECT created_at, from_status, to_status, round, operator_id
                   FROM errand_status_log
                  WHERE campus_id = ? AND errand_id = ?
                  ORDER BY created_at, id
-                """, (rs, n) -> new StatusChange(
+                """, (rs, n) -> new ErrandStatusChange(
                         rs.getTimestamp("created_at").toInstant(),
                         rs.getString("from_status"), rs.getString("to_status"),
                         rs.getInt("round"), rs.getLong("operator_id")), campusId, errandId);

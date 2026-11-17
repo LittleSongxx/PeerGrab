@@ -1,9 +1,6 @@
 package com.peergrab.web.controller;
 
 import com.peergrab.core.service.identity.UserQueryService;
-import com.peergrab.core.repository.credit.CreditRepository;
-import com.peergrab.core.repository.identity.StudentVerificationRepository;
-import com.peergrab.core.repository.identity.UserRepository;
 import com.peergrab.core.model.identity.Role;
 import com.peergrab.core.model.identity.StudentVerification;
 import com.peergrab.core.model.identity.UserProfile;
@@ -34,16 +31,9 @@ import java.util.Map;
 public class UserController {
 
     private final UserQueryService queryUseCase;
-    private final UserRepository userDirectory;
-    private final StudentVerificationRepository studentVerifications;
-    private final CreditRepository credits;
 
-    public UserController(UserQueryService queryUseCase, UserRepository userDirectory,
-                          StudentVerificationRepository studentVerifications, CreditRepository credits) {
+    public UserController(UserQueryService queryUseCase) {
         this.queryUseCase = queryUseCase;
-        this.userDirectory = userDirectory;
-        this.studentVerifications = studentVerifications;
-        this.credits = credits;
     }
 
     @GetMapping("/me")
@@ -85,9 +75,9 @@ public class UserController {
         data.put("ratingCount", profile.ratingCount());
         data.put("displayName", profile.nickname());
         data.put("reviewCount", profile.ratingCount());
-        data.put("roles", userDirectory.rolesOf(id).stream().map(Role::name).sorted().toList());
-        data.put("verifiedStudent", studentVerifications.isApproved(id));
-        data.put("creditScore", credits.scoreOf(id));
+        data.put("roles", queryUseCase.rolesOf(id).stream().map(Role::name).sorted().toList());
+        data.put("verifiedStudent", queryUseCase.isApproved(id));
+        data.put("creditScore", queryUseCase.creditScore(id));
         data.put("completedCount", queryUseCase.completedCount(id));
         data.put("joinedAt", profile.createdAt() == null ? null : profile.createdAt().toString());
         return Result.ok(data);

@@ -1,5 +1,7 @@
 package com.peergrab.core.service.query;
 
+import com.peergrab.core.model.credit.CreditRankingEntry;
+
 import com.peergrab.core.model.credit.CreditEvent;
 import com.peergrab.core.model.credit.CreditEventType;
 import com.peergrab.core.integration.ranking.CreditRankingStore;
@@ -28,7 +30,7 @@ public class CreditQueryService {
         return creditRepository.recentEvents(userId, CreditEventType.WINDOW_DAYS, 50);
     }
 
-    public List<CreditRankingStore.Entry> ranking(long campusId, int limit) {
+    public List<CreditRankingEntry> ranking(long campusId, int limit) {
         return rankingPort.top(campusId, Math.min(Math.max(limit, 1), 100));
     }
 }

@@ -1,6 +1,6 @@
 package com.peergrab.web.realtime;
 
-import com.peergrab.core.integration.auth.AuthTokenProvider;
+import com.peergrab.core.service.identity.AuthSessionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,17 +33,17 @@ public class WsHandler extends TextWebSocketHandler {
     public static final String ATTR_TOKEN = "wsToken";
 
     private final WsSessionRegistry registry;
-    private final AuthTokenProvider authPort;
+    private final AuthSessionService authPort;
     private final int maxMessagesPerSecond;
     /** sessionId -> 当前秒 + 计数；用于单连接消息频率限制。 */
     private final ConcurrentHashMap<String, MessageWindow> messageWindows = new ConcurrentHashMap<>();
 
-    public WsHandler(WsSessionRegistry registry, AuthTokenProvider authPort) {
+    public WsHandler(WsSessionRegistry registry, AuthSessionService authPort) {
         this(registry, authPort, 5);
     }
 
     @Autowired
-    public WsHandler(WsSessionRegistry registry, AuthTokenProvider authPort,
+    public WsHandler(WsSessionRegistry registry, AuthSessionService authPort,
                      @Value("${peergrab.ws.max-messages-per-second:5}") int maxMessagesPerSecond) {
         this.registry = registry;
         this.authPort = authPort;
