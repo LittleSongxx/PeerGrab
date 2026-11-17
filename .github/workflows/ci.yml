@@ -25,6 +25,9 @@ jobs:
       - name: Start isolated integration middleware
         run: docker compose -p peergrab-ci -f docker-compose.yaml up -d --wait mysql redis
         working-directory: peergrab-backend/docker
+      - name: Test Surefire summary validation
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
+        working-directory: peergrab-backend
       - name: Unit and integration tests
         run: mvn -B -ntp -Dpeergrab.it=true test
         working-directory: peergrab-backend
