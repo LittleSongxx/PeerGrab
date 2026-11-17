@@ -13,6 +13,7 @@
 | --- | --- |
 | 项目是什么、怎么跑、实测边界 | [根 README](../README.md) |
 | 当前架构与关键取舍（简明版） | [架构设计与技术选型](architecture/架构设计与技术选型.md) |
+| 传统分层改造的目标结构、实施顺序与无损验收（方案，未实施） | [传统分层改造实施路线](architecture/传统分层改造实施路线.md) |
 | 完整设计基准：四条链路、方案演进矩阵、指标口径、微服务演进 | [design-benchmark](architecture/design-benchmark.md) |
 | 组件分级与对外表述边界（Core/Enterprise-aligned/Demo stub/Lab/Retired） | [decision-register](architecture/decision-register.md) |
 | 数据库 schema 版本化与升级/回滚流程 | [database-migrations](architecture/database-migrations.md) |
