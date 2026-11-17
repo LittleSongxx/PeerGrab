@@ -2,8 +2,8 @@
 
 > 状态：已实施（P12）。本文说明为什么在既有“四层防护 + DB CAS”之外再引入一层**数据库请求事实**，
 > 以及它如何与 Redis 预占、数据库终裁、Worker 恢复协同工作。
-> 对应代码：`peergrab-application/.../GrabRequestUseCase.java`、
-> `peergrab-infrastructure/.../JdbcGrabRequestRepository.java`、
+> 对应代码：`peergrab-core/.../GrabRequestUseCase.java`、
+> `peergrab-core/.../JdbcGrabRequestRepository.java`、
 > `peergrab-worker/.../GrabRequestRecoveryJob.java`。
 
 ## 1. 问题：同步抢单的幂等只覆盖“成功后的重放”

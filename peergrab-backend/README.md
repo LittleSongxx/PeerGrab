@@ -7,9 +7,9 @@ PeerGrab 的 Java 后端负责任务状态、抢单裁决、资金过账及异�
 ```text
 peergrab-backend/
 ├── peergrab-shared/          通用值对象、错误码、ID 与消息协议
-├── peergrab-domain/          任务状态机、业务规则、端口
-├── peergrab-application/     发布、抢单、履约、结算、退款、仲裁用例
-├── peergrab-infrastructure/  MySQL、Redis、RocketMQ 与限流适配器
+├── peergrab-core/          任务状态机、业务规则、端口
+├── peergrab-core/     发布、抢单、履约、结算、退款、仲裁用例
+├── peergrab-core/  MySQL、Redis、RocketMQ 与限流适配器
 ├── peergrab-presentation/    REST、WebSocket、鉴权与 DTO
 ├── peergrab-bootstrap/       API 进程装配与集成测试
 ├── peergrab-worker/          延迟流转、自动结算、补偿、校验和对账

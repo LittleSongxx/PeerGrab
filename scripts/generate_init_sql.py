@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = (
     ROOT
     / "peergrab-backend"
-    / "peergrab-infrastructure"
+    / "peergrab-core"
     / "src"
     / "main"
     / "resources"

@@ -16,7 +16,7 @@ PeerGrab 的抢单同步链路是**四层**，不是五层：
 | --- | --- | --- | --- |
 | L1 限流 | 按 `errandId` 挡掉过热流量 | `GrabRateLimiterPort.tryPass`；`RedisGrabRateLimiterAdapter`（`errand-rate-limit.lua`，跨副本令牌桶）→ Redis 故障降级 `LocalGrabRateLimiterAdapter`；调用点在 `GrabErrandUseCase.grab` | 返回 `GRAB_RATE_LIMITED`，不进入后续判定 |
 | L2 资格 | 信用分门槛 + 在途任务上限 + 角色/自抢校验 + **学生认证** | `CreditRepository.scoreOf`、`ErrandQueryPort.countOngoingByRunner`、`ActorRolePolicy`、`StudentVerificationPolicy`；`GrabErrandUseCase.grab` | 返回 `CREDIT_TOO_LOW`/`TOO_MANY_ONGOING`/`ROLE_NOT_ALLOWED`/`SELF_GRAB_FORBIDDEN`/`STUDENT_VERIFICATION_REQUIRED` |
-| L3 Redis Lua | 原子完成名额判断、扣减、已抢集合、幂等键、预占位 | `GrabSlotPort.tryAcquire`；`RedisGrabSlotAdapter`；[`grab.lua`](../../peergrab-backend/peergrab-infrastructure/src/main/resources/lua/grab.lua) | 返回 `SLOT_FULL`/`ALREADY_GRABBED`/`DUPLICATE_REQUEST`/`REQUEST_ID_CONFLICT`/`SLOT_MISSING`；`SLOT_MISSING` 交给 L4 |
+| L3 Redis Lua | 原子完成名额判断、扣减、已抢集合、幂等键、预占位 | `GrabSlotPort.tryAcquire`；`RedisGrabSlotAdapter`；[`grab.lua`](../../peergrab-backend/peergrab-core/src/main/resources/lua/grab.lua) | 返回 `SLOT_FULL`/`ALREADY_GRABBED`/`DUPLICATE_REQUEST`/`REQUEST_ID_CONFLICT`/`SLOT_MISSING`；`SLOT_MISSING` 交给 L4 |
 | L4 MySQL CAS | 最终裁决：状态 + 版本 + 名额条件更新，抢单记录唯一索引兜底 | `GrabTransactionalStep.lockAndRecord`；`RunnerQuotaPort.lockAndHasCapacity`；`ErrandRepository.casLockForRunner`；`GrabRecordRepository.insert` | CAS 0 行或唯一索引冲突则事务回滚，返回冲突/名额满 |
 
 **候选队列、失败回补、DB 扫描兜底不是第五层防护**：它们分别负责“失败后的机会”“Redis 与 DB 不一致的补偿”“MQ 不可用时的兜底”，都不参与“这一次谁抢中”的同步裁决。把四层说成五层，会模糊“正确性由哪里保证”。候选队列本身已升级为 DB 权威（`candidate_offer` + `SKIP LOCKED`，见 INV-10），但仍然是“失败后的机会”，不是保护层。

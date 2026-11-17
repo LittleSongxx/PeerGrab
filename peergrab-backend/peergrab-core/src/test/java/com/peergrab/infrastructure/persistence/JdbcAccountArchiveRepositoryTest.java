@@ -25,8 +25,15 @@ class JdbcAccountArchiveRepositoryTest {
         var dataSource = new DriverManagerDataSource(
                 "jdbc:h2:mem:archive_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         jdbc = new JdbcTemplate(dataSource);
-        jdbc.execute("CREATE TABLE errand (id BIGINT PRIMARY KEY, campus_id BIGINT, status VARCHAR(16), updated_at TIMESTAMP(3))");
-        jdbc.execute("CREATE TABLE escrow_order (id BIGINT PRIMARY KEY, errand_id BIGINT, status VARCHAR(16))");
+        jdbc.execute("CREATE TABLE errand (id BIGINT PRIMARY KEY, campus_id BIGINT, status VARCHAR(16), "
+                + "publisher_id BIGINT DEFAULT 1001, grabber_id BIGINT DEFAULT 2001, updated_at TIMESTAMP(3))");
+        jdbc.execute("CREATE TABLE escrow_order (id BIGINT PRIMARY KEY, errand_id BIGINT, status VARCHAR(16), "
+                + "publisher_id BIGINT DEFAULT 1001, amount BIGINT DEFAULT 500)");
+        jdbc.execute("""
+                CREATE TABLE arbitration_record (id BIGINT PRIMARY KEY, errand_id BIGINT, favor VARCHAR(16),
+                    biz_no VARCHAR(64), runner_gross_cents BIGINT, runner_net_cents BIGINT,
+                    commission_cents BIGINT, publisher_refund_cents BIGINT)
+                """);
         jdbc.execute("""
                 CREATE TABLE wallet_ledger (
                     id BIGINT PRIMARY KEY, biz_no VARCHAR(64), account_id BIGINT, user_id BIGINT,
@@ -143,7 +150,7 @@ class JdbcAccountArchiveRepositoryTest {
         assertEquals(0, recon.debitMinusCredit(), "L1 借贷平衡不受归档影响（流水未删）");
         assertTrue(recon.findSnapshotDiffs().isEmpty(), "L2 系统户快照：归档行已删除，不产生差异");
         assertTrue(recon.findUserBalanceDiffs().isEmpty(), "L2 用户户快照口径不变");
-        assertTrue(recon.findEscrowClosureDiffs().isEmpty(), "L3 托管闭环不依赖 wallet_account 行");
+        assertTrue(recon.findEscrowClosureDiffs().isEmpty(), "L3 归档后仍能定位账户并核对结算流水");
         assertTrue(recon.findHoldDiffs().isEmpty(), "L4 冻结口径：无 HELD 冻结记录");
     }
 

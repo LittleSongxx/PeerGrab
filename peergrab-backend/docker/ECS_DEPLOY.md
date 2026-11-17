@@ -133,7 +133,7 @@ compose=(docker compose --env-file .env.prod -f docker-compose.prod.yaml)
 
 ## 4. 数据库迁移（Flyway，2026-11 起）
 
-2026-11 企业化增强开始，schema 由 **Flyway** 管理：`peergrab-backend/peergrab-infrastructure/src/main/resources/db/migration/V1–V9` 是唯一版本化事实源，`init.sql` 只由 `scripts/generate_init_sql.py` 从 `V1__baseline.sql` 生成。完整规则见 [database-migrations.md](../../docs/architecture/database-migrations.md)。
+2026-11 企业化增强开始，schema 由 **Flyway** 管理：`peergrab-backend/peergrab-core/src/main/resources/db/migration/V1–V9` 是唯一版本化事实源，`init.sql` 只由 `scripts/generate_init_sql.py` 从 `V1__baseline.sql` 生成。完整规则见 [database-migrations.md](../../docs/architecture/database-migrations.md)。
 
 ### 4.1 旧卷升级（已有 23 张表、无 `flyway_schema_history`）
 

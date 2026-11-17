@@ -45,12 +45,12 @@ PeerGrab 已有三类文档：架构结论（[架构设计与技术选型.md](�
 
 ```bash
 # 1) 表与唯一索引：40 张业务表（V1 基线 23 + V2–V10 增量 17 张新表，V10 为旧卷补建 grab_request）
-ls peergrab-backend/peergrab-infrastructure/src/main/resources/db/migration/
-grep -n "CREATE TABLE\|UNIQUE KEY" peergrab-backend/peergrab-infrastructure/src/main/resources/db/migration/*.sql
+ls peergrab-backend/peergrab-core/src/main/resources/db/migration/
+grep -n "CREATE TABLE\|UNIQUE KEY" peergrab-backend/peergrab-core/src/main/resources/db/migration/*.sql
 # 1b) init.sql 由 V1 生成，校验一致：python3 scripts/generate_init_sql.py --check
 
 # 2) 抢单终裁 SQL：状态 + 版本 + 名额三条件
-grep -n "casLockForRunner" -A 14 peergrab-backend/peergrab-infrastructure/src/main/java/com/peergrab/infrastructure/persistence/JdbcErrandRepository.java
+grep -n "casLockForRunner" -A 14 peergrab-backend/peergrab-core/src/main/java/com/peergrab/infrastructure/persistence/JdbcErrandRepository.java
 
 # 3) 配置键总量：@Value 读取的键 vs 仅 @ConditionalOnProperty 的开关
 grep -rhoE '\$\{peergrab\.[a-zA-Z0-9._-]+' --include=*.java peergrab-backend | sort -u | wc -l
@@ -672,7 +672,7 @@ peergrab-monolith
 冲突时的裁决顺序（从高到低）：
 
 1. **运行代码**：`peergrab-backend/**/src/main/java/**`。
-2. **schema 与迁移**：`peergrab-infrastructure/src/main/resources/db/migration/V1–V10`（Flyway 唯一版本化事实源）；`docker/init.sql` 由 V1 生成，`docker/migrate-*.sql` 是 Flyway 之前的历史脚本，仅供审计。
+2. **schema 与迁移**：`peergrab-core/src/main/resources/db/migration/V1–V10`（Flyway 唯一版本化事实源）；`docker/init.sql` 由 V1 生成，`docker/migrate-*.sql` 是 Flyway 之前的历史脚本，仅供审计。
 3. **配置**：`peergrab-bootstrap`/`peergrab-worker` 的 `application.yaml` 与代码内默认值。
 4. **本文与架构结论**：`design-benchmark.md`、`架构设计与技术选型.md`、`config-reference.md`。
 5. **分析/教学/评测叙事**：analysis、tutorial、bench 报告。它们可以简化，但不能改写事实。

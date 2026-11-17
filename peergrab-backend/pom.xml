@@ -13,9 +13,7 @@
 
   <modules>
     <module>peergrab-shared</module>
-    <module>peergrab-domain</module>
-    <module>peergrab-application</module>
-    <module>peergrab-infrastructure</module>
+    <module>peergrab-core</module>
     <module>peergrab-presentation</module>
     <module>peergrab-bootstrap</module>
     <module>peergrab-worker</module>
@@ -55,19 +53,11 @@
       </dependency>
       <dependency>
         <groupId>com.peergrab</groupId>
-        <artifactId>peergrab-domain</artifactId>
+        <artifactId>peergrab-core</artifactId>
         <version>${project.version}</version>
       </dependency>
-      <dependency>
-        <groupId>com.peergrab</groupId>
-        <artifactId>peergrab-application</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.peergrab</groupId>
-        <artifactId>peergrab-infrastructure</artifactId>
-        <version>${project.version}</version>
-      </dependency>
+      
+      
       <dependency>
         <groupId>com.peergrab</groupId>
         <artifactId>peergrab-presentation</artifactId>

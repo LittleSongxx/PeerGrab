@@ -2,7 +2,7 @@
 
 ## 1. 单一事实来源
 
-- **Flyway 是 schema 的唯一版本化事实源**：`peergrab-backend/peergrab-infrastructure/src/main/resources/db/migration/`。
+- **Flyway 是 schema 的唯一版本化事实源**：`peergrab-backend/peergrab-core/src/main/resources/db/migration/`。
 - `peergrab-backend/docker/init.sql` 只由 `scripts/generate_init_sql.py` 从 `V1__baseline.sql` 生成，供 Docker MySQL 初始化与集成测试建基线；**不要手改 init.sql**。
 - 门禁：`python3 scripts/generate_init_sql.py --check`，CI docs/schema 检查会执行。
 
@@ -81,7 +81,7 @@ mysql -h 127.0.0.1 -P 13307 -uroot -p peer_grab \
 
 ## 8. 证据
 
-- 迁移文件：`peergrab-backend/peergrab-infrastructure/src/main/resources/db/migration/`
+- 迁移文件：`peergrab-backend/peergrab-core/src/main/resources/db/migration/`
 - 生成脚本：`scripts/generate_init_sql.py`
 - 配置：`peergrab-bootstrap/src/main/resources/application.yaml`、`peergrab-worker/src/main/resources/application.yaml`
 - 历史手工脚本：`peergrab-backend/docker/migrate-*.sql`

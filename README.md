@@ -114,9 +114,9 @@ API 与 Worker 复用应用用例；领域层定义状态规则和端口，基�
 
 ```text
 peergrab-backend/
-├── peergrab-domain/          领域模型、状态规则、仓储端口
-├── peergrab-application/     发布、抢单、履约、结算、退款、仲裁用例
-├── peergrab-infrastructure/  MySQL / Redis / MQ 适配器与对账
+├── peergrab-core/          领域模型、状态规则、仓储端口
+├── peergrab-core/     发布、抢单、履约、结算、退款、仲裁用例
+├── peergrab-core/  MySQL / Redis / MQ 适配器与对账
 ├── peergrab-presentation/    REST 控制器、鉴权与统一返回
 ├── peergrab-bootstrap/       Spring Boot API 启动与配置
 ├── peergrab-worker/          MQ 消费、定时任务、outbox 投递

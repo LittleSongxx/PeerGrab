@@ -10,7 +10,7 @@
   </parent>
   <artifactId>peergrab-presentation</artifactId>
   <dependencies>
-    <dependency><groupId>com.peergrab</groupId><artifactId>peergrab-application</artifactId></dependency>
+    <dependency><groupId>com.peergrab</groupId><artifactId>peergrab-core</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>
     <!-- P5：WebSocket 实时推送。handler 属于 presentation 层（对外协议适配） -->
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-websocket</artifactId></dependency>

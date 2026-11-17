@@ -37,7 +37,7 @@
 
 分片后 `WHERE errand_id = ?` 不含分片键，ShardingSphere 只能广播所有分片。所以这些表补 `campus_id` 后，查询必须写成 `WHERE campus_id = ? AND errand_id = ?`。
 
-`peergrab-sharding-lab` 把这条纪律写成了测试：`PeerGrabShardingPolicyTest.productionSqlDoesNotQueryTaskBindingTablesByErrandIdOnly` 扫描 `peergrab-infrastructure/src/main/java` 的全部 Java 源码，断言不存在 `FROM grab_record WHERE errand_id = ?`、`FROM escrow_order WHERE errand_id = ?`、`UPDATE escrow_order SET status = ? WHERE errand_id = ?`、`FROM errand_status_log WHERE errand_id = ?` 这四种写法。它守的不是"当前实现"，而是"以后别写回去"。
+`peergrab-sharding-lab` 把这条纪律写成了测试：`PeerGrabShardingPolicyTest.productionSqlDoesNotQueryTaskBindingTablesByErrandIdOnly` 扫描 `peergrab-core/src/main/java` 的全部 Java 源码，断言不存在 `FROM grab_record WHERE errand_id = ?`、`FROM escrow_order WHERE errand_id = ?`、`UPDATE escrow_order SET status = ? WHERE errand_id = ?`、`FROM errand_status_log WHERE errand_id = ?` 这四种写法。它守的不是"当前实现"，而是"以后别写回去"。
 
 ### 2.2 Binding table join
 

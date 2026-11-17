@@ -11,8 +11,8 @@
   <artifactId>peergrab-worker</artifactId>
   <dependencies>
     <!-- 复用应用层与基础设施层，业务逻辑不重复写，只是启动入口与装配不同 -->
-    <dependency><groupId>com.peergrab</groupId><artifactId>peergrab-application</artifactId></dependency>
-    <dependency><groupId>com.peergrab</groupId><artifactId>peergrab-infrastructure</artifactId></dependency>
+    <dependency><groupId>com.peergrab</groupId><artifactId>peergrab-core</artifactId></dependency>
+    
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-actuator</artifactId></dependency>

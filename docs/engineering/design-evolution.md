@@ -557,7 +557,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 | --- | --- | --- |
 | 代码基线 | 改造前基线 `5c1ecec`（2026-10-28）；P14 企业化增强已提交到 `feature/enterprise-hardening` 并部署验证（V10 修复旧卷 grab_request） | `git log --oneline`、`git status --short` |
 | 工作区 | 分支 `feature/enterprise-hardening`：改动已提交，工作区干净；最新性能数据提交见 `f217d9b`、迁移修复 `V10` | `git status --short` |
-| schema 版本 | Flyway `V1__baseline`（23 表）+ `V2–V10`（17 张新表 + V10 补建）= **40 张业务表**；`init.sql` 由 V1 生成 | `peergrab-infrastructure/src/main/resources/db/migration/`、`scripts/generate_init_sql.py --check` |
+| schema 版本 | Flyway `V1__baseline`（23 表）+ `V2–V10`（17 张新表 + V10 补建）= **40 张业务表**；`init.sql` 由 V1 生成 | `peergrab-core/src/main/resources/db/migration/`、`scripts/generate_init_sql.py --check` |
 | 账户拓扑 | 每单 `ESCROW`/`COMMISSION`（`owner_id=errandId`）+ `PLATFORM(owner_id=0)` 运营户；`wallet_hold` 冻结、`wallet_account_archive` 归档 | `WalletRepository`、`AccountArchiveJob`、[ADR](../architecture/wallet-account-topology.md) |
 | 后端测试 | **465 项/42 个 IT 报表/0 失败（2026-11-06）**；350 项/93 IT 是 P13 旧测试集口径 | [README](../../README.md)、`tools/summarize_tests.py` |
 | 前端构建 | 改造中：新增 React Router / TanStack Query 等依赖，`npm run build` 需按最终状态复核 | `peergrab-frontend/package.json` |

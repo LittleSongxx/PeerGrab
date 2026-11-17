@@ -76,12 +76,12 @@
 
 ## 8. 相关代码位置
 
-- `peergrab-backend/peergrab-domain/src/main/java/com/peergrab/domain/wallet/ports/WalletRepository.java`
-- `peergrab-backend/peergrab-infrastructure/src/main/java/com/peergrab/infrastructure/persistence/JdbcWalletRepository.java`
-- `peergrab-backend/peergrab-application/src/main/java/com/peergrab/application/usecase/PublishErrandUseCase.java`
-- `peergrab-backend/peergrab-application/src/main/java/com/peergrab/application/usecase/SettleErrandUseCase.java`
-- `peergrab-backend/peergrab-application/src/main/java/com/peergrab/application/usecase/RefundErrandUseCase.java`
-- `peergrab-backend/peergrab-application/src/main/java/com/peergrab/application/usecase/ArbitrateSettleStep.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/domain/wallet/ports/WalletRepository.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/infrastructure/persistence/JdbcWalletRepository.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/application/usecase/PublishErrandUseCase.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/application/usecase/SettleErrandUseCase.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/application/usecase/RefundErrandUseCase.java`
+- `peergrab-backend/peergrab-core/src/main/java/com/peergrab/application/usecase/ArbitrateSettleStep.java`
 - `peergrab-backend/docker/init.sql`
 - `peergrab-backend/docker/migrate-wallet-per-errand.sql`
 

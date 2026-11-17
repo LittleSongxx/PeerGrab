@@ -8,9 +8,9 @@
     <artifactId>peergrab</artifactId>
     <version>1.0.0-SNAPSHOT</version>
   </parent>
-  <artifactId>peergrab-infrastructure</artifactId>
+  <artifactId>peergrab-core</artifactId>
   <dependencies>
-    <dependency><groupId>com.peergrab</groupId><artifactId>peergrab-domain</artifactId></dependency>
+    <dependency><groupId>com.peergrab</groupId><artifactId>peergrab-shared</artifactId></dependency>
     <!-- JdbcTemplate：一期用它落地带条件的 CAS SQL，affectedRows 判定最直观 -->
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-jdbc</artifactId></dependency>
     <!-- Lettuce：一期只需 EVAL(Lua) / ZSET / String，不需要 Redisson 的看门狗锁 -->
@@ -38,5 +38,10 @@
     <dependency><groupId>io.zipkin.reporter2</groupId><artifactId>zipkin-reporter-brave</artifactId></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-aop</artifactId></dependency>
     <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><scope>test</scope></dependency>
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-tx</artifactId></dependency>
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-context</artifactId></dependency>
+    <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId></dependency>
+    <dependency><groupId>io.micrometer</groupId><artifactId>micrometer-core</artifactId></dependency>
+    <dependency><groupId>com.tngtech.archunit</groupId><artifactId>archunit-junit5</artifactId></dependency>
   </dependencies>
 </project>
