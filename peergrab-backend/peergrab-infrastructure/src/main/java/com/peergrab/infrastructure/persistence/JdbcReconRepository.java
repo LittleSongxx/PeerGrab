@@ -3,6 +3,11 @@ package com.peergrab.infrastructure.persistence;
 import com.peergrab.domain.recon.ports.ReconRepository;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.io.ClassPathResource;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
@@ -86,32 +91,22 @@ public class JdbcReconRepository implements ReconRepository {
 
     /**
      * L3：托管闭环。
-     * 三种不该存在的情况：
+     * 普通结算与 SPLIT 均校验账户去向、金额与流水数量；归档账户仍参与核对。
+     * 另外检查：
      *   1. RELEASED 但没有 settle 流水 —— 钱标记为已结算却没真的转出去
      *   2. REFUNDED 但没有 refund 流水 —— 同理
      *   3. 任务已 SETTLED/REFUNDED 但托管单还是 HELD —— 状态机与资金脱节
      */
     @Override
     public List<EscrowDiff> findEscrowClosureDiffs() {
-        return jdbc.query("""
-                SELECT e.errand_id, e.status AS escrow_status, 'RELEASED 缺少结算流水' AS reason
-                  FROM escrow_order e
-                 WHERE e.status = 'RELEASED'
-                   AND NOT EXISTS (SELECT 1 FROM wallet_ledger l
-                                    WHERE l.biz_no = CONCAT('settle:', e.errand_id))
-                UNION ALL
-                SELECT e.errand_id, e.status, 'REFUNDED 缺少退款流水'
-                  FROM escrow_order e
-                 WHERE e.status = 'REFUNDED'
-                   AND NOT EXISTS (SELECT 1 FROM wallet_ledger l
-                                    WHERE l.biz_no = CONCAT('refund:', e.errand_id))
-                UNION ALL
-                SELECT e.errand_id, e.status, CONCAT('任务已', r.status, ' 但托管单仍 HELD')
-                  FROM escrow_order e
-                  JOIN errand r ON r.id = e.errand_id
-                 WHERE e.status = 'HELD' AND r.status IN ('SETTLED', 'REFUNDED', 'CANCELLED')
-                """, (rs, n) -> new EscrowDiff(
-                        rs.getLong("errand_id"), rs.getString(2), rs.getString(3)));
+        try {
+            String sql = new ClassPathResource("sql/escrow-closure-diffs.sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            return jdbc.query(sql, (rs, n) -> new EscrowDiff(
+                    rs.getLong("errand_id"), rs.getString(2), rs.getString(3)));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Missing escrow reconciliation SQL", e);
+        }
     }
 
     /**
