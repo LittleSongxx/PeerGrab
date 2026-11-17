@@ -160,7 +160,7 @@ public class ErrandController {
         data.put("status", result.status().name());
         data.put("frozenCents", result.frozenCents());
         data.put("quote", result.quote() == null
-                ? null : PricingController.quotedView(result.quote()));
+                ? null : views.quotedView(result.quote()));
         return Result.ok(data);
     }
 

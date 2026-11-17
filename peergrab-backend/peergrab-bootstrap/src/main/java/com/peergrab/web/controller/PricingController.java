@@ -1,18 +1,14 @@
 package com.peergrab.web.controller;
 
-import org.springframework.beans.factory.annotation.Value;
-
 import com.peergrab.core.service.pricing.ErrandPricingService;
+import com.peergrab.core.service.query.ErrandViewService;
 import com.peergrab.core.model.errand.ErrandType;
-import com.peergrab.core.model.pricing.CampusBuilding;
-import com.peergrab.core.model.pricing.Quote;
 import com.peergrab.web.auth.CurrentUser;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import com.peergrab.shared.Result;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -28,12 +24,12 @@ import java.util.Map;
 @RequestMapping("/api")
 public class PricingController {
 
-    private static final double DISPLAY_COMMISSION_RATE = 0.05;
-
     private final ErrandPricingService quoteService;
+    private final ErrandViewService views;
 
-    public PricingController(ErrandPricingService quoteService) {
+    public PricingController(ErrandPricingService quoteService, ErrandViewService views) {
         this.quoteService = quoteService;
+        this.views = views;
     }
 
     public record QuoteRequest(Long campusId, ErrandType type,
@@ -45,7 +41,7 @@ public class PricingController {
     public Result<List<Map<String, Object>>> buildings(@PathVariable long campusId) {
         CurrentUser.get();
         return Result.ok(quoteService.buildings(campusId).stream()
-                .map(PricingController::buildingView)
+                .map(ErrandViewService::buildingView)
                 .toList());
     }
 
@@ -63,49 +59,7 @@ public class PricingController {
         ErrandPricingService.Quoted quoted = quoteService.quote(new ErrandPricingService.Command(
                 campusId, type, req.pickupBuildingId(), req.deliveryBuildingId(),
                 req.pickupFloor(), req.deliveryFloor()));
-        return Result.ok(quotedView(quoted));
+        return Result.ok(views.quotedView(quoted));
     }
 
-    static Map<String, Object> quotedView(ErrandPricingService.Quoted quoted) {
-        Quote quote = quoted.quote();
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("campusId", String.valueOf(quote.campusId()));
-        view.put("errandType", quote.errandType().name());
-        view.put("pickupBuilding", buildingView(quoted.pickupBuilding()));
-        view.put("deliveryBuilding", buildingView(quoted.deliveryBuilding()));
-        view.put("pickupFloor", quote.pickupFloor());
-        view.put("deliveryFloor", quote.deliveryFloor());
-        view.put("distanceMeters", quote.distanceMeters());
-        view.put("billableKm", quote.billableKm());
-        view.put("baseFeeCents", String.valueOf(quote.baseFeeCents()));
-        view.put("distanceFeeCents", String.valueOf(quote.distanceFeeCents()));
-        view.put("floorFeeCents", String.valueOf(quote.floorFeeCents()));
-        view.put("feeCents", String.valueOf(quote.feeCents()));
-        view.put("clampedToMin", quote.clampedToMin());
-        view.put("clampedToMax", quote.clampedToMax());
-        view.put("pricingRuleId", String.valueOf(quote.pricingRuleId()));
-        // 前端 Phase 9 契约别名：把服务端单一 fee 拆成“悬赏/合计/佣金”，
-        // 费用分项只在发布/报价响应展示，不参与资金计算。
-        long fee = quote.feeCents();
-        view.put("rewardCents", String.valueOf(fee));
-        view.put("totalCents", String.valueOf(fee));
-        view.put("platformFeeCents", "0");
-        view.put("commissionCents", String.valueOf(Math.round(fee * DISPLAY_COMMISSION_RATE)));
-        view.put("distanceText", quote.distanceMeters() < 1000
-                ? quote.distanceMeters() + "m"
-                : String.format(java.util.Locale.ROOT, "%.1fkm", quote.distanceMeters() / 1000.0));
-        view.put("lines", List.of());
-        return view;
-    }
-
-    private static Map<String, Object> buildingView(CampusBuilding building) {
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("id", String.valueOf(building.id()));
-        view.put("campusId", String.valueOf(building.campusId()));
-        view.put("name", building.name());
-        view.put("lat", building.lat());
-        view.put("lng", building.lng());
-        view.put("floors", building.floors());
-        return view;
-    }
 }

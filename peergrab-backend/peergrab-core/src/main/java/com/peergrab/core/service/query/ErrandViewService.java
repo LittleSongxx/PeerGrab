@@ -3,8 +3,12 @@ package com.peergrab.core.service.query;
 import com.peergrab.core.model.errand.Errand;
 import com.peergrab.core.model.identity.Role;
 import com.peergrab.core.model.pricing.CampusBuilding;
+import com.peergrab.core.model.pricing.Quote;
 import com.peergrab.core.repository.errand.ErrandRepository;
 import com.peergrab.core.repository.pricing.CampusBuildingRepository;
+import com.peergrab.core.service.pricing.ErrandPricingService;
+import com.peergrab.core.service.trade.CommissionCalculator;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
@@ -19,12 +23,15 @@ public class ErrandViewService {
     private final ErrandRepository errands;
     private final CampusBuildingRepository campusBuildings;
     private final ErrandActionResolver actionResolver;
+    private final double commissionRate;
 
     public ErrandViewService(ErrandRepository errands, CampusBuildingRepository buildings,
-                             ErrandActionResolver actionResolver) {
+                             ErrandActionResolver actionResolver,
+                             @Value("${peergrab.settle.commission-rate:0.05}") double commissionRate) {
         this.errands = errands;
         this.campusBuildings = buildings;
         this.actionResolver = actionResolver;
+        this.commissionRate = CommissionCalculator.requireValidRate(commissionRate);
     }
 
     public Optional<Map<String, Object>> findCard(long errandId, long viewer, Set<Role> roles) {
@@ -80,7 +87,7 @@ public class ErrandViewService {
         }
     }
 
-    /** 报价展示块：金额/距离/规则来自任务上的发布快照，不重新计算。 */
+    /** 金额/距离/规则读取发布快照，展示佣金按当前配置估算；实际过账以流水为准。 */
     private void applyQuoteView(Map<String, Object> card) {
         Long feeCents = toLong(card.get("quotedFeeCents"));
         if (feeCents == null) {
@@ -100,7 +107,7 @@ public class ErrandViewService {
         quote.put("rewardCents", feeCents);
         quote.put("totalCents", feeCents);
         quote.put("platformFeeCents", 0);
-        quote.put("commissionCents", Math.round(feeCents * 0.05));
+        quote.put("commissionCents", CommissionCalculator.commissionCents(feeCents, commissionRate));
         quote.put("distanceText", distanceMeters == null ? null : distanceMeters + " 米");
         quote.put("lines", List.of());
         card.put("distanceText", distanceMeters == null ? null : distanceMeters + " 米");
@@ -162,5 +169,49 @@ public class ErrandViewService {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    /** 发布前报价与发布响应共用，展示佣金复用结算费率和舍入规则。 */
+    public Map<String, Object> quotedView(ErrandPricingService.Quoted quoted) {
+        Quote quote = quoted.quote();
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("campusId", String.valueOf(quote.campusId()));
+        view.put("errandType", quote.errandType().name());
+        view.put("pickupBuilding", buildingView(quoted.pickupBuilding()));
+        view.put("deliveryBuilding", buildingView(quoted.deliveryBuilding()));
+        view.put("pickupFloor", quote.pickupFloor());
+        view.put("deliveryFloor", quote.deliveryFloor());
+        view.put("distanceMeters", quote.distanceMeters());
+        view.put("billableKm", quote.billableKm());
+        view.put("baseFeeCents", String.valueOf(quote.baseFeeCents()));
+        view.put("distanceFeeCents", String.valueOf(quote.distanceFeeCents()));
+        view.put("floorFeeCents", String.valueOf(quote.floorFeeCents()));
+        view.put("feeCents", String.valueOf(quote.feeCents()));
+        view.put("clampedToMin", quote.clampedToMin());
+        view.put("clampedToMax", quote.clampedToMax());
+        view.put("pricingRuleId", String.valueOf(quote.pricingRuleId()));
+        // 前端 Phase 9 契约别名：把服务端单一 fee 拆成“悬赏/合计/佣金”，
+        // 费用分项只在发布/报价响应展示，不参与资金计算。
+        long fee = quote.feeCents();
+        view.put("rewardCents", String.valueOf(fee));
+        view.put("totalCents", String.valueOf(fee));
+        view.put("platformFeeCents", "0");
+        view.put("commissionCents", String.valueOf(CommissionCalculator.commissionCents(fee, commissionRate)));
+        view.put("distanceText", quote.distanceMeters() < 1000
+                ? quote.distanceMeters() + "m"
+                : String.format(java.util.Locale.ROOT, "%.1fkm", quote.distanceMeters() / 1000.0));
+        view.put("lines", List.of());
+        return view;
+    }
+
+    public static Map<String, Object> buildingView(CampusBuilding building) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("id", String.valueOf(building.id()));
+        view.put("campusId", String.valueOf(building.campusId()));
+        view.put("name", building.name());
+        view.put("lat", building.lat());
+        view.put("lng", building.lng());
+        view.put("floors", building.floors());
+        return view;
     }
 }

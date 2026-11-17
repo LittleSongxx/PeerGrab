@@ -115,6 +115,7 @@ class PricingPublishIT {
         Map<String, Object> secondFloor = quote(2);
         assertEquals(50, number(secondFloor, "floorFeeCents"), "(2-1)*50");
         assertEquals(350, number(secondFloor, "feeCents"), "200+100+50");
+        assertEquals(17, number(secondFloor, "commissionCents"), "350 × 5% 应向下取整为 17 分");
         assertEquals(number(secondFloor, "feeCents"),
                 number(secondFloor, "baseFeeCents")
                         + number(secondFloor, "distanceFeeCents")
@@ -147,7 +148,14 @@ class PricingPublishIT {
         Map<?, ?> quote = (Map<?, ?>) data.get("quote");
         assertNotNull(quote, "带楼栋发布应返回 quote");
         assertEquals(350, parseNumber(quote.get("feeCents")));
+        assertEquals(17, parseNumber(quote.get("commissionCents")), "发布报价沿用结算的向下取整");
         assertEquals(5201, parseNumber(quote.get("pricingRuleId")));
+
+        Map<String, Object> detail = data(rest.exchange("/api/errands/" + errandId, HttpMethod.GET,
+                new HttpEntity<>(bearerHeaders()), Map.class));
+        Map<?, ?> detailQuote = (Map<?, ?>) detail.get("quote");
+        assertNotNull(detailQuote);
+        assertEquals(17, parseNumber(detailQuote.get("commissionCents")), "详情佣金应与报价一致");
 
         // errand 快照
         Map<String, Object> errand = jdbc.queryForMap("""
