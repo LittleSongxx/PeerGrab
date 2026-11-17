@@ -10,7 +10,7 @@ peergrab-backend/
 ├── peergrab-core/          任务状态机、业务规则、端口
 ├── peergrab-core/     发布、抢单、履约、结算、退款、仲裁用例
 ├── peergrab-core/  MySQL、Redis、RocketMQ 与限流适配器
-├── peergrab-presentation/    REST、WebSocket、鉴权与 DTO
+├── peergrab-bootstrap/    REST、WebSocket、鉴权与 DTO
 ├── peergrab-bootstrap/       API 进程装配与集成测试
 ├── peergrab-worker/          延迟流转、自动结算、补偿、校验和对账
 ├── peergrab-bench/           实验客户端

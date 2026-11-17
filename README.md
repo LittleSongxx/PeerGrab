@@ -117,7 +117,7 @@ peergrab-backend/
 ├── peergrab-core/          领域模型、状态规则、仓储端口
 ├── peergrab-core/     发布、抢单、履约、结算、退款、仲裁用例
 ├── peergrab-core/  MySQL / Redis / MQ 适配器与对账
-├── peergrab-presentation/    REST 控制器、鉴权与统一返回
+├── peergrab-bootstrap/    REST 控制器、鉴权与统一返回
 ├── peergrab-bootstrap/       Spring Boot API 启动与配置
 ├── peergrab-worker/          MQ 消费、定时任务、outbox 投递
 └── docker/                   MySQL / Redis / RocketMQ / Nginx / Compose

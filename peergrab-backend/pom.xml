@@ -14,7 +14,6 @@
   <modules>
     <module>peergrab-shared</module>
     <module>peergrab-core</module>
-    <module>peergrab-presentation</module>
     <module>peergrab-bootstrap</module>
     <module>peergrab-worker</module>
     <module>peergrab-bench</module>
@@ -58,11 +57,7 @@
       </dependency>
       
       
-      <dependency>
-        <groupId>com.peergrab</groupId>
-        <artifactId>peergrab-presentation</artifactId>
-        <version>${project.version}</version>
-      </dependency>
+      
 
       <!-- 三方 -->
       <dependency>

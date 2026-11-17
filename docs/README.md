@@ -43,7 +43,7 @@
 | 配置键与默认值 | [config-reference](architecture/config-reference.md) + 两份 `application.yaml` | `SharedConfigConsistencyTest` 校验共享键一致 |
 | 压测数字 | [2026-11-04 最终评测](../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) + [ASSET_CATALOG](../peergrab-backend/bench/ASSET_CATALOG.md) | 报告必须带镜像/工具/路径/窗口/错误分母；旧轮次已清理 |
 | 模块清单与运行包边界 | [design-benchmark](architecture/design-benchmark.md) §2 + 各模块 `pom.xml` | `mvn -B -ntp -pl ... test` 构建即校验 |
-| API 端点 | `peergrab-backend/peergrab-presentation/` 控制器 | 契约测试 / live API 脚本 |
+| API 端点 | `peergrab-backend/peergrab-bootstrap/` 控制器 | 契约测试 / live API 脚本 |
 
 ## 3. 文档地图（目录职责）
 
