@@ -15,3 +15,6 @@ peergrab-frontend/verification/**/*.png
 
 # 个人面试/招聘材料与本地验收证据不随仓库分发。
 peergrab-frontend/verification/
+
+# 本地架构图生成产物，不属于源码。
+.archify/

@@ -34,6 +34,7 @@ public class FundEventOutboxJob {
     private final Producer producer;
     private final String topic;
     private final long maxRunNanos;
+    private final int maxRetry;
     private final LongSupplier nanoTime;
 
     /** 可选注入：tracing 关闭或单测直接构造时为 null。 */
@@ -49,7 +50,7 @@ public class FundEventOutboxJob {
                               ClientServiceProvider provider,
                               Producer producer,
                               String topic) {
-        this(outbox, provider, producer, topic, 10_000L);
+        this(outbox, provider, producer, topic, 10_000L, 50);
     }
 
     @Autowired
@@ -57,18 +58,26 @@ public class FundEventOutboxJob {
                               ClientServiceProvider provider,
                               Producer producer,
                               @Value("${peergrab.mq.topic.fund-event:errand-fund-event-v2}") String topic,
-                              @Value("${peergrab.fund-outbox.max-run-ms:10000}") long maxRunMs) {
-        this(outbox, provider, producer, topic, maxRunMs, System::nanoTime);
+                              @Value("${peergrab.fund-outbox.max-run-ms:10000}") long maxRunMs,
+                              @Value("${peergrab.fund-outbox.max-retry:50}") int maxRetry) {
+        this(outbox, provider, producer, topic, maxRunMs, maxRetry, System::nanoTime);
     }
 
     FundEventOutboxJob(JdbcFundEventOutboxRepository outbox,
                        ClientServiceProvider provider, Producer producer,
                        String topic, long maxRunMs, LongSupplier nanoTime) {
+        this(outbox, provider, producer, topic, maxRunMs, 50, nanoTime);
+    }
+
+    FundEventOutboxJob(JdbcFundEventOutboxRepository outbox,
+                       ClientServiceProvider provider, Producer producer,
+                       String topic, long maxRunMs, int maxRetry, LongSupplier nanoTime) {
         this.outbox = outbox;
         this.provider = provider;
         this.producer = producer;
         this.topic = topic;
         this.maxRunNanos = Math.max(1, maxRunMs) * 1_000_000L;
+        this.maxRetry = Math.max(1, maxRetry);
         this.nanoTime = nanoTime;
     }
 
@@ -103,7 +112,7 @@ public class FundEventOutboxJob {
                     }
                 } catch (Exception e) {
                     try {
-                        outbox.markClaimedRetry(event.bizNo(), claim.claimToken());
+                        outbox.markClaimedRetry(event.bizNo(), claim.claimToken(), maxRetry, e.toString());
                     } catch (RuntimeException dbError) {
                         e.addSuppressed(dbError);
                     }

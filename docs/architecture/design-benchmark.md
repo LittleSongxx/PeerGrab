@@ -2,10 +2,10 @@
 
 > 本文是 PeerGrab 的**设计基准（design benchmark）**：把"为什么这样做、落在哪段代码、代价是什么、什么不做"写成可被复核的条目。
 > 口径纪律：只写当前代码能核对到的事实；数字必须带工具、环境与统计窗口；没测过的写 `[待补充]`，不写计划态结论。
-> 对应代码：`peergrab-backend/` 工作区（10 个 Maven 模块，其中 `peergrab-bench`、`peergrab-sharding-lab`、`peergrab-txmsg-lab` 为不进入运行包的离线模块；事务消息协议仿真见 [messaging-consistency.md](messaging-consistency.md)）。
-> **2026-11-06 当前 HEAD 性能复测**：同 VPC 跨机 S2 2,600 RPS×60s×3 零错误（单 token P99 173–249ms；100 token P99 296ms；2,800 探针 P99 405ms）、S4 500/64 VPC 304.2 TPS（P99 328.6ms）、S5 1,000 单 P99 11.06s、S6 Redis/Broker 暂停冒烟通过；旧 2026-11-04 数字为改造前历史基线。
+> 对应代码：`peergrab-backend/` 工作区（7 个 Maven 模块，其中 `peergrab-bench`、`peergrab-sharding-lab`、`peergrab-txmsg-lab` 为不进入运行包的离线模块；事务消息协议仿真见 [messaging-consistency.md](messaging-consistency.md)）。
+> **2026-11-06 历史版本性能复测**：同 VPC 跨机 S2 2,600 RPS×60s×3 零错误（单 token P99 173–249ms；100 token P99 296ms；2,800 探针 P99 405ms）、S4 500/64 VPC 304.2 TPS（P99 328.6ms）、S5 1,000 单 P99 11.06s、S6 Redis/Broker 暂停冒烟通过；旧 2026-11-04 数字为改造前历史基线。
 >
-> 2026-11 企业化增强已合入本文：schema 由 Flyway V1–V10 管理（23 张基线 + 17 张增量 + V10 补建旧卷 grab_request = 40 张业务表），新增身份/RBAC/学生认证、争议证据与 SPLIT 分账、双向评价、楼栋计价、模拟支付、DB 候选队列、账户归档、链路追踪；README 配置的 `docker-compose.tune.yaml` / `docker-compose.scan-only.yaml` 是性能口径覆盖层。组件分级与对外表述边界见 [decision-register.md](decision-register.md)，schema 版本化见 [database-migrations.md](database-migrations.md)。
+> 2026-11 企业化增强已合入本文：schema 由 Flyway V1–V11 管理（23 张基线 + 17 张增量 + V10 补建旧卷 grab_request = 40 张业务表），新增身份/RBAC/学生认证、争议证据与 SPLIT 分账、双向评价、楼栋计价、模拟支付、DB 候选队列、账户归档、链路追踪；README 配置的 `docker-compose.tune.yaml` / `docker-compose.scan-only.yaml` 是性能口径覆盖层。组件分级与对外表述边界见 [decision-register.md](decision-register.md)，schema 版本化见 [database-migrations.md](database-migrations.md)。
 
 ## 0. 文档定位与阅读约定
 
@@ -32,7 +32,7 @@ PeerGrab 已有三类文档：架构结论（[架构设计与技术选型.md](�
 | [设计演进](../engineering/design-evolution.md) | 方案是怎么一步步变成现在这样的 | 本文给"当前态 + 候选方案"，演进叙事在那篇 |
 | [wallet-account-topology.md](wallet-account-topology.md) | 每单 ESCROW/COMMISSION 账户、PLATFORM 运营户、冻结与归档、对账 L4 的动机与迁移 | 本文 §5.1–§5.6 的账户口径以该 ADR 为决策记录 |
 | [decision-register.md](decision-register.md) | Core / Enterprise-aligned / Demo stub / Lab 四级分级与对外表述边界 | 本文每个能力的描述都必须能对上分级 |
-| [database-migrations.md](database-migrations.md) | Flyway V1–V10、旧卷 baseline、升级/回滚 | 本文 §8 表清单与 §12.1 事实源的 schema 依据 |
+| [database-migrations.md](database-migrations.md) | Flyway V1–V11、旧卷 baseline、升级/回滚 | 本文 §8 表清单与 §12.1 事实源的 schema 依据 |
 
 ### 0.3 四条写作纪律
 
@@ -44,7 +44,7 @@ PeerGrab 已有三类文档：架构结论（[架构设计与技术选型.md](�
 ### 0.4 事实核查方法（可复现）
 
 ```bash
-# 1) 表与唯一索引：40 张业务表（V1 基线 23 + V2–V10 增量 17 张新表，V10 为旧卷补建 grab_request）
+# 1) 表与唯一索引：40 张业务表（V1 基线 23 + V2–V11 增量 17 张新表，V10 为旧卷补建 grab_request）
 ls peergrab-backend/peergrab-core/src/main/resources/db/migration/
 grep -n "CREATE TABLE\|UNIQUE KEY" peergrab-backend/peergrab-core/src/main/resources/db/migration/*.sql
 # 1b) init.sql 由 V1 生成，校验一致：python3 scripts/generate_init_sql.py --check
@@ -347,14 +347,14 @@ v2 只是把“请求生命周期”持久化。接口并存：v1 `/grab`、v2 `
 | 动作 | 同一事务内 | 事务外/提交后 | 代码 |
 | --- | --- | --- | --- |
 | 发布 | 本任务 ESCROW/COMMISSION 开户、扣款分录、本任务 ESCROW 入账、`escrow_order` HELD、`errand` DRAFT→PUBLISHED、`publish_request` 完成 | 名额键、Bloom、缓存失效 | `PublishErrandService.publish` |
-| 结算 | `errand` CAS、`escrow_order` CAS、两条/三条分录、信用事件、`fund_event_outbox` | 审计、榜单、缓存、实时推送 | `SettleErrandService.settle` |
+| 结算 | `errand` CAS、`escrow_order` CAS、两条/三条分录、信用事件、`fund_event_outbox`、资金审计 | 榜单、缓存、实时推送 | `SettleErrandService.settle` |
 | 退款 | `errand` CAS、escrow CAS、退款分录、outbox | 同上 | `RefundErrandService` |
 | 仲裁 | escrow CAS、按 favor 单向释放（`RUNNER`/`PUBLISHER`）或按比例分账（`SPLIT`）、outbox | 同上 | `ArbitrateSettleStep`、`ArbitrationSplitCalculator` |
 | 充值 | `recharge_order` SUCCEEDED、`PLATFORM` 扣减、用户 `USER` 入账、两腿流水 `recharge:{orderId}` | Mock 渠道调用（同步成功） | `RechargeService`、`MockPaymentGatewayAdapter` |
 | 提现申请 | 用户 `available → frozen`、`wallet_hold(HELD)` | 无账本流水 | `RequestWithdrawService` |
 | 提现审核 | 提现单 CAS、用户 `frozen` 扣减、`PLATFORM` 入账、两腿流水 `withdraw:{withdrawId}`、hold `HELD → RELEASED` | Mock 出款、审计、通知 | `ApproveWithdrawService`、`RejectWithdrawService` |
 
-提交后的副作用逐项 `try/catch` 并计数（`peergrab.settle.side_effect.failures`）：资金已提交的事实不能因为审计或推送失败而被误报为失败。
+提交后的可降级副作用（榜单、缓存、实时推送）逐项 `try/catch` 并计数（`peergrab.settle.side_effect.failures`）；资金审计已在资金事务内写入，审计失败会回滚资金，不属于提交后副作用。
 
 **在线/离线两条结账路径仍分离**：发单人确认走在线 `settle` 单笔事务；worker 的自动结算走 `settleAutoBatch` 的离线页事务（一页一个事务，锁本页各任务账户，冲突整页回滚交回单笔幂等重放）。两条路径共用同一套三道闸门与过账规则，但事务粒度不同。
 
@@ -379,7 +379,7 @@ v2 只是把“请求生命周期”持久化。接口并存：v1 `/grab`、v2 `
 | L3 | 每张 `RELEASED/REFUNDED` 托管单都有对应结算/退款流水；已终态任务不得仍有 HELD | `errand_id` | 托管闭环断裂 |
 | L4 | 冻结口径：`wallet_account.frozen == SUM(wallet_hold WHERE status='HELD')` | 用户 ID | 漏解冻/重复解冻造成冻结金额脱节 |
 
-差异写 `recon_diff`，`uk_date_type_subject(check_date, check_type, subject)` 保证重复跑不产生重复记录；`recon_diff` 不被保留期任务删除（审计证据）。资金审计 `fund_audit_log` 用 `REQUIRES_NEW` 独立事务：资金回滚了审计也要留痕。L1–L3 由 `verify_fund.sql` 覆盖；L4 目前只有 `ReconRepository.findHoldDiffs()` + `ReconciliationJob` 落 `recon_diff(HOLD_SNAPSHOT)`，`verify_fund.sql` 尚未补 L4（缺口记录在此）。
+差异写 `recon_diff`，`uk_date_type_subject(check_date, check_type, subject)` 保证重复跑不产生重复记录；`recon_diff` 不被保留期任务删除（审计证据）。资金审计 `fund_audit_log` 与资金动作同事务（`MANDATORY`）：资金成功则审计必落库，审计失败则整笔回滚；`(biz_no, action)` 唯一键保证重放不重复。L1–L3 由 `verify_fund.sql` 覆盖；L4 目前只有 `ReconRepository.findHoldDiffs()` + `ReconciliationJob` 落 `recon_diff(HOLD_SNAPSHOT)`，`verify_fund.sql` 尚未补 L4（缺口记录在此）。
 
 ### 5.6 边界与已知代价
 
@@ -519,7 +519,7 @@ stateDiagram-v2
 | DISPUTED→SETTLED/REFUNDED | `casSettleFromDispute` / `casRefundFromDispute` | `status='DISPUTED' AND version=?` | `version+1` |
 | HELD→RELEASED/REFUNDED | `casEscrowStatus` | `campus_id=? AND errand_id=? AND status='HELD'` | `status` |
 
-### 8.3 40 张业务表的分类（V1 基线 23 + V2–V10 增量 17；V10 补建 grab_request）
+### 8.3 40 张业务表的分类（V1 基线 23 + V2–V11 增量 17；V10 补建 grab_request）
 
 | 分组 | 表 | 作用 |
 | --- | --- | --- |
@@ -567,11 +567,11 @@ CHECK 约束是"代码写错时数据库也拒绝"的底线，现有：`errand.c
 - **金额**：`BIGINT` 分，恒为正；方向由 `direction` 表达；佣金用 `BigDecimal` 十进制乘后 `RoundingMode.DOWN`，跑腿得余数。
 - **时间**：`DATETIME(3)`；截止时间一律用数据库时钟写入（`NOW(3)`），CAS 也用 `NOW(3)` 比较，避免应用时钟漂移导致"早到/晚到"。
 - **ID**：雪花 ID，JSON 序列化为字符串防 JS 精度丢失；节点号来自 `snowflake_node_lease` 租约 + `safe_after_ms` 时间栅栏。
-- **schema 版本**：Flyway `V1–V10` 是唯一版本化事实源；`docker/init.sql` 由 `scripts/generate_init_sql.py` 从 `V1__baseline.sql` 生成，不得手改；`docker/migrate-*.sql` 是 Flyway 之前的历史脚本，仅供审计。
+- **schema 版本**：Flyway `V1–V11` 是唯一版本化事实源；`docker/init.sql` 由 `scripts/generate_init_sql.py` 从 `V1__baseline.sql` 生成，不得手改；`docker/migrate-*.sql` 是 Flyway 之前的历史脚本，仅供审计。
 
 ## 9. 指标口径
 
-所有数字只从 README 与 `peergrab-backend/bench/reports/` 引用，保留工具、环境与窗口；不同工具的数字**不合并**，未测的写 `[待补充]`。**当前 HEAD 的性能结果（2026-11-06，含身份/计价/支付/追踪企业化改造）见[根 README“实测与边界”](../../README.md#实测与边界)：S2 2,600 RPS×60s×3 零错误、S4 500/64 304.2 TPS、S5 P99 11.06s、S6 Redis/Broker 冒烟通过。2026-11-04 最终评测是改造前历史基线，仅作方法对照；旧数字不得当当前 HEAD 或算提升。**
+所有数字只从 README 与 `peergrab-backend/bench/reports/` 引用，保留工具、环境与窗口；不同工具的数字**不合并**，未测的写 `[待补充]`。**历史版本性能结果（2026-11-06，含身份/计价/支付/追踪企业化改造；当前硬化分支未重测）见[根 README“实测与边界”](../../README.md#实测与边界)：S2 2,600 RPS×60s×3 零错误、S4 500/64 304.2 TPS、S5 P99 11.06s、S6 Redis/Broker 冒烟通过。2026-11-04 最终评测是改造前历史基线，仅作方法对照；旧数字不得当当前 HEAD 或算提升。**
 
 | 指标 | 口径定义 | 数据来源 | 当前值 |
 | --- | --- | --- | --- |
@@ -632,7 +632,7 @@ peergrab-monolith
 冲突时的裁决顺序（从高到低）：
 
 1. **运行代码**：`peergrab-backend/**/src/main/java/**`。
-2. **schema 与迁移**：`peergrab-core/src/main/resources/db/migration/V1–V10`（Flyway 唯一版本化事实源）；`docker/init.sql` 由 V1 生成，`docker/migrate-*.sql` 是 Flyway 之前的历史脚本，仅供审计。
+2. **schema 与迁移**：`peergrab-core/src/main/resources/db/migration/V1–V11`（Flyway 唯一版本化事实源）；`docker/init.sql` 由 V1 生成，`docker/migrate-*.sql` 是 Flyway 之前的历史脚本，仅供审计。
 3. **配置**：`peergrab-bootstrap`/`peergrab-worker` 的 `application.yaml` 与代码内默认值。
 4. **本文与架构结论**：`design-benchmark.md`、`架构设计与技术选型.md`、`config-reference.md`。
 5. **分析/教学/评测叙事**：analysis、tutorial、bench 报告。它们可以简化，但不能改写事实。

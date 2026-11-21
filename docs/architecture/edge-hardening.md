@@ -72,7 +72,7 @@
   `GrabRequestServiceTest`（429/503/查询预算分支、未知结果非终态）。
 - HTTP 契约：`GrabV2HttpContractIT`（缺/非法 X-Request-Id=400、首抢/重放/查询、429+Retry-After、202+PROCESSING）。
 - 集成：`RunnerRateLimitIT`（跨任务桶共享、单任务桶独立、查询桶独立、Retry-After > 0）。
-- 全量 `mvn -B -ntp -Dpeergrab.it=true test` 在隔离 MySQL/Redis 上执行：**465 项、0 失败、0 错误、0 跳过，其中 42 个 IT 报表文件真实执行**（2026-11-06，企业化增强后口径；P13 旧口径 350/93 已退役）。
+- 全量 `mvn -B -ntp -Dpeergrab.it=true test` 在隔离 MySQL/Redis 上执行：**504 项、0 失败、0 错误、0 跳过，其中 47 个 IT 报表文件真实执行**（2026-11-20 当前分支；2026-11-06 企业化增强后历史口径为 465/42；P13 旧口径 350/93 已退役）。
 - 真实栈：`verify_grab_v2_live.py` 8 步全过（发布/抢中/重放/查询/落败/429）；前端 `live_api_smoke.py` 基础 11 项全过（带 `--timeout-flow --auto-settle-flow` 时为 13 项）。
 - 调优记录：终态请求的重放优先于抢单预算（走查询桶），避免客户端响应丢失后因预算耗尽拿不到已确定结果；新尝试才消耗抢单桶。
 

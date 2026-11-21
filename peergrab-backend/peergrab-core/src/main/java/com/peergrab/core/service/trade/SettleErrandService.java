@@ -68,7 +68,7 @@ public class SettleErrandService {
     private final CreditRankingStore creditRankingStore;
     private final TransactionTemplate transactionTemplate;
     private final RealtimeNotifier notifier;
-    /** 资金已提交但后置动作（缓存/榜单/审计/推送）失败次数。 */
+    /** 资金已提交但后置动作（缓存/榜单/推送）失败次数。 */
     private final Counter sideEffectFailures;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -96,7 +96,7 @@ public class SettleErrandService {
         this.notifier = notifier;
         this.commissionRate = CommissionCalculator.requireValidRate(commissionRate);
         this.sideEffectFailures = Counter.builder("peergrab.settle.side_effect.failures")
-                .description("Committed settlements whose cache/ranking/audit/realtime side effect failed")
+                .description("Committed settlements whose cache/ranking/realtime side effect failed")
                 .register(meterRegistry);
     }
 
@@ -187,12 +187,15 @@ public class SettleErrandService {
                         return false;
                     }
                     fundEventOutbox.append(event);
+                    auditRepository.record(bizNo, "SETTLE", errandId, operatorId,
+                            String.format("{\"runner\":%d,\"commission\":%d}", runnerCents, commissionCents),
+                            true, null);
                     return true;
                 })));
 
         if (committed) {
             // 资金已提交：以下都是可降级副作用，逐项兜底，任何一项失败都不影响结算结果，
-            // 也绝不能中断后续项的审计/通知。
+            // 也绝不能中断后续项的通知。
             sideEffect("cache-evict", () -> cacheEvict.evictAfterCommit(errandId));
             Integer runnerScore = null;
             if (errand.grabberId() != null) {
@@ -209,9 +212,6 @@ public class SettleErrandService {
                     creditRankingStore.update(errand.campusId(), errand.grabberId(), scoreSnapshot);
                 }
             });
-            sideEffect("audit", () -> auditRepository.record(bizNo, "SETTLE", errandId, operatorId,
-                    String.format("{\"runner\":%d,\"commission\":%d}", runnerCents, commissionCents),
-                    true, null));
             sideEffect("realtime", () -> {
                 notifier.errandStatusChanged(errandId, errand.publisherId(), errand.grabberId(),
                         com.peergrab.core.model.errand.ErrandStatus.SETTLED.name(), errand.round());
@@ -321,6 +321,11 @@ public class SettleErrandService {
                                 CreditEventType.SETTLE, CreditEventType.SETTLE.delta(), "ERRAND", errand.id(),
                                 java.time.Instant.now()));
                         fundEventOutbox.append(item.event());
+                        auditRepository.record(item.bizNo(), "SETTLE", errand.id(),
+                                Errand.SYSTEM_OPERATOR,
+                                String.format("{\"runner\":%d,\"commission\":%d}",
+                                        item.runnerAmount().cents(), item.commissionAmount().cents()),
+                                true, null);
                     }
                     committed.addAll(applied);
                     return new BatchResult(applied.size(), transactionSkipped);
@@ -328,7 +333,7 @@ public class SettleErrandService {
 
         // Preserve the single-item post-commit side effects.  They are deliberately
         // outside the long account-locking transaction and may be retried by the
-        // normal cache/ranking/audit reconciliation paths if an external system is down.
+        // normal cache/ranking reconciliation paths if an external system is down.
         for (AutoSettlement item : committed) {
             Errand errand = item.errand();
             sideEffect("batch-cache-evict", () -> cacheEvict.evictAfterCommit(errand.id()));
@@ -342,10 +347,6 @@ public class SettleErrandService {
             final Integer scoreSnapshot = runnerScore;
             sideEffect("batch-ranking", () ->
                     creditRankingStore.update(errand.campusId(), errand.grabberId(), scoreSnapshot));
-            sideEffect("batch-audit", () -> auditRepository.record(item.bizNo(), "SETTLE", errand.id(),
-                    Errand.SYSTEM_OPERATOR,
-                    String.format("{\"runner\":%d,\"commission\":%d}",
-                            item.runnerAmount().cents(), item.commissionAmount().cents()), true, null));
             sideEffect("batch-realtime", () -> {
                 notifier.errandStatusChanged(errand.id(), errand.publisherId(), errand.grabberId(),
                         ErrandStatus.SETTLED.name(), errand.round());

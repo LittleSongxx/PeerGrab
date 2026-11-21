@@ -17,6 +17,7 @@ public class WorkerOperationalMetrics {
 
     private final JdbcTemplate jdbc;
     private final AtomicLong fundPending = new AtomicLong();
+    private final AtomicLong fundDead = new AtomicLong();
     private final AtomicLong fundOldestAgeSeconds = new AtomicLong();
     private final AtomicLong delayedPending = new AtomicLong();
     private final AtomicLong delayedDead = new AtomicLong();
@@ -25,6 +26,7 @@ public class WorkerOperationalMetrics {
     public WorkerOperationalMetrics(JdbcTemplate jdbc, MeterRegistry registry) {
         this.jdbc = jdbc;
         registry.gauge("peergrab.fund.outbox.pending", fundPending);
+        registry.gauge("peergrab.fund.outbox.dead", fundDead);
         registry.gauge("peergrab.fund.outbox.oldest.age.seconds", fundOldestAgeSeconds);
         registry.gauge("peergrab.delay.outbox.pending", delayedPending);
         registry.gauge("peergrab.delay.outbox.dead", delayedDead);
@@ -35,6 +37,7 @@ public class WorkerOperationalMetrics {
     public void sample() {
         try {
             fundPending.set(count("SELECT COUNT(*) FROM fund_event_outbox WHERE status = 'PENDING'"));
+            fundDead.set(count("SELECT COUNT(*) FROM fund_event_outbox WHERE status = 'DEAD'"));
             fundOldestAgeSeconds.set(count("""
                     SELECT COALESCE(TIMESTAMPDIFF(SECOND, MIN(created_at), NOW()), 0)
                       FROM fund_event_outbox WHERE status = 'PENDING'

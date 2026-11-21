@@ -29,6 +29,7 @@ let heartbeatTimer: number | undefined;
 let wsAvailable = true; // false = 已降级为轮询模式
 let wantsConnection = false;
 let authRecoveryInFlight = false;
+let connecting = false;
 
 /** 订阅实时连接可用性；订阅时会立即回调一次当前状态。 */
 export function subscribeWsAvailability(listener: AvailabilityListener): () => void {
@@ -96,17 +97,70 @@ if (typeof window !== "undefined") {
     reconnectDelay = 1000;
     connectWs();
   });
+  window.addEventListener("peergrab:auth-changed", () => {
+    if (!getToken()) {
+      disconnectWs();
+      return;
+    }
+    if (!socket) {
+      reconnectDelay = 1000;
+      connectWs();
+    }
+  });
 }
 
 export function connectWs() {
   wantsConnection = true;
-  const token = getToken();
-  if (!token) return;
+  if (connecting) return;
   if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) return;
+  connecting = true;
+  void openSocket().finally(() => {
+    connecting = false;
+  });
+}
+
+/** 用 Bearer access 换一次性 ticket；不把长期 token 放进 WebSocket URL。 */
+async function fetchTicket(): Promise<string | null> {
+  const access = getToken();
+  if (!access) return null;
+  try {
+    const response = await fetch("/api/auth/ws-ticket", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Authorization: `Bearer ${access}` },
+    });
+    if (response.status === 401) {
+      const refreshed = await refreshSession();
+      if (!refreshed) return null;
+      const retry = await fetch("/api/auth/ws-ticket", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { Authorization: `Bearer ${getToken() ?? ""}` },
+      });
+      if (!retry.ok) return null;
+      const retryBody = (await retry.json()) as { code?: string; data?: { ticket?: string } };
+      return retryBody.code === "OK" ? retryBody.data?.ticket ?? null : null;
+    }
+    if (!response.ok) return null;
+    const body = (await response.json()) as { code?: string; data?: { ticket?: string } };
+    return body.code === "OK" ? body.data?.ticket ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
+async function openSocket(): Promise<void> {
+  const ticket = await fetchTicket();
+  if (!wantsConnection) return;
+  if (!ticket) {
+    setWsAvailable(false);
+    scheduleReconnect();
+    return;
+  }
 
   // 开发期由 Vite 代理，容器部署由 Nginx 代理到后端。
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const url = `${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`;
+  const url = `${proto}://${location.host}/ws?ticket=${encodeURIComponent(ticket)}`;
 
   let ws: WebSocket;
   try {

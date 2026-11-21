@@ -186,10 +186,6 @@ public class ArbitrateErrandService {
                 settleStep.settleFromDispute(errandId, errand, escrow, bizNo, operatorId));
 
         if (committed) {
-            // 资金已提交：审计优先且逐项兜底，避免推送失败导致"已裁决却返回 500、审计缺失"。
-            sideEffect("arbitrate-audit", () -> auditRepository.record(bizNo, "ARBITRATE", errandId, operatorId,
-                    String.format("{\"favor\":\"RUNNER\",\"amount\":%d}", escrow.amount().cents()),
-                    true, null));
             sideEffect("arbitrate-cache-evict", () -> cacheEvict.evictAfterCommit(errandId));
             sideEffect("arbitrate-realtime", () -> notifier.errandStatusChanged(errandId,
                     errand.publisherId(), errand.grabberId(), "SETTLED", errand.round()));
@@ -299,10 +295,6 @@ public class ArbitrateErrandService {
             return Result.CONFLICT;
         }
         String bizNo = ArbitrationRecord.splitBizNo(errand.id());
-        sideEffect("arbitrate-split-audit", () -> auditRepository.record(bizNo, "ARBITRATE_SPLIT",
-                errand.id(), operatorId,
-                String.format("{\"disputeId\":%d,\"favor\":\"SPLIT\",\"runnerGross\":%d}",
-                        dispute.id(), runnerGrossCents), true, null));
         sideEffect("arbitrate-split-cache-evict", () -> cacheEvict.evictAfterCommit(errand.id()));
         sideEffect("arbitrate-split-realtime", () -> notifier.errandStatusChanged(errand.id(),
                 errand.publisherId(), errand.grabberId(), ErrandStatus.SETTLED.name(), errand.round()));

@@ -61,6 +61,15 @@ groups:
           summary: "资金 outbox 最老事件年龄超过 300s"
           description: "最老 PENDING 资金事件的年龄连续 5 分钟大于 300 秒，已经超出可接受的投递窗口，可能出现账实不一致。先对比 fund_event_outbox 与 MQ 投递记录，再决定重放。"
 
+      - alert: PeerGrabFundOutboxDead
+        expr: peergrab_fund_outbox_dead > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "资金 outbox 出现 DEAD 事件"
+          description: "fund_event_outbox 有重试耗尽的 DEAD 记录，自动投递已停止；需要查询 /api/internal/outbox/dead、确认业务事实后人工 replay，不能直接删除。"
+
   # ---------------- 延迟消息 outbox ----------------
   - name: peergrab-delay-outbox
     rules:

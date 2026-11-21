@@ -27,8 +27,9 @@ export class BizError extends Error {
   }
 }
 
-const TOKEN_KEY = "peergrab_token";
-const REFRESH_KEY = "peergrab_refresh";
+// 旧版本遗留 key：只用于登出/登录时清理，绝不再写入 token。
+const LEGACY_TOKEN_KEY = "peergrab_token";
+const LEGACY_REFRESH_KEY = "peergrab_refresh";
 const USER_KEY = "peergrab_user";
 const ROLE_KEY = "peergrab_role";
 const ROLES_KEY = "peergrab_roles";
@@ -108,9 +109,12 @@ export function consumeAuthNotice(): string | null {
   }
 }
 
-let token: string | null = readStorage(TOKEN_KEY);
+// access token 只存在内存；页面刷新后通过 HttpOnly refresh cookie 恢复。
+let token: string | null = null;
+// 清理旧版本可能留下的长期凭据；新版本不再写回。
+removeStorage(LEGACY_TOKEN_KEY);
+removeStorage(LEGACY_REFRESH_KEY);
 let currentUserId: number | null = readStorageJson<number | null>(USER_KEY, null);
-let refreshToken: string | null = readStorage(REFRESH_KEY);
 let role: UserRole | null = normalizeRole(readStorage(ROLE_KEY));
 let roles: UserRole[] = normalizeRoles(readStorageJson<unknown>(ROLES_KEY, []), role);
 let username: string = readStorage(USERNAME_KEY) ?? "";
@@ -118,21 +122,17 @@ let displayName: string = readStorage(DISPLAY_NAME_KEY) ?? "";
 let refreshInFlight: Promise<RefreshOutcome> | null = null;
 let authGeneration = 0;
 
-/** 跨标签同步：另一个标签登录/刷新/登出后，本标签内存跟随 localStorage。 */
+/** 跨标签同步：只同步非敏感的展示状态；access token 不跨标签共享。 */
 function syncFromStorage(): boolean {
-  const nextToken = readStorage(TOKEN_KEY);
-  const nextRefresh = readStorage(REFRESH_KEY);
   const nextUser = readStorageJson<number | null>(USER_KEY, null);
   const nextRole = normalizeRole(readStorage(ROLE_KEY));
   const nextRoles = normalizeRoles(readStorageJson<unknown>(ROLES_KEY, []), nextRole);
   const nextUsername = readStorage(USERNAME_KEY) ?? "";
   const nextDisplayName = readStorage(DISPLAY_NAME_KEY) ?? "";
   const changed =
-    nextToken !== token || nextRefresh !== refreshToken || nextUser !== currentUserId ||
+    nextUser !== currentUserId ||
     nextRole !== role || nextRoles.join(",") !== roles.join(",") ||
     nextUsername !== username || nextDisplayName !== displayName;
-  token = nextToken;
-  refreshToken = nextRefresh;
   currentUserId = nextUser;
   role = nextRole;
   roles = nextRoles;
@@ -141,9 +141,24 @@ function syncFromStorage(): boolean {
   return changed;
 }
 
+const authChannel: BroadcastChannel | null =
+  typeof window !== "undefined" && "BroadcastChannel" in window
+    ? new BroadcastChannel("peergrab-auth")
+    : null;
+
+function broadcastAuthChanged(): void {
+  authChannel?.postMessage({ type: "changed" });
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (!event.key || !event.key.startsWith("peergrab_") || event.key === AUTH_NOTICE_KEY) return;
+    if (syncFromStorage()) {
+      authGeneration += 1;
+      window.dispatchEvent(new Event("peergrab:auth-changed"));
+    }
+  });
+  authChannel?.addEventListener("message", () => {
     if (syncFromStorage()) {
       authGeneration += 1;
       window.dispatchEvent(new Event("peergrab:auth-changed"));
@@ -243,8 +258,7 @@ export async function issueDemoCredentials(userId: number, password: string): Pr
 
 function applyCredentials(credentials: DemoCredentials, userId: number, fallbackName: string): string {
   authGeneration++;
-  token = credentials.token;
-  refreshToken = credentials.refreshToken ?? null;
+  token = credentials.accessToken ?? credentials.token;
   currentUserId = userId;
   role = normalizeRole(credentials.role);
   roles = normalizeRoles(credentials.roles, role);
@@ -252,16 +266,16 @@ function applyCredentials(credentials: DemoCredentials, userId: number, fallback
   if (!role) role = roles.includes("ADMIN") ? "ADMIN" : roles[0] ?? "USER";
   username = credentials.username ?? "";
   displayName = credentials.displayName ?? fallbackName;
-  writeStorage(TOKEN_KEY, credentials.token);
+  removeStorage(LEGACY_TOKEN_KEY);
+  removeStorage(LEGACY_REFRESH_KEY);
   writeStorage(USER_KEY, JSON.stringify(userId));
-  if (refreshToken) writeStorage(REFRESH_KEY, refreshToken);
-  else removeStorage(REFRESH_KEY);
   writeStorage(ROLES_KEY, JSON.stringify(roles));
   writeStorage(ROLE_KEY, role);
   writeStorage(USERNAME_KEY, username);
   writeStorage(DISPLAY_NAME_KEY, displayName);
+  broadcastAuthChanged();
   window.dispatchEvent(new Event("peergrab:auth-changed"));
-  return credentials.token;
+  return token ?? "";
 }
 
 /** 登录：数字 userId 走演示身份，字符串走账号密码；同一端点由后端区分。 */
@@ -289,38 +303,35 @@ export async function registerUser(payload: {
 function clearLocalAuth(notice?: string) {
   authGeneration++;
   token = null;
-  refreshToken = null;
   currentUserId = null;
   role = null;
   roles = [];
   username = "";
   displayName = "";
-  removeStorage(TOKEN_KEY);
-  removeStorage(REFRESH_KEY);
+  removeStorage(LEGACY_TOKEN_KEY);
+  removeStorage(LEGACY_REFRESH_KEY);
   removeStorage(USER_KEY);
   removeStorage(ROLE_KEY);
   removeStorage(ROLES_KEY);
   removeStorage(USERNAME_KEY);
   removeStorage(DISPLAY_NAME_KEY);
   if (notice) setAuthNotice(notice);
+  broadcastAuthChanged();
   window.dispatchEvent(new Event("peergrab:auth-changed"));
 }
 
 async function renewSession(): Promise<RefreshOutcome> {
-  // 别的标签页可能刚刷新过：先同步，避免拿轮换前的旧 refreshToken 去兑换。
-  if (syncFromStorage() && token) return "refreshed";
-  if (!refreshToken) return "unauthorized";
   if (refreshInFlight) return refreshInFlight;
 
-  const oldRefreshToken = refreshToken;
   const generation = authGeneration;
   refreshInFlight = (async (): Promise<RefreshOutcome> => {
     let response: Response;
     try {
       response = await fetchWithTimeout("/api/auth/refresh", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken: oldRefreshToken }),
+        body: "{}",
       });
     } catch {
       return "transient";
@@ -328,9 +339,9 @@ async function renewSession(): Promise<RefreshOutcome> {
     if (response.status === 400 || response.status === 401 || response.status === 403) return "unauthorized";
     if (!response.ok) return "transient";
 
-    let body: ApiResult<{ accessToken: string; refreshToken: string }>;
+    let body: ApiResult<{ accessToken?: string; token?: string }>;
     try {
-      body = (await response.json()) as ApiResult<{ accessToken: string; refreshToken: string }>;
+      body = (await response.json()) as ApiResult<{ accessToken?: string; token?: string }>;
     } catch {
       return "transient";
     }
@@ -341,17 +352,12 @@ async function renewSession(): Promise<RefreshOutcome> {
     ) {
       return "unauthorized";
     }
-    if (body.code !== "OK" || !body.data?.accessToken || !body.data?.refreshToken) return "transient";
+    if (body.code !== "OK" || (!body.data?.accessToken && !body.data?.token)) return "transient";
     if (generation !== authGeneration) {
-      // 刷新期间身份已切换：把这次刷新出来的令牌作废，避免串号。
-      void revokeCredentials({ token: body.data.accessToken, refreshToken: body.data.refreshToken });
       return "transient";
     }
-    token = body.data.accessToken;
-    refreshToken = body.data.refreshToken;
-    writeStorage(TOKEN_KEY, token);
-    writeStorage(REFRESH_KEY, refreshToken);
-    // WS 等长连接据此重连；TopBar 等订阅方也可据此恢复。
+    token = body.data.accessToken ?? body.data.token ?? null;
+      // WS 等长连接据此重连；TopBar 等订阅方也可据此恢复。
     window.dispatchEvent(new Event("peergrab:auth-refreshed"));
     return "refreshed";
   })().finally(() => {
@@ -368,10 +374,13 @@ export async function refreshSession(): Promise<boolean> {
 /** Invalidate both server credentials, then clear local state even when offline. */
 export async function revokeCredentials(credentials: Pick<DemoCredentials, "token" | "refreshToken">): Promise<void> {
   try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (credentials.token) headers.Authorization = `Bearer ${credentials.token}`;
     await fetch("/api/auth/logout", {
       method: "POST",
-      headers: { Authorization: `Bearer ${credentials.token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken: credentials.refreshToken ?? null }),
+      credentials: "same-origin",
+      headers,
+      body: "{}",
     });
   } catch {
     // Local sign-out must still complete if the network is unavailable.
@@ -379,9 +388,11 @@ export async function revokeCredentials(credentials: Pick<DemoCredentials, "toke
 }
 
 export async function logout() {
-  const credentials = token ? { token, refreshToken: refreshToken ?? undefined } : null;
+  // 页面刷新后 access token 可能尚未恢复，但 HttpOnly refresh cookie 仍然有效；
+  // 即使本地没有 access token，也必须调用服务端 logout 撤销 session/清除 cookie。
+  const credentials = { token: token ?? "", refreshToken: undefined };
   clearLocalAuth();
-  if (credentials) await revokeCredentials(credentials);
+  await revokeCredentials(credentials);
 }
 
 /**
@@ -397,6 +408,7 @@ async function sendAuthorized(
   const send = (activeToken: string | null) =>
     fetchWithTimeout(path, {
       method,
+      credentials: "same-origin",
       headers: {
         ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
@@ -412,7 +424,7 @@ async function sendAuthorized(
 
   if (resp.status === 401) {
     // 请求期间别的标签/请求已经换了新令牌：直接重放，不能清掉新会话。
-    if (syncFromStorage() && token && token !== requestToken) {
+    if (token && token !== requestToken) {
       activeToken = token;
       resp = await send(activeToken);
     } else {
@@ -420,7 +432,7 @@ async function sendAuthorized(
       if (outcome === "refreshed") {
         activeToken = token;
         resp = await send(activeToken);
-      } else if (outcome === "transient" && syncFromStorage() && token && token !== requestToken) {
+      } else if (outcome === "transient" && token && token !== requestToken) {
         activeToken = token;
         resp = await send(activeToken);
       } else if (outcome === "unauthorized") {

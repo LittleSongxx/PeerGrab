@@ -5,7 +5,7 @@
 
 > 个人教程、架构图与本地验收证据不纳入仓库；截图仍作为 README 展示资产保留在 `docs/assets/screenshots/`。
 >
-> 当前本地分支 `codex/traditional-layering` 已完成传统分层改造；500 项后端测试、44 个 IT 报表全绿（含后续自查修复），详见[实施记录](architecture/传统分层改造实施路线.md)。本轮未部署演示站。
+> 当前本地分支 `codex/traditional-layering` 已完成传统分层改造；504 项后端测试、47 个 IT 报表全绿（含后续自查修复），详见[实施记录](architecture/传统分层改造实施路线.md)。本轮未部署演示站。
 >
 > 历史分支 `feature/enterprise-hardening` 的 2026-11 企业化增强（身份/计价/支付/追踪等）**已提交并在 ECS 部署验证**：Flyway V1→V10、465 项测试/42 IT 全绿、VPC 跨机 S2/S4/S5/S6 复测完成；组件分级见 [decision-register](architecture/decision-register.md)，schema 版本见 [database-migrations](architecture/database-migrations.md)。
 
@@ -41,7 +41,7 @@
 | 后端版本 | `peergrab-backend/pom.xml`（`1.0.0-SNAPSHOT`，Maven 聚合根） | `mvn -B -ntp help:evaluate -Dexpression=project.version -q -DforceStdout` |
 | 前端版本 | `peergrab-frontend/package.json`（`1.0.0`） | `npm run build` 读同一文件 |
 | 当前测试数量（单测 + IT） | 同一条命令 `mvn -B -ntp -Dpeergrab.it=true clean test` + [summarize_tests.py](../peergrab-backend/tools/summarize_tests.py) | CI backend job 写入 step summary；`--strict --require-it` 门禁 |
-| 当前测试数字 | 根 README 测试基线段落 + `summarize_tests.py` | 传统分层改造并自查后：500 项 / 44 个 IT 报表 / 0 失败、错误、跳过（2026-11-17）；465/42 是 2026-11-06 历史口径 |
+| 当前测试数字 | 根 README 测试基线段落 + `summarize_tests.py` | 传统分层改造并自查后：504 项 / 47 个 IT 报表 / 0 失败、错误、跳过（2026-11-20）；465/42 是 2026-11-06 历史口径 |
 | 配置键与默认值 | [config-reference](architecture/config-reference.md) + 两份 `application.yaml` | `SharedConfigConsistencyTest` 校验共享键一致 |
 | 压测数字 | [2026-11-04 最终评测](../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) + [ASSET_CATALOG](../peergrab-backend/bench/ASSET_CATALOG.md) | 报告必须带镜像/工具/路径/窗口/错误分母；旧轮次已清理 |
 | 模块清单与运行包边界 | [design-benchmark](architecture/design-benchmark.md) §2 + 各模块 `pom.xml` | `mvn -B -ntp -pl ... test` 构建即校验 |

@@ -17,7 +17,7 @@
   <img src="https://img.shields.io/badge/RocketMQ-5-D77310?style=flat-square" />
   <img src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=white" />
   <img src="https://img.shields.io/badge/Docker%20Compose-9%20services-2496ED?style=flat-square&logo=docker&logoColor=white" />
-  <img src="https://img.shields.io/badge/tests-500%20passed-2ea44f?style=flat-square" />
+  <img src="https://img.shields.io/badge/tests-504%20passed-2ea44f?style=flat-square" />
 </p>
 
 <p align="center">
@@ -82,17 +82,17 @@
 | **抢单防超卖** | Redis Lua 原子预占削峰，MySQL 状态/版本 CAS 与唯一索引最终裁决；Redis 不可用时数据库仍能兜底。 |
 | **状态机驱动交互** | 任务模型统一校验状态，后端按状态和身份计算 `availableActions`，前端只渲染后端允许的动作，不另写一套规则。 |
 | **持久幂等抢单请求** | 抢单先落 `grab_request`（requestId、payload hash、租约、轮次），同键重放返回同一终态；崩溃后 Worker 按 `grab_record` 复核收敛为成功或过期，不靠猜。 |
-| **可靠异步** | 超时递补、自动结算、资金事件先与业务同事务写入本地消息表 / Outbox，再由 Worker 投递或扫描补偿；消费端幂等。 |
+| **可靠异步** | 超时递补、自动结算、资金事件先与业务同事务写入本地消息表 / Outbox，再由 Worker 投递或扫描补偿；消费端幂等；重试耗尽进入 DEAD，支持内部查询与人工重放。 |
 | **缓存只加速** | 详情读使用 Cache Aside + 逻辑过期 + 互斥回填 + 布隆过滤防穿透；缓存不参与抢单与资金裁决，故障时回源或返回旧值。 |
 | **入口预算与内部凭证** | 可信跑腿跨任务/单任务/查询三个 Redis 令牌桶（跨副本共享，Redis 故障 503）；内部运维端点可选 `X-Internal-Token` 第二凭证。 |
-| **资金对账** | 后台检查借贷平衡、每单账户快照、托管闭环与冻结快照；结算/退款/充值/提现同一业务号只允许入账一次。 |
-| **身份与 RBAC** | 数据库用户 + BCrypt 口令 + USER/ARBITRATOR/ADMIN 角色；演示账号固定、自助注册可用；仲裁员/管理员禁止参与交易。 |
+| **资金对账** | 后台检查借贷平衡、每单账户快照、托管闭环与冻结快照；结算/退款/充值/提现同一业务号只允许入账一次；资金审计与资金动作同事务写入并按业务号幂等。 |
+| **身份与 RBAC** | 数据库用户 + BCrypt 口令 + USER/ARBITRATOR/ADMIN 角色；access 只放前端内存，refresh 走 HttpOnly Cookie，WebSocket 用一次性 ticket；演示账号固定、自助注册可用；仲裁员/管理员禁止参与交易。 |
 | **学生认证** | 学生证/GPS 证据上传 → 管理员审核 → 只有认证通过的跑腿才能抢单；认证状态与文件权限独立于交易缓存。 |
 | **争议证据与分账** | DISPUTED 生成争议单，双方提交证据，仲裁员支持跑腿/发单人/按比例 SPLIT；部分分账按佣金规则拆分并写仲裁记录。 |
 | **评价与信用联动** | 双向评价一人一次；4–5 星 +1、1–2 星 -2、3 星中性；信用事件与评价同事务、30 天校准窗口、幂等业务号。 |
 | **位置与计价** | 校区楼栋表 + Haversine 距离 + 楼层/里程规则；服务端报价作为托管金额，客户端不能篡改。 |
 | **模拟支付** | 平台户 + 用户户复式记账；充值走 Mock 网关，提现先冻结再管理员审核；真实渠道通过网关接口接入。 |
-| **数据库迁移与追踪** | Flyway V1 基线 + V2–V10 增量（V10 补建旧卷 grab_request）；Micrometer Tracing + Brave/Zipkin，HTTP 与 MQ 头传播，Worker 消费链路可见。 |
+| **数据库迁移与追踪** | Flyway V1 基线 + V2–V11 增量（V10 补建旧卷 grab_request，V11 审计唯一键与 Outbox 死信字段）；Micrometer Tracing + Brave/Zipkin，HTTP 与 MQ 头传播，Worker 消费链路可见。 |
 
 ## 架构
 
@@ -161,7 +161,7 @@ docker compose -f docker-compose.yaml -f docker-compose.full.yaml --env-file .en
 
 API 健康检查：<http://127.0.0.1:28080/api/health>。
 
-数据库 schema 由 **Flyway** 管理：新库由 `init.sql` 建 V1 基线后自动执行 V2–V10；已有旧卷启动时会 baseline 到 V1 再执行增量迁移。不要手改 `init.sql`（它由 V1 生成），升级/回滚步骤见[数据库迁移](docs/architecture/database-migrations.md)。
+数据库 schema 由 **Flyway** 管理：新库由 `init.sql` 建 V1 基线后自动执行 V2–V11；已有旧卷启动时会 baseline 到 V1 再执行增量迁移。不要手改 `init.sql`（它由 V1 生成），升级/回滚步骤见[数据库迁移](docs/architecture/database-migrations.md)。
 
 性能口径可用覆盖层显式启用：`docker-compose.tune.yaml`（生产 tune：Hikari 50 / Tomcat 400 / Redis 100ms / settle 1s+500）与 `docker-compose.scan-only.yaml`（关闭 MQ、验证扫描兜底；资金事件通知由 outbox fallback 直接落库）。
 
@@ -188,7 +188,7 @@ cd ..
 python3 peergrab-backend/bench/scripts/verify_grab_v2_live.py --base http://127.0.0.1:28080
 ```
 
-当前基线：**500 项后端测试，0 失败、0 错误、0 跳过；其中 44 个 IT 报表真实执行**（2026-11-17，自查后执行 `mvn -B -ntp -Dpeergrab.it=true clean package`）。另有 7 项 Python 测试汇总校验。迁移前为 465 项/42 IT，首次改造验收为 485 项/43 IT。数量由 [`tools/summarize_tests.py`](peergrab-backend/tools/summarize_tests.py) 汇总，修复与验证见[实施记录](docs/architecture/传统分层改造实施路线.md#9-全面自查与追加修复)。
+当前基线：**504 项后端测试，0 失败、0 错误、0 跳过；其中 47 个 IT 报表真实执行**（2026-11-20，自查后执行 `mvn -B -ntp -Dpeergrab.it=true clean package`）。另有 7 项 Python 测试汇总校验。迁移前为 465 项/42 IT，首次改造验收为 485 项/43 IT。数量由 [`tools/summarize_tests.py`](peergrab-backend/tools/summarize_tests.py) 汇总，修复与验证见[实施记录](docs/architecture/传统分层改造实施路线.md#9-全面自查与追加修复)。
 
 ## 实测与边界
 

@@ -47,7 +47,7 @@ class FundEventOutboxJobTest {
         var order = inOrder(producer, outbox);
         order.verify(producer).send(message);
         order.verify(outbox).markClaimedSent("settle:41", "claim-1");
-        verify(outbox, never()).markClaimedRetry(anyString(), anyString());
+        verify(outbox, never()).markClaimedRetry(anyString(), anyString(), anyInt(), anyString());
         verify(builder).setKeys("settle:41");
         verify(builder).setTag("SETTLED");
         verify(builder).setBody(MessagePayloadCodec.fundEvent("settle:41", "SETTLED",
@@ -80,7 +80,7 @@ class FundEventOutboxJobTest {
 
         job.dispatch();
 
-        verify(outbox).markClaimedRetry("settle:41", "claim-1");
+        verify(outbox).markClaimedRetry(eq("settle:41"), eq("claim-1"), eq(50), anyString());
         verify(outbox, never()).markClaimedSent(anyString(), anyString());
     }
 }

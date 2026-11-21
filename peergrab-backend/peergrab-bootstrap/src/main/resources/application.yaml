@@ -69,8 +69,16 @@ peergrab:
     jwt-secret: ${PEERGRAB_AUTH_JWT_SECRET:}
     # P13：内部端点第二凭证；空值表示不启用（本地/CI 兼容），生产必须配置 ≥32 字节。
     internal-token: ${PEERGRAB_INTERNAL_TOKEN:}
-    session-ttl-minutes: 120
+    session-ttl-minutes: 30
     refresh-ttl-minutes: 10080    # P6：JWT refresh token，默认 7 天
+    refresh-cookie:
+      name: ${PEERGRAB_REFRESH_COOKIE_NAME:peergrab_refresh}
+      secure: ${PEERGRAB_REFRESH_COOKIE_SECURE:true}
+      same-site: ${PEERGRAB_REFRESH_COOKIE_SAME_SITE:Strict}
+      path: ${PEERGRAB_REFRESH_COOKIE_PATH:/api/auth}
+    ws-ticket:
+      ttl-seconds: ${PEERGRAB_WS_TICKET_TTL_SECONDS:30}
+      allow-query-token: ${PEERGRAB_WS_ALLOW_QUERY_TOKEN:false}
   settle:
     commission-rate: 0.05
     auto-settle-seconds: 86400

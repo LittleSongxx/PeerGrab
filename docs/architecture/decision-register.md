@@ -26,7 +26,7 @@
 | 缓存只加速：Cache Aside + 逻辑过期 + 互斥 + 空值 + 布隆 + TTL 抖动 | `RedisErrandCacheAdapter` 等 | 缓存不参与抢单/资金裁决 |
 | 入口限流：Redis 跑腿三桶 + 单任务热点令牌桶（跨副本） | `runner-rate-limit.lua`、`errand-rate-limit.lua` | Redis 故障返回 503/本地降级 |
 | 状态机与乐观锁 | `Errand`、`ErrandStatus` | 非法迁移拒绝 + CAS |
-| 模块边界 | 10 个 Maven 模块 + ArchUnit | 依赖方向门禁 |
+| 模块边界 | 7 个 Maven 模块 + ArchUnit | 依赖方向门禁 |
 
 ### Enterprise-aligned（本期新增）
 

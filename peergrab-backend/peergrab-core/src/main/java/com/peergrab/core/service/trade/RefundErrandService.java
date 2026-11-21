@@ -163,12 +163,11 @@ public class RefundErrandService {
                         return false;
                     }
                     fundEventOutbox.append(event);
+                    auditRepository.record(bizNo, "REFUND", errandId, operatorId,
+                            String.format("{\"amount\":%d}", escrow.amount().cents()), true, null);
                     return true;
                 })));
         if (committed) {
-            // 资金已提交：审计最关键，必须排在其它可降级副作用之前且独立兜底。
-            sideEffect("refund-audit", () -> auditRepository.record(bizNo, "REFUND", errandId, operatorId,
-                    String.format("{\"amount\":%d}", escrow.amount().cents()), true, null));
             sideEffect("refund-cache-evict", () -> cacheEvict.evictAfterCommit(errandId));
             sideEffect("refund-realtime", () -> notifier.errandStatusChanged(errandId, errand.publisherId(),
                     errand.grabberId(), to.name(), errand.round()));

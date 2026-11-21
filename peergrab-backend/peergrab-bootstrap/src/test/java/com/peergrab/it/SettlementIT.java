@@ -61,6 +61,7 @@ class SettlementIT {
     void resetAccounts() {
         // 完全重置资金状态（包括流水与托管单），让本测试可独立验证 L2/L3
         jdbc.update("DELETE FROM fund_event_outbox");
+        jdbc.update("DELETE FROM fund_audit_log");
         jdbc.update("DELETE FROM wallet_ledger");
         jdbc.update("DELETE FROM escrow_order");
         jdbc.update("UPDATE wallet_account SET available = 100000, frozen = 0 WHERE owner_id = 1001 AND owner_type = 'USER'");
@@ -104,6 +105,11 @@ class SettlementIT {
         // 跑腿所得 + 佣金 == 原托管金额（不变式）
         assertEquals(2000, 1900 + 100);
 
+        // 资金审计与结算同事务落库，且唯一键保证重放不重复
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM fund_audit_log WHERE biz_no = ? AND action = 'SETTLE'",
+                Integer.class, "settle:" + errandId), "审计必须随资金成功落库");
+
         // 对账零差异：L1 借贷平衡
         assertEquals(0, reconRepository.debitMinusCredit(), "L1 借贷不平");
         assertTrue(reconRepository.findSnapshotDiffs().isEmpty(), "L2 快照不一致");
@@ -125,6 +131,9 @@ class SettlementIT {
         assertEquals(SettleErrandService.Result.SETTLED, settleService.settle(errandId, 1001L));
         // 第二次
         assertEquals(SettleErrandService.Result.ALREADY_SETTLED, settleService.settle(errandId, 1001L));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM fund_audit_log WHERE biz_no = ? AND action = 'SETTLE'",
+                Integer.class, "settle:" + errandId), "重放不得重复审计");
 
         // 跑腿只加了一次
         long runnerAvailable = walletRepository.findByOwner(2001L, AccountType.USER).orElseThrow().available().cents();

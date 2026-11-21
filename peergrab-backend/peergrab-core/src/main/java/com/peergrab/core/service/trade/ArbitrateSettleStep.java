@@ -18,6 +18,7 @@ import com.peergrab.core.model.errand.ArbitrationFavor;
 import com.peergrab.core.model.errand.Errand;
 import com.peergrab.core.model.errand.ErrandStatus;
 import com.peergrab.core.repository.errand.ErrandRepository;
+import com.peergrab.core.repository.wallet.FundAuditRepository;
 import com.peergrab.core.repository.wallet.FundEventOutboxWriter;
 import com.peergrab.core.repository.wallet.WalletRepository;
 import com.peergrab.shared.BizException;
@@ -60,6 +61,7 @@ public class ArbitrateSettleStep {
     private final CreditRepository creditRepository;
     private final FundEventOutboxWriter fundEventOutbox;
     private final DisputeRepository disputeRepository;
+    private final FundAuditRepository auditRepository;
     private final double commissionRate;
 
     @Autowired
@@ -69,6 +71,7 @@ public class ArbitrateSettleStep {
                                CreditRepository creditRepository,
                                FundEventOutboxWriter fundEventOutbox,
                                DisputeRepository disputeRepository,
+                               FundAuditRepository auditRepository,
                                @Value("${peergrab.settle.commission-rate:0.05}") double commissionRate) {
         this.errandRepository = errandRepository;
         this.walletRepository = walletRepository;
@@ -76,11 +79,12 @@ public class ArbitrateSettleStep {
         this.creditRepository = creditRepository;
         this.fundEventOutbox = fundEventOutbox;
         this.disputeRepository = disputeRepository;
+        this.auditRepository = auditRepository;
         this.commissionRate = CommissionCalculator.requireValidRate(commissionRate);
     }
 
     /**
-     * @deprecated 兼容不装配争议模块的旧单测；生产请用七参构造。
+     * @deprecated 兼容不装配争议模块的旧单测；生产请用八参构造。
      */
     @Deprecated
     public ArbitrateSettleStep(ErrandRepository errandRepository,
@@ -90,7 +94,7 @@ public class ArbitrateSettleStep {
                                FundEventOutboxWriter fundEventOutbox,
                                double commissionRate) {
         this(errandRepository, walletRepository, idGenerator, creditRepository, fundEventOutbox,
-                null, commissionRate);
+                null, null, commissionRate);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -144,6 +148,11 @@ public class ArbitrateSettleStep {
         fundEventOutbox.append(new FundEventOutboxWriter.FundEvent(
                 bizNo, "ARBITRATED", errandId, errand.publisherId(), errand.grabberId(),
                 runnerAmount.cents(), commissionCents));
+        if (auditRepository != null) {
+            auditRepository.record(bizNo, "ARBITRATE", errandId, operatorId,
+                    String.format("{\"favor\":\"RUNNER\",\"amount\":%d}", escrow.amount().cents()),
+                    true, null);
+        }
         return true;
     }
 
@@ -231,6 +240,11 @@ public class ArbitrateSettleStep {
         fundEventOutbox.append(new FundEventOutboxWriter.FundEvent(
                 bizNo, "ARBITRATED_SPLIT", errandId, errand.publisherId(), errand.grabberId(),
                 split.runnerNetCents(), split.commissionCents()));
+        if (auditRepository != null) {
+            auditRepository.record(bizNo, "ARBITRATE_SPLIT", errandId, operatorId,
+                    String.format("{\"disputeId\":%d,\"favor\":\"SPLIT\",\"runnerGross\":%d}",
+                            dispute.id(), runnerGrossCents), true, null);
+        }
         return true;
     }
 

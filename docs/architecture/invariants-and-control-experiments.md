@@ -174,7 +174,7 @@ PeerGrab 的抢单同步链路是**四层**，不是五层：
 | 4 checked 异常 | `@Transactional` 不写 `rollbackFor` | 默认只对运行时异常回滚，数据残留 | 错误写法 `count=1`；声明 `rollbackFor=Exception.class` 后 `count=0` | 受检异常必须显式声明 |
 | 5 手动 new | `new ManualNewService(jdbc)` | 对象不被代理，注解无效 | `count=1` | 事务对象必须从容器拿 |
 | 6 MyISAM | 表引擎是 MyISAM | 引擎不支持事务，注解无能为力 | `count=1`；`information_schema` 确认引擎为 MyISAM | 先确认引擎，再谈事务 |
-| 连接池死锁 | 池=2、并发=4，主事务内嵌 `REQUIRES_NEW` | 内层借不到第二个连接，连接耗尽 | `exhausted > 0`；15 秒内收敛 | `池大小 >= (1 + 嵌套层数) × 预期并发`；审计 `REQUIRES_NEW` 要单独算连接预算 |
+| 连接池死锁 | 池=2、并发=4，主事务内嵌 `REQUIRES_NEW` | 内层借不到第二个连接，连接耗尽 | `exhausted > 0`；15 秒内收敛 | `池大小 >= (1 + 嵌套层数) × 预期并发`；历史审计等 `REQUIRES_NEW` 场景要单独算连接预算（V11 起资金审计已改为同事务） |
 
 ### 3.3 缓存窗口：`CacheDoubleDeleteControlIT` 与 `CacheStaleReaderWindowIT`
 

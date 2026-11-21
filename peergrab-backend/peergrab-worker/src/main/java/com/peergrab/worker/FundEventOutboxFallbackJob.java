@@ -3,6 +3,7 @@ package com.peergrab.worker;
 import com.peergrab.core.repository.wallet.JdbcFundEventOutboxRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -25,11 +26,14 @@ public class FundEventOutboxFallbackJob {
 
     private final JdbcFundEventOutboxRepository outbox;
     private final FundEventNotificationHandler notificationHandler;
+    private final int maxRetry;
 
     public FundEventOutboxFallbackJob(JdbcFundEventOutboxRepository outbox,
-                                      FundEventNotificationHandler notificationHandler) {
+                                      FundEventNotificationHandler notificationHandler,
+                                      @Value("${peergrab.fund-outbox.max-retry:50}") int maxRetry) {
         this.outbox = outbox;
         this.notificationHandler = notificationHandler;
+        this.maxRetry = Math.max(1, maxRetry);
     }
 
     @Scheduled(fixedDelayString = "${peergrab.fund-outbox.retry-interval-ms:2000}",
@@ -47,7 +51,7 @@ public class FundEventOutboxFallbackJob {
                 }
             } catch (RuntimeException e) {
                 try {
-                    outbox.markClaimedRetry(event.bizNo(), claim.claimToken());
+                    outbox.markClaimedRetry(event.bizNo(), claim.claimToken(), maxRetry, e.toString());
                 } catch (RuntimeException dbError) {
                     e.addSuppressed(dbError);
                 }

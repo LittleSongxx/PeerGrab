@@ -399,7 +399,13 @@ def grab_v2_replay_is_idempotent(browser, base):
     try:
         result = page.evaluate(
             """async () => {
-              const token = localStorage.getItem('peergrab_token');
+              const refreshed = await (await fetch('/api/auth/refresh', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}',
+              })).json();
+              const token = refreshed.data.accessToken;
               const requestId = '00000000-0000-4000-8000-000000000001';
               const url = '/api/errands/215731113107132416/grab-v2';
               const init = {

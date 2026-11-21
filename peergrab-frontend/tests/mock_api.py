@@ -567,6 +567,8 @@ class MockState:
         return True
 
     def _dispatch(self, method, path, query, headers, body):
+        if path == "/api/auth/ws-ticket" and method == "POST":
+            return ok({"ticket": "mock-ws-ticket", "expiresInSeconds": 30})
         if path == "/api/auth/login" and method == "POST":
             payload = body or {}
             user = payload.get("userId")
@@ -581,6 +583,10 @@ class MockState:
                        "userId": user, "role": self.role_of(user)})
         if path == "/api/auth/refresh" and method == "POST":
             refresh = (body or {}).get("refreshToken")
+            # 浏览器前端用 HttpOnly cookie 传 refresh；mock 没有 Cookie jar，
+            # 单会话 UI 测试可用当前唯一 refresh 记录代替。
+            if not refresh and self.refresh_tokens:
+                refresh = next(iter(self.refresh_tokens))
             user = self.refresh_tokens.pop(refresh, None)
             if not user:
                 return fail("UNAUTHORIZED", "refresh token 已失效")

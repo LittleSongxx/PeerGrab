@@ -2,6 +2,8 @@ package com.peergrab.web.realtime;
 
 import com.peergrab.core.service.identity.AuthSessionService;
 import com.peergrab.core.service.identity.UserQueryService;
+import com.peergrab.core.integration.auth.WsTicketService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
@@ -14,11 +16,10 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * WebSocket 握手鉴权：从 ?token=xxx 解析用户身份。
+ * WebSocket 握手鉴权：优先消费一次性 ticket，过渡期才允许 ?token= 旧协议。
  *
- * 为什么用 query 参数而不是 header：浏览器原生 WebSocket API
- * 不能设置自定义请求头，query 是标准做法。token 会出现在 URL 里，
- * 生产环境应上 WSS + 短时效一次性 ticket，教程里讲这个演进。
+ * <p>浏览器原生 WebSocket 不能设置自定义请求头；ticket 方案避免把长期 access
+ * token 放进 URL，也避免它进入代理/访问日志。ticket 消费后立即删除，不能重放。</p>
  */
 @Component
 @ConditionalOnProperty(name = "peergrab.ws.enabled", havingValue = "true", matchIfMissing = true)
@@ -26,36 +27,56 @@ public class WsAuthHandshakeInterceptor implements HandshakeInterceptor {
 
     private final AuthSessionService authTokens;
     private final UserQueryService directory;
+    private final WsTicketService tickets;
+    private final boolean allowQueryToken;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public WsAuthHandshakeInterceptor(AuthSessionService authTokens, UserQueryService directory) {
+    public WsAuthHandshakeInterceptor(AuthSessionService authTokens,
+                                      UserQueryService directory,
+                                      WsTicketService tickets,
+                                      @Value("${peergrab.auth.ws-ticket.allow-query-token:false}")
+                                      boolean allowQueryToken) {
         this.authTokens = authTokens;
         this.directory = directory;
+        this.tickets = tickets;
+        this.allowQueryToken = allowQueryToken;
     }
 
-    /** 单测便捷构造：不校验账号禁用状态。 */
+    /** 单测便捷构造：只用旧 token 参数，不消费 ticket。 */
     WsAuthHandshakeInterceptor(AuthSessionService authTokens) {
-        this.authTokens = authTokens;
-        this.directory = null;
+        this(authTokens, null, null, true);
     }
 
     @Override
     public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
                                    WebSocketHandler wsHandler, Map<String, Object> attributes) {
-        if (request instanceof ServletServerHttpRequest servletRequest) {
-            String token = servletRequest.getServletRequest().getParameter("token");
-            Optional<Long> userId = authTokens.resolve(token);
-            if (userId.isPresent()) {
-                if (directory != null && directory.findById(userId.get())
-                        .map(profile -> !profile.active()).orElse(false)) {
-                    return false; // 已禁用账号不允许建立长连接
-                }
-                attributes.put(WsHandler.ATTR_USER_ID, userId.get());
-                attributes.put(WsHandler.ATTR_TOKEN, token);
-                return true;
-            }
+        if (!(request instanceof ServletServerHttpRequest servletRequest)) return false;
+        String ticketValue = servletRequest.getServletRequest().getParameter("ticket");
+        Optional<WsTicketService.Ticket> ticket = tickets == null
+                ? Optional.empty() : tickets.consume(ticketValue);
+        String accessToken;
+        long userId;
+        if (ticket.isPresent()) {
+            accessToken = ticket.get().accessToken();
+            userId = ticket.get().userId();
+        } else if (allowQueryToken) {
+            accessToken = servletRequest.getServletRequest().getParameter("token");
+            Optional<Long> resolved = authTokens.resolve(accessToken);
+            if (resolved.isEmpty()) return false;
+            userId = resolved.get();
+        } else {
+            return false;
         }
-        return false; // 未认证：拒绝握手
+
+        Optional<Long> verified = authTokens.resolve(accessToken);
+        if (verified.isEmpty() || verified.get() != userId) return false;
+        if (directory != null && directory.findById(userId)
+                .map(profile -> !profile.active()).orElse(false)) {
+            return false;
+        }
+        attributes.put(WsHandler.ATTR_USER_ID, userId);
+        attributes.put(WsHandler.ATTR_TOKEN, accessToken);
+        return true;
     }
 
     @Override

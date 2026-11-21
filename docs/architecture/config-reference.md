@@ -57,8 +57,14 @@
 | `peergrab.auth.allow-header-identity` | `false` | 是否信任 `X-User-Id` 请求头身份；生产必须 false | API |
 | `peergrab.auth.jwt-secret` | 空 | JWT 签名密钥；jwt 模式要求至少 32 字节 | 两者 |
 | `peergrab.auth.internal-token` | 空 | 内部端点第二凭证（`X-Internal-Token`）；空=不启用，非空必须 ≥32 字节 | API |
-| `peergrab.auth.session-ttl-minutes` | `120` | access token / 会话有效期 | 两者 |
-| `peergrab.auth.refresh-ttl-minutes` | `10080` | refresh token 有效期（7 天） | 两者 |
+| `peergrab.auth.session-ttl-minutes` | `30` | access token / 会话有效期；access 只放前端内存 | 两者 |
+| `peergrab.auth.refresh-ttl-minutes` | `10080` | refresh token 有效期（7 天）；通过 HttpOnly Cookie 下发 | 两者 |
+| `peergrab.auth.refresh-cookie.name` | `peergrab_refresh` | refresh Cookie 名 | API |
+| `peergrab.auth.refresh-cookie.secure` | `true` | Cookie Secure；本地 HTTP 开发可显式设 false | API |
+| `peergrab.auth.refresh-cookie.same-site` | `Strict` | Cookie SameSite 策略 | API |
+| `peergrab.auth.refresh-cookie.path` | `/api/auth` | refresh Cookie 作用路径 | API |
+| `peergrab.auth.ws-ticket.ttl-seconds` | `30` | WebSocket 一次性 ticket 有效期 | API |
+| `peergrab.auth.ws-ticket.allow-query-token` | `false` | 过渡期是否允许旧 `?token=` 握手；生产必须 false | API |
 | `peergrab.auth.resolve-cache-ms` | `1000` | 每请求会话校验的本地正结果缓存；0 关闭；跨实例登出的最坏延迟 | 两者 |
 | `peergrab.auth.actor-cache-ms` | `1000` | 用户状态/角色查询缓存；替代固定 `arbitrator-id` 配置 | API |
 | `peergrab.auth.arbitrator-id` | 已移除 | 角色改由 `user_role` 表决定（9001=ARBITRATOR、9002=ADMIN）；仅测试配置保留兼容 | — |

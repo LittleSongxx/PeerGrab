@@ -20,6 +20,7 @@
 | V8 | 订单级账户归档 | 控制 wallet_account 行数 |
 | V9 | 后台操作审计 | admin_audit_log |
 | V10 | 旧卷 grab_request 补建 | V1 基线里的 P13 表在旧卷 baseline 时未执行；`CREATE TABLE IF NOT EXISTS` 修复 Worker 恢复扫描与 `/grab-v2` |
+| V11 | 审计幂等 + 资金 Outbox 死信字段 | `fund_audit_log` 增加 `(biz_no, action)` 唯一键并清理历史重复；`fund_event_outbox` 增加 `last_error`、`dead_at` 与 DEAD 查询索引 |
 
 ## 3. 启动行为
 
@@ -78,6 +79,8 @@ mysql -h 127.0.0.1 -P 13307 -uroot -p peer_grab \
 `docker/migrate-*.sql` 是 Flyway 引入前的历史脚本，已由 V1 基线 + V2+ 迁移取代；旧卷升级请走 Flyway，不要重复执行这些脚本。保留文件仅供审计/历史对照，后续可删除。
 
 **V10 事故记录**：旧卷 baseline 到 V1 时不会执行 V1；`grab_request` 被加在 V1 中，旧库因此缺表，Worker 恢复扫描与 `/grab-v2` 报错。V10 用 `CREATE TABLE IF NOT EXISTS` 补建，生产已验证 Flyway latest=10、Worker 无报错、`/grab-v2` 返回 200。后续禁止把新表只加进 V1。
+
+**V11 说明**：审计日志改为资金事务内写入（`MANDATORY`），所以给 `fund_audit_log` 补 `(biz_no, action)` 唯一键；迁移先按该键去重，避免旧数据阻塞唯一索引。资金事件 outbox 增加 DEAD 字段后，Worker 重试耗尽不再无限 PENDING，DEAD 需通过内部运维端点人工 replay。
 
 ## 8. 证据
 

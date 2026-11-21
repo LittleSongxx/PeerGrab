@@ -4,6 +4,8 @@ import com.peergrab.core.service.query.BloomRebuildService;
 import com.peergrab.core.service.query.CacheConsistencyCheckService;
 import com.peergrab.core.service.query.ErrandCachePrewarmService;
 import com.peergrab.core.service.query.ErrandDetailService;
+import com.peergrab.core.service.admin.AdminAuditService;
+import com.peergrab.core.service.ops.OutboxAdminService;
 import com.peergrab.shared.Result;
 import com.peergrab.web.auth.CurrentUser;
 import com.peergrab.shared.BizException;
@@ -27,15 +29,21 @@ public class InternalController {
     private final CacheConsistencyCheckService checkService;
     private final BloomRebuildService bloomRebuildService;
     private final ErrandCachePrewarmService prewarmService;
+    private final OutboxAdminService fundOutbox;
+    private final AdminAuditService adminAudit;
 
     public InternalController(ErrandDetailService detailService,
                               CacheConsistencyCheckService checkService,
                               BloomRebuildService bloomRebuildService,
-                              ErrandCachePrewarmService prewarmService) {
+                              ErrandCachePrewarmService prewarmService,
+                              OutboxAdminService fundOutbox,
+                              AdminAuditService adminAudit) {
         this.detailService = detailService;
         this.checkService = checkService;
         this.bloomRebuildService = bloomRebuildService;
         this.prewarmService = prewarmService;
+        this.fundOutbox = fundOutbox;
+        this.adminAudit = adminAudit;
     }
 
     private void requireArbitrator() {
@@ -91,4 +99,30 @@ public class InternalController {
         requireArbitrator();
         return Result.ok(Map.of("registered", bloomRebuildService.rebuild()));
     }
+
+    /** 资金事件死信列表：只暴露业务键、类型、重试次数和最后错误，不暴露任意 SQL。 */
+    @GetMapping("/outbox/dead")
+    public Result<Map<String, Object>> deadOutbox(
+            @RequestParam(value = "limit", defaultValue = "50") int limit) {
+        requireArbitrator();
+        int bounded = Math.min(Math.max(limit, 1), 100);
+        return Result.ok(Map.of(
+                "count", fundOutbox.countDead(),
+                "items", fundOutbox.dead(bounded)));
+    }
+
+    /** 人工重放死信：DEAD -> PENDING；重复调用对非 DEAD 记录无副作用。 */
+    @PostMapping("/outbox/replay")
+    public Result<Map<String, Object>> replayOutbox(@RequestBody ReplayRequest request) {
+        requireArbitrator();
+        if (request == null || request.bizNo() == null || request.bizNo().isBlank()) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "bizNo 必填");
+        }
+        boolean replayed = fundOutbox.replay(request.bizNo());
+        adminAudit.record(CurrentUser.get(), "OUTBOX_REPLAY", "FUND_EVENT", 0L,
+                Map.of("bizNo", request.bizNo(), "replayed", replayed));
+        return Result.ok(Map.of("bizNo", request.bizNo(), "replayed", replayed));
+    }
+
+    public record ReplayRequest(String bizNo) {}
 }

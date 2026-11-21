@@ -6,7 +6,7 @@
 >
 > 口径：本文只写仓库里能核对到的代码、配置、提交与报告。**不新造性能数字**；引用到的数字都注明来源文件。2026-11-04 清理后，旧轮次数字只作演进背景，当前基线统一以[最终评测](../../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md)为准；历史报告与旧工具手册已删除。
 >
-> 基线：P1–P13 的已提交代码基线为 `5c1ecec`（2026-10-28）。**P14“企业化增强”已在分支 `feature/enterprise-hardening` 完成，并部署到 ECS 验证：Flyway V1→V10（含旧卷 grab_request 补建）、465 项测试/42 IT 全绿；2026-11-06 完成 VPC 跨机 S2/S4/S5/S6 复测**，本文把它单列为一期，不与改造前能力混写。仓库公开历史从 2026-09-26 的 `4e7729d` 开始；更早的 P1–P7 只能从源码注释、模块结构和文档修复轮次归纳，**不是官方路线图，也不能按本仓库提交时间排序**。
+> 基线：P1–P13 的已提交代码基线为 `5c1ecec`（2026-10-28）。**P14“企业化增强”已在分支 `feature/enterprise-hardening` 完成，并部署到 ECS 验证：Flyway V1→V10（含旧卷 grab_request 补建）、465 项测试/42 IT 全绿；2026-11-06 完成 VPC 跨机 S2/S4/S5/S6 复测；当前 `codex/traditional-layering` 分支为 504 项/47 IT、V1–V11**，本文把它单列为一期，不与改造前能力混写。仓库公开历史从 2026-09-26 的 `4e7729d` 开始；更早的 P1–P7 只能从源码注释、模块结构和文档修复轮次归纳，**不是官方路线图，也不能按本仓库提交时间排序**。
 
 ## 1. 文档定位：四份文档各回答什么
 
@@ -26,7 +26,7 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 
 运行形态是**模块化单体 + 双进程**：
 
-- 10 个 Maven 子模块（`peergrab-backend/pom.xml`；`txmsg-lab` 已提交）：`shared`、`domain`、`application`、`infrastructure`、`presentation`、`bootstrap`、`worker` 进入运行包；`bench` 是压测客户端，`sharding-lab` 是离线分片实验，`txmsg-lab` 是事务消息协议仿真，三者都不进入 API/Worker。
+- 7 个 Maven 模块（当前 `peergrab-backend/pom.xml`；历史 P1 阶段为 10 个，模块已合并）：`shared`、`domain`、`application`、`infrastructure`、`presentation`、`bootstrap`、`worker` 进入运行包；`bench` 是压测客户端，`sharding-lab` 是离线分片实验，`txmsg-lab` 是事务消息协议仿真，三者都不进入 API/Worker。
 - API（`peergrab-bootstrap`，8080）与 Worker（`peergrab-worker`，8082）复用 `application`/`domain`，只装配不同的适配器与调度器。
 - 单 MySQL 库承载任务、托管、账户、复式流水、本地消息、资金 outbox、通知与 JWT 会话；Redis 与 RocketMQ 都是可重建或可补偿的派生状态。
 
@@ -108,14 +108,14 @@ PeerGrab 是校园跑腿悬赏交易平台：发布即托管、多人抢一个�
 - 资金三道幂等闸门：任务状态 CAS、托管单状态 CAS、账本业务号唯一（`uk_biz_direction`）。
 - 本地消息表 + RocketMQ 延迟消息主通道 + DB 扫描兜底；资金事件 outbox 与账务同事务。
 - 三层对账：L1 借贷平衡、L2 系统户/用户户快照、L3 托管闭环；差异落 `recon_diff`。
-- 审计日志 `REQUIRES_NEW`；批量自动结算把一页到期任务合并过账。
+- 审计日志历史上用 `REQUIRES_NEW`；V11 起改为资金事务内 `MANDATORY` 写入 + 唯一键幂等。批量自动结算把一页到期任务合并过账。
 
 **关键取舍**
 
 - **同库事务优先于“先进架构”**：资金正确性靠本地事务、唯一键与对账，不靠分布式事务框架。
 - **延迟消息与 outbox 分工**：需要延迟的用本地消息表 + 定时消息；不需要延迟的资金事件用 outbox 普通 Topic。
 - **批量结算换吞吐，但放大锁持有**：单页批量减少事务数，却让共享 ESCROW/COMMISSION 行锁持有更久；这是 P3 当期的明确边界。**历史口径**：本条描述共享系统户模型，2026-10 的 P11 改为每单账户后“共享行锁”不再是当前态，历史事实保留不改写。
-- **提交后副作用逐项隔离**：缓存、榜单、审计、推送失败只计数告警，不回滚已提交资金。
+- **提交后副作用逐项隔离**：缓存、榜单、推送失败只计数告警，不回滚已提交资金；资金审计已在同一事务内，失败会回滚。
 
 **验证与数字**
 
