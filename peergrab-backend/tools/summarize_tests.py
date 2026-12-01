@@ -2,9 +2,10 @@
 # -*- coding: utf-8 -*-
 """汇总 PeerGrab 后端的 Maven Surefire 测试报告，供 CI step summary 直接使用。
 
-扫描 ``<root>/**/target/surefire-reports/TEST-*.xml``，按模块汇总
+按根 POM 声明的当前 Maven 模块扫描 Surefire 报告，忽略已移除模块的残留文件；
+root 没有 POM 时仍支持递归扫描归档报告。按模块汇总
 tests / failures / errors / skipped，并统计文件名含 ``IT`` 的集成测试报告数。
-输出 Markdown 表格；``--strict`` 在 failures/errors 非零时退出 1；
+输出 Markdown 表格；``--strict`` 在失败、无测试或报告损坏时退出 1；
 ``--require-it`` 要求至少一份 IT 报告且 IT 的 skipped 为 0，否则退出 1。
 
 用法::
@@ -76,12 +77,36 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def report_paths(root: Path) -> list[Path]:
-    return sorted(root.glob(REPORT_GLOB))
+    if not (root / "pom.xml").is_file():
+        return sorted(root.glob(REPORT_GLOB))
+
+    reports: set[Path] = set()
+    visited: set[Path] = set()
+
+    def visit(project: Path) -> None:
+        project = project.resolve()
+        if project in visited:
+            return
+        visited.add(project)
+        pom = ET.parse(project / "pom.xml").getroot()
+        namespace = pom.tag.partition("}")[0] + "}" if pom.tag.startswith("{") else ""
+        packaging = pom.findtext(namespace + "packaging", default="jar").strip()
+        if packaging != "pom":
+            reports.update((project / "target/surefire-reports").glob("TEST-*.xml"))
+        for module in pom.findall(f"{namespace}modules/{namespace}module"):
+            if module.text and module.text.strip():
+                visit(project / module.text.strip())
+
+    visit(root)
+    return sorted(reports)
 
 
 def module_name(report: Path, root: Path) -> str:
     """从 .../<module>/target/surefire-reports/... 中取出模块名。"""
-    parts = report.relative_to(root).parts
+    try:
+        parts = report.relative_to(root).parts
+    except ValueError:
+        return report.parent.parent.parent.name
     if "target" in parts:
         index = parts.index("target")
         if index > 0:
@@ -91,18 +116,24 @@ def module_name(report: Path, root: Path) -> str:
 
 def read_counts(report: Path) -> tuple[int, int, int, int]:
     root = ET.parse(report).getroot()
+    if root.tag != "testsuite" or root.get("tests") is None:
+        raise ValueError("报告必须包含 testsuite 根节点及 tests 计数")
 
     def attr(name: str) -> int:
         raw = root.get(name, "0")
         try:
-            return int(raw)
-        except ValueError:
-            return 0
+            value = int(raw)
+        except ValueError as exc:
+            raise ValueError(f"无效的 {name} 计数: {raw!r}") from exc
+        if value < 0:
+            raise ValueError(f"{name} 计数不能为负: {value}")
+        return value
 
     return attr("tests"), attr("failures"), attr("errors"), attr("skipped")
 
 
 def collect(root: Path) -> tuple[dict[str, Stats], Stats, list[Path]]:
+    root = root.resolve()
     by_module: dict[str, Stats] = {}
     total = Stats()
     parse_failures: list[Path] = []
@@ -110,7 +141,7 @@ def collect(root: Path) -> tuple[dict[str, Stats], Stats, list[Path]]:
         is_it = "IT" in report.name
         try:
             tests, failures, errors, skipped = read_counts(report)
-        except ET.ParseError as exc:
+        except (ET.ParseError, ValueError, OSError) as exc:
             print(f"WARNING: 跳过无法解析的报告 {report}: {exc}", file=sys.stderr)
             parse_failures.append(report)
             continue
@@ -158,10 +189,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: root 不是目录: {root}", file=sys.stderr)
         return 2
 
-    by_module, total, parse_failures = collect(root)
+    try:
+        by_module, total, parse_failures = collect(root)
+    except (ET.ParseError, OSError) as exc:
+        print(f"ERROR: 无法读取 Maven 模块清单: {exc}", file=sys.stderr)
+        return 2
     print(render(root, by_module, total))
 
     failed = False
+    if args.strict and (parse_failures or total.tests == 0):
+        print("\n**FAILED**: --strict 要求报告完整可解析，且至少执行一项测试。")
+        failed = True
     if args.strict and (total.failures or total.errors):
         print(
             f"\n**FAILED**: {total.failures} failure(s), {total.errors} error(s) "

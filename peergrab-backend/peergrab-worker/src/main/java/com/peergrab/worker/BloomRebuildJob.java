@@ -1,7 +1,7 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.query.BloomRebuildUseCase;
-import com.peergrab.domain.errand.ports.ErrandCachePort;
+import com.peergrab.core.service.query.BloomRebuildService;
+import com.peergrab.core.integration.cache.ErrandCache;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.slf4j.Logger;
@@ -30,21 +30,22 @@ import java.util.concurrent.TimeUnit;
  * 使用主键游标分批读取；就绪标记仅在全部登记成功后恢复。
  */
 @Component
+@WorkerRole("maintenance")
 public class BloomRebuildJob {
 
     private static final Logger log = LoggerFactory.getLogger(BloomRebuildJob.class);
     private static final String REBUILD_LOCK = "bloom:rebuild:lock";
 
-    private final BloomRebuildUseCase rebuildUseCase;
-    private final ErrandCachePort cache;
+    private final BloomRebuildService rebuildService;
+    private final ErrandCache cache;
     private final RedissonClient redisson;
     private final boolean bloomEnabled;
 
-    public BloomRebuildJob(BloomRebuildUseCase rebuildUseCase,
-                           ErrandCachePort cache,
+    public BloomRebuildJob(BloomRebuildService rebuildService,
+                           ErrandCache cache,
                            @Lazy RedissonClient redisson,
                            @Value("${peergrab.cache.bloom-enabled:true}") boolean bloomEnabled) {
-        this.rebuildUseCase = rebuildUseCase;
+        this.rebuildService = rebuildService;
         this.cache = cache;
         this.redisson = redisson;
         this.bloomEnabled = bloomEnabled;
@@ -81,7 +82,7 @@ public class BloomRebuildJob {
             // Redisson watchdog 自动续约，长扫描不会因固定租约到期而并发重建。
             acquired = lock.tryLock(0, TimeUnit.SECONDS);
             if (!acquired) return;
-            int count = rebuildUseCase.rebuild();
+            int count = rebuildService.rebuild();
             log.info("布隆索引重建完成 reason={} count={}", reason, count);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

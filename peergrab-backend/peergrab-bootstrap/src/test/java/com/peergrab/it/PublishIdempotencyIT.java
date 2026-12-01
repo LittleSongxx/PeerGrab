@@ -1,10 +1,11 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
+import org.junit.jupiter.api.Assumptions;
+
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.model.errand.ErrandType;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class PublishIdempotencyIT {
 
-    @Autowired PublishErrandUseCase publish;
+    @Autowired PublishErrandService publish;
     @Autowired JdbcTemplate jdbc;
 
     @Test
@@ -41,7 +42,7 @@ class PublishIdempotencyIT {
         createAccount(publisher);
         createAccount(anotherPublisher);
         String key = "publish-idem-" + UUID.randomUUID();
-        PublishErrandUseCase.Command command = new PublishErrandUseCase.Command(
+        PublishErrandService.Command command = new PublishErrandService.Command(
                 1, publisher, ErrandType.DELIVERY, "publish idempotency", 100, 1, key);
 
         CountDownLatch start = new CountDownLatch(1);
@@ -73,12 +74,12 @@ class PublishIdempotencyIT {
         assertEquals(9_900L, balance(publisher), "reward is deducted once");
 
         BizException conflict = assertThrows(BizException.class, () -> publish.publish(
-                new PublishErrandUseCase.Command(1, publisher, ErrandType.DELIVERY,
+                new PublishErrandService.Command(1, publisher, ErrandType.DELIVERY,
                         "different title", 100, 1, key)));
         assertEquals(ErrorCode.DUPLICATE_REQUEST, conflict.code());
         assertEquals(9_900L, balance(publisher));
 
-        long independent = publish.publish(new PublishErrandUseCase.Command(
+        long independent = publish.publish(new PublishErrandService.Command(
                 1, anotherPublisher, ErrandType.DELIVERY,
                 "publish idempotency", 100, 1, key)).errandId();
         assertNotEquals(errandId, independent, "the key is scoped to the authenticated publisher");

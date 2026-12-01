@@ -37,7 +37,7 @@
 
 分片后 `WHERE errand_id = ?` 不含分片键，ShardingSphere 只能广播所有分片。所以这些表补 `campus_id` 后，查询必须写成 `WHERE campus_id = ? AND errand_id = ?`。
 
-`peergrab-sharding-lab` 把这条纪律写成了测试：`PeerGrabShardingPolicyTest.productionSqlDoesNotQueryTaskBindingTablesByErrandIdOnly` 扫描 `peergrab-infrastructure/src/main/java` 的全部 Java 源码，断言不存在 `FROM grab_record WHERE errand_id = ?`、`FROM escrow_order WHERE errand_id = ?`、`UPDATE escrow_order SET status = ? WHERE errand_id = ?`、`FROM errand_status_log WHERE errand_id = ?` 这四种写法。它守的不是"当前实现"，而是"以后别写回去"。
+`peergrab-sharding-lab` 把这条纪律写成了测试：`PeerGrabShardingPolicyTest.productionSqlDoesNotQueryTaskBindingTablesByErrandIdOnly` 扫描 `peergrab-core/src/main/java` 的全部 Java 源码，断言不存在 `FROM grab_record WHERE errand_id = ?`、`FROM escrow_order WHERE errand_id = ?`、`UPDATE escrow_order SET status = ? WHERE errand_id = ?`、`FROM errand_status_log WHERE errand_id = ?` 这四种写法。它守的不是"当前实现"，而是"以后别写回去"。
 
 ### 2.2 Binding table join
 
@@ -75,7 +75,9 @@ flowchart LR
 
 ## 3. 补与不补 campus_id 的清单
 
-22 张表按分片归属分三类：
+> 口径：本节的“22 张表”是 Flyway V1 基线之前的旧清单（V1 基线为 23 张，V2–V10 又新增 17 张身份/争议/评价/计价/支付/候选/归档表；V10 补建旧卷 grab_request）。**V2+ 新表的分片归属尚未重新评估**，运行链路仍未接线；当前表清单以 [design-benchmark](design-benchmark.md) §8.3 为准。
+
+旧清单中 22 张表按分片归属分三类：
 
 | 表 | 分组 | 分片键 / 处理 | 理由 |
 | --- | --- | --- | --- |

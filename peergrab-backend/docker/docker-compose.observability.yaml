@@ -1,17 +1,42 @@
-# PeerGrab 最小可观测性栈（Prometheus + Grafana）—— 叠加文件，不能单独使用。
+# PeerGrab 最小可观测性栈（Prometheus + Grafana + Zipkin）—— 叠加文件，不能单独使用。
 #
-# 本文件只新增 prometheus / grafana 两个服务，且都带 profiles: [observability]；
-# app / worker 的定义完全不动：它们本来就在同一个 compose 默认网络里，
-# 因此 Prometheus 可以直接抓 app:8080 与 worker:8082 的 /actuator/prometheus。
-# 不加 --profile observability 时，这两个服务不会被创建，基础栈行为保持不变。
+# 本文件新增 prometheus / grafana / zipkin 三个服务，且都带 profiles: [observability]；
+# app / worker 的镜像与端口定义不动，只叠加追踪相关环境变量：
+#   PEERGRAB_TRACING_ENABLED=true        # 覆盖 application.yaml 里默认 false 的开关
+#   PEERGRAB_ZIPKIN_ENDPOINT=http://zipkin:9411/api/v2/spans
+# 三个服务都在同一个 compose 默认网络里，因此 Prometheus 可直接抓 app:8080 与
+# worker:8082 的 /actuator/prometheus，app/worker 也能把 span 上报到 zipkin:9411。
+# 不加 --profile observability 时，这三个服务不会被创建，基础栈行为保持不变。
 #
 # 启动（三个文件必须一起给，否则 app/worker 不存在，抓取目标会一直是 down）：
 #   docker compose -p peergrab-local --env-file .env \
 #     -f docker-compose.yaml -f docker-compose.full.yaml -f docker-compose.observability.yaml \
 #     --profile observability up -d
-# 使用说明与指标/告警覆盖范围见 observability/README.md。
+# 使用说明、指标/告警覆盖范围与追踪说明见 observability/README.md。
 
 services:
+  # 链路追踪 UI + 接收端。本地演示用内存存储（重启即清空），生产需换成
+  # 持久化后端（ES/Cassandra）并配置采样与保留策略；端口只绑回环地址。
+  zipkin:
+    image: openzipkin/zipkin:3
+    profiles: [observability]
+    environment:
+      STORAGE_TYPE: mem
+    ports:
+      - "127.0.0.1:${PEERGRAB_ZIPKIN_PORT:-9411}:9411"
+    restart: unless-stopped
+
+  # 只追加环境变量，不覆盖 full.yaml 中的镜像/端口/健康检查/依赖。
+  app:
+    environment:
+      PEERGRAB_TRACING_ENABLED: "true"
+      PEERGRAB_ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+
+  worker:
+    environment:
+      PEERGRAB_TRACING_ENABLED: "true"
+      PEERGRAB_ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+
   prometheus:
     image: prom/prometheus:v3.13.2
     profiles: [observability]

@@ -1,7 +1,7 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.model.errand.ErrandType;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -33,7 +33,7 @@ class OversellControlExperimentIT {
 
     private static final int CONCURRENCY = 500;
 
-    @Autowired PublishErrandUseCase publishUseCase;
+    @Autowired PublishErrandService publishService;
     @Autowired StringRedisTemplate redis;
     @Autowired JdbcTemplate jdbc;
 
@@ -59,7 +59,7 @@ class OversellControlExperimentIT {
     }
 
     private long publishErrand(String title) {
-        long id = publishUseCase.publish(new PublishErrandUseCase.Command(
+        long id = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, title, 500L, 1)).errandId();
         run.track(id);
         return id;

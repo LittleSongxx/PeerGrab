@@ -1,9 +1,9 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.domain.wallet.model.AccountType;
-import com.peergrab.domain.wallet.ports.WalletRepository;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.model.wallet.AccountType;
+import com.peergrab.core.repository.wallet.WalletRepository;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import org.junit.jupiter.api.*;
@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class PublishEscrowIT {
 
-    @Autowired PublishErrandUseCase publishUseCase;
+    @Autowired PublishErrandService publishService;
     @Autowired WalletRepository walletRepository;
     @Autowired JdbcTemplate jdbc;
 
@@ -51,7 +51,7 @@ class PublishEscrowIT {
     void publish_freezes_reward_with_balanced_ledger() {
         long before = walletRepository.findByOwner(1001L, AccountType.USER).orElseThrow().available().cents();
 
-        var result = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var result = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, "bench_托管测试", 1500L, 1));
         run.track(result.errandId());
 
@@ -69,6 +69,10 @@ class PublishEscrowIT {
         String escrowStatus = jdbc.queryForObject(
                 "SELECT status FROM escrow_order WHERE errand_id = ?", String.class, result.errandId());
         assertEquals("HELD", escrowStatus);
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM errand_status_log WHERE errand_id = ? AND from_status = 'DRAFT' AND to_status = 'PUBLISHED'",
+                Integer.class, result.errandId()), "状态日志必须与发布事务一起持久化");
+
 
         // 复式记账：这笔业务的借贷金额必须相等
         Long debit = jdbc.queryForObject("""
@@ -89,7 +93,7 @@ class PublishEscrowIT {
         Integer errandsBefore = jdbc.queryForObject("SELECT COUNT(*) FROM errand", Integer.class);
 
         BizException ex = assertThrows(BizException.class, () ->
-                publishUseCase.publish(new PublishErrandUseCase.Command(
+                publishService.publish(new PublishErrandService.Command(
                         1L, 1001L, ErrandType.BUY, "bench_超额悬赏", 999999999L, 1)));
         assertEquals(ErrorCode.INSUFFICIENT_BALANCE, ex.code());
 

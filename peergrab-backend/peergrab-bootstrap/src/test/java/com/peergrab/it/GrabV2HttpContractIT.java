@@ -1,8 +1,8 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.domain.errand.model.ErrandStatus;
-import com.peergrab.domain.errand.model.ErrandType;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.model.errand.ErrandStatus;
+import com.peergrab.core.model.errand.ErrandType;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -35,7 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class GrabV2HttpContractIT {
 
     @Autowired MockMvc mvc;
-    @Autowired PublishErrandUseCase publishUseCase;
+    @Autowired PublishErrandService publishService;
     @Autowired JdbcTemplate jdbc;
     @Autowired StringRedisTemplate redis;
 
@@ -148,7 +148,7 @@ class GrabV2HttpContractIT {
     }
 
     private long publish() {
-        var result = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var result = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, "http-contract-" + UUID.randomUUID(), 800L, 1));
         assertEquals(ErrandStatus.PUBLISHED, result.status());
         return result.errandId();

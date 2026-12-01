@@ -2,8 +2,8 @@
 
 > 状态：已实施（P12）。本文说明为什么在既有“四层防护 + DB CAS”之外再引入一层**数据库请求事实**，
 > 以及它如何与 Redis 预占、数据库终裁、Worker 恢复协同工作。
-> 对应代码：`peergrab-application/.../GrabRequestUseCase.java`、
-> `peergrab-infrastructure/.../JdbcGrabRequestRepository.java`、
+> 对应代码：`peergrab-core/.../GrabRequestService.java`、
+> `peergrab-core/.../JdbcGrabRequestRepository.java`、
 > `peergrab-worker/.../GrabRequestRecoveryJob.java`。
 
 ## 1. 问题：同步抢单的幂等只覆盖“成功后的重放”
@@ -53,7 +53,7 @@ PROCESSING ──(抢中/确定失败)──> SUCCEEDED / REJECTED
 
 与 v1 的关系：
 - v1 `POST /grab` 保留，供灰度与回滚；v2 使用独立路径，不改变旧契约；
-- v2 内部复用 `GrabErrandUseCase`，四层防护、DB CAS、候选队列、超时消息等语义完全一致；
+- v2 内部复用 `GrabErrandService`，四层防护、DB CAS、候选队列、超时消息等语义完全一致；
 - 禁止 v1/v2 写进程长期混跑：切换完成后应下线 v1 端点或加配置开关。
 
 ## 4. 执行流程
@@ -71,7 +71,7 @@ PROCESSING ──(抢中/确定失败)──> SUCCEEDED / REJECTED
 6. 登记 grab_request(PROCESSING, token, lease)
    - 唯一键冲突 → 说明并发同 ID，重读后重放
 7. expectedRound / 任务状态前置校验，不满足则终结为 REJECTED
-8. 调 GrabErrandUseCase.grab（Redis 预占 + DB CAS + 候选队列 + 超时消息）
+8. 调 GrabErrandService.grab（Redis 预占 + DB CAS + 候选队列 + 超时消息）
 9. 把结果写回请求行（条件 UPDATE token+PROCESSING+租约）
    - 成功 → SUCCEEDED / 200
    - 业务失败 → REJECTED / 对应 HTTP 状态码
@@ -108,8 +108,8 @@ PROCESSING ──(抢中/确定失败)──> SUCCEEDED / REJECTED
 
 ## 7. 迁移与回滚
 
-- 新库：`docker/init.sql` 已包含 `grab_request`；
-- 旧库：停写 → 备份 → 执行 `docker/migrate-grab-request-v2.sql`（幂等建表）→ 启动新版本；
+- 新库：`docker/init.sql` 已包含 `grab_request`（V1 基线）；旧卷必须由 **V10** 补建，否则 `/grab-v2` 与恢复 Worker 会报缺表。
+- 旧库：停写 → 备份 → 部署含 **V10** 的镜像（`CREATE TABLE IF NOT EXISTS grab_request`）→ 启动新版本；
 - 灰度：前端可先切 v2，v1 端点保留；观察 `grab_request` 中 PROCESSING 残留与 202 比例；
 - 回滚：前端切回 v1 + 停用 v2 端点；`grab_request` 表保留（不影响旧链路），不做反向迁移；
 - **禁止 v1/v2 写进程混跑**：两套协议对“同一 requestId”的持久化位置不同，混跑会导致重放口径不一致。
@@ -131,7 +131,7 @@ PROCESSING ──(抢中/确定失败)──> SUCCEEDED / REJECTED
 
 ## 9. 验证
 
-- 单元测试：`GrabRequestUseCaseTest`（登记/重放/冲突/过期轮次/202 查询）、
+- 单元测试：`GrabRequestServiceTest`（登记/重放/冲突/过期轮次/202 查询）、
   `GrabRequestStepTest`（提交恢复/未提交过期/幂等）；
 - 集成测试：`GrabRequestV2IT`（同 ID 单事实、换轮次冲突、失败重放、恢复收敛）；
 - 压测：沿用 S1/S2/S4 计划，v2 主要新增“同 requestId 重放零额外业务写入”的断言；

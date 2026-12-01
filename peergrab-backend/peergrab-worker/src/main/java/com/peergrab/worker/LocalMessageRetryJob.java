@@ -1,7 +1,7 @@
 package com.peergrab.worker;
 
-import com.peergrab.domain.errand.ports.DelayMessagePort;
-import com.peergrab.domain.errand.ports.LocalMessageRepository;
+import com.peergrab.core.integration.messaging.DelayMessageSender;
+import com.peergrab.core.repository.errand.LocalMessageRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +21,7 @@ import java.util.function.LongSupplier;
  * 消息状态是数据库里可查询的事实，不是靠祈祷。
  */
 @Component
+@WorkerRole("delivery")
 public class LocalMessageRetryJob {
 
     private static final Logger log = LoggerFactory.getLogger(LocalMessageRetryJob.class);
@@ -29,33 +30,33 @@ public class LocalMessageRetryJob {
     private static final int MAX_RETRY = 1000;
 
     private final LocalMessageRepository localMessageRepository;
-    private final DelayMessagePort delayMessagePort;
+    private final DelayMessageSender delayMessageSender;
     private final long maxRunNanos;
     private final LongSupplier nanoTime;
 
     public LocalMessageRetryJob(LocalMessageRepository localMessageRepository,
-                                DelayMessagePort delayMessagePort) {
-        this(localMessageRepository, delayMessagePort, 10_000L);
+                                DelayMessageSender delayMessageSender) {
+        this(localMessageRepository, delayMessageSender, 10_000L);
     }
 
     @Autowired
     public LocalMessageRetryJob(LocalMessageRepository localMessageRepository,
-                                DelayMessagePort delayMessagePort,
+                                DelayMessageSender delayMessageSender,
                                 @Value("${peergrab.message.retry-max-run-ms:10000}") long maxRunMs) {
-        this(localMessageRepository, delayMessagePort, maxRunMs, System::nanoTime);
+        this(localMessageRepository, delayMessageSender, maxRunMs, System::nanoTime);
     }
 
     LocalMessageRetryJob(LocalMessageRepository localMessageRepository,
-                         DelayMessagePort delayMessagePort, long maxRunMs, LongSupplier nanoTime) {
+                         DelayMessageSender delayMessageSender, long maxRunMs, LongSupplier nanoTime) {
         this.localMessageRepository = localMessageRepository;
-        this.delayMessagePort = delayMessagePort;
+        this.delayMessageSender = delayMessageSender;
         this.maxRunNanos = Math.max(1, maxRunMs) * 1_000_000L;
         this.nanoTime = nanoTime;
     }
 
     @Scheduled(fixedDelayString = "${peergrab.message.retry-interval-ms:10000}", scheduler = "mqSendScheduler")
     public void retry() {
-        if (!delayMessagePort.available()) {
+        if (!delayMessageSender.available()) {
             return;
         }
         List<LocalMessageRepository.ClaimedMessage> pending = localMessageRepository.claimPending(BATCH_LIMIT);
@@ -77,7 +78,7 @@ public class LocalMessageRetryJob {
                 processed++;
                 var msg = claim.message();
                 try {
-                    delayMessagePort.send(msg.topic(), msg.msgKey(), msg.payload(), msg.deliverAt());
+                    delayMessageSender.send(msg.topic(), msg.msgKey(), msg.payload(), msg.deliverAt());
                     if (!localMessageRepository.markClaimedSent(msg.msgKey(), claim.claimToken())) {
                         log.warn("发送成功但领取已失效，消息可能重复投递 msgKey={}", msg.msgKey());
                     }

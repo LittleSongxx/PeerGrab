@@ -16,6 +16,26 @@ services:
         condition: service_started
     restart: "no"
 
+  migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.backend
+      target: app
+    command: ["--peergrab.migration.only=true", "--spring.flyway.enabled=true"]
+    environment:
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx192m
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/peer_grab?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${PEERGRAB_MYSQL_PASSWORD:-peergrab123456}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 2
+      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: 0
+    mem_limit: 384m
+    cpus: 0.5
+    restart: "no"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
   app:
     build:
       context: ..
@@ -24,6 +44,7 @@ services:
     ports:
       - "127.0.0.1:${PEERGRAB_API_PORT:-28080}:8080"
     environment:
+      SPRING_FLYWAY_ENABLED: "false"
       JAVA_TOOL_OPTIONS: -Xms128m -Xmx768m
       TZ: Asia/Shanghai
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/peer_grab?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true
@@ -43,9 +64,15 @@ services:
       PEERGRAB_AUTH_DEMO_PASSWORD_2001: ${PEERGRAB_AUTH_DEMO_PASSWORD_2001:?Set PEERGRAB_AUTH_DEMO_PASSWORD_2001 in docker/.env}
       PEERGRAB_AUTH_DEMO_PASSWORD_2002: ${PEERGRAB_AUTH_DEMO_PASSWORD_2002:?Set PEERGRAB_AUTH_DEMO_PASSWORD_2002 in docker/.env}
       PEERGRAB_AUTH_DEMO_PASSWORD_9001: ${PEERGRAB_AUTH_DEMO_PASSWORD_9001:?Set PEERGRAB_AUTH_DEMO_PASSWORD_9001 in docker/.env}
+      PEERGRAB_AUTH_DEMO_PASSWORD_9002: ${PEERGRAB_AUTH_DEMO_PASSWORD_9002:?Set PEERGRAB_AUTH_DEMO_PASSWORD_9002 in docker/.env}
+      PEERGRAB_FILE_STORAGE_DIR: /data/files
       # 可选：设置后 /api/internal/** 额外要求 X-Internal-Token；留空=不启用。
       PEERGRAB_INTERNAL_TOKEN: "${PEERGRAB_INTERNAL_TOKEN:-}"
+    volumes:
+      - peergrab-files:/data/files
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       mysql:
         condition: service_healthy
     healthcheck:
@@ -54,6 +81,9 @@ services:
       timeout: 5s
       retries: 12
       start_period: 90s
+    mem_limit: 1152m
+    cpus: 2.0
+    stop_grace_period: 45s
     restart: unless-stopped
 
   worker:
@@ -62,6 +92,10 @@ services:
       dockerfile: docker/Dockerfile.backend
       target: worker
     environment:
+      PEERGRAB_WORKER_ROLES_CRITICAL: "${PEERGRAB_WORKER_ROLES_CRITICAL:-true}"
+      PEERGRAB_WORKER_ROLES_DELIVERY: "${PEERGRAB_WORKER_ROLES_DELIVERY:-true}"
+      PEERGRAB_WORKER_ROLES_MAINTENANCE: "${PEERGRAB_WORKER_ROLES_MAINTENANCE:-true}"
+      SPRING_FLYWAY_ENABLED: "false"
       JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m
       TZ: Asia/Shanghai
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/peer_grab?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
@@ -73,6 +107,8 @@ services:
       PEERGRAB_MQ_ENABLED: "true"
       PEERGRAB_WORKER_ID: 2
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       mysql:
         condition: service_healthy
     healthcheck:
@@ -81,6 +117,9 @@ services:
       timeout: 5s
       retries: 6
       start_period: 60s
+    mem_limit: 768m
+    cpus: 1.0
+    stop_grace_period: 45s
     restart: unless-stopped
 
   frontend:

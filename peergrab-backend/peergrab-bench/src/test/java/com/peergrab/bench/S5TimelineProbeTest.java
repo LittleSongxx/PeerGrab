@@ -1,5 +1,7 @@
 package com.peergrab.bench;
 
+import com.peergrab.shared.Result;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

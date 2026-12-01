@@ -1,14 +1,17 @@
-# PeerGrab 最小可观测性栈（Prometheus + Grafana）
+# PeerGrab 最小可观测性栈（Prometheus + Grafana + Zipkin）
 
 > 该 overlay 只面向本地/演示栈。不要直接叠加到生产栈：Grafana 默认匿名访问且口令为本地占位值，
-> Prometheus 也是无鉴权的单实例 TSDB。生产接入前必须先改鉴权、网络暴露范围与保留策略。
+> Prometheus 也是无鉴权的单实例 TSDB，Zipkin 用内存存储且无鉴权。生产接入前必须先改鉴权、
+> 网络暴露范围、存储与保留策略。
 
 本目录提供一套**最小可用**的本机可观测性栈：Prometheus 抓取 app / worker 的
-`/actuator/prometheus`，加载 11 条告警规则，并用一个 9 面板的 Grafana dashboard
-覆盖 API 业务结果、抢单阶段延迟、资金 / 延迟消息 outbox 积压、对账差异、进程与 JVM 资源。
+`/actuator/prometheus`，加载 18 条告警规则，并用一个 14 面板的 Grafana dashboard
+覆盖 API 业务结果、抢单阶段延迟、资金 / 延迟消息 outbox 积压、对账差异、进程与 JVM 资源；
+叠加文件同时拉起 Zipkin，供 app → RocketMQ → worker 的跨进程链路追踪使用。
 
-它**不修改** `docker-compose.yaml` 与 `docker-compose.full.yaml` 中的任何服务定义，
-只通过叠加文件新增 `prometheus` 与 `grafana` 两个服务，且都挂在 `observability` profile 下。
+它**不修改** `docker-compose.yaml` 与 `docker-compose.full.yaml` 中的镜像、端口、健康检查与
+依赖定义，只通过叠加文件新增 `prometheus`、`grafana`、`zipkin` 三个服务（都挂在
+`observability` profile 下），并给 app / worker 追加两个追踪环境变量。
 
 ## 目录结构
 
@@ -17,11 +20,11 @@ peergrab-backend/docker/
 ├── docker-compose.observability.yaml        # 叠加文件（必须与基础栈一起用）
 └── observability/
     ├── prometheus.yml                       # 抓取配置（app:8080 / worker:8082）
-    ├── alerts.yml                           # 11 条告警规则
+    ├── alerts.yml                           # 18 条告警规则
     ├── grafana/
     │   ├── provisioning/datasources/datasource.yml
     │   ├── provisioning/dashboards/dashboard.yml
-    │   └── dashboards/peergrab.json         # 9 面板 dashboard
+    │   └── dashboards/peergrab.json         # 14 面板 dashboard
     └── README.md
 ```
 
@@ -39,9 +42,10 @@ docker compose -p peergrab-local --env-file .env \
 
 - **三个 `-f` 必须一起给**。`docker-compose.observability.yaml` 是叠加文件，单独使用没有
   app / worker 服务，Prometheus 的抓取目标会一直 `down`。
-- **必须带 `--profile observability`**。两个新服务都只声明了这个 profile，不带 profile 时
-  它们不会被创建，基础栈行为与原来完全一致。
-- 只新增容器，不需要 `--build`；第一次启动会拉取 `prom/prometheus` 与 `grafana/grafana` 镜像。
+- **必须带 `--profile observability`**。三个新服务都只声明了这个 profile，不带 profile 时
+  它们不会被创建，基础栈行为与原来完全一致（app/worker 的追踪环境变量也不会生效）。
+- 只新增容器，不需要 `--build`；第一次启动会拉取 `prom/prometheus`、`grafana/grafana`
+  与 `openzipkin/zipkin` 镜像。
 
 停止（保留 Prometheus / Grafana 数据卷）：
 
@@ -57,6 +61,7 @@ docker compose -p peergrab-local --env-file .env \
 | --- | --- | --- |
 | `PEERGRAB_PROMETHEUS_PORT` | `29090` | Prometheus 宿主机端口 |
 | `PEERGRAB_GRAFANA_PORT` | `23000` | Grafana 宿主机端口 |
+| `PEERGRAB_ZIPKIN_PORT` | `9411` | Zipkin UI / 接收端宿主机端口 |
 | `PEERGRAB_GRAFANA_ADMIN_USER` | `admin` | Grafana 管理员用户名 |
 | `PEERGRAB_GRAFANA_ADMIN_PASSWORD` | `peergrab-local-grafana` | Grafana 管理员密码 |
 | `PEERGRAB_GRAFANA_ANONYMOUS_ENABLED` | `true` | 是否允许匿名只读访问 |
@@ -72,6 +77,10 @@ docker compose -p peergrab-local --env-file .env \
 - **Grafana**：<http://127.0.0.1:23000>
   - 匿名访问默认开启（Viewer），也可以 `admin` + `PEERGRAB_GRAFANA_ADMIN_PASSWORD` 登录
   - 看板位于 `PeerGrab` 文件夹：**PeerGrab 概览（最小可观测性）**
+- **Zipkin**：<http://127.0.0.1:9411>
+  - 按 `serviceName`（`peergrab` / `peergrab-worker`）与 span 名筛选；trace 详情能看到
+    app 的 HTTP span、RocketMQ 生产/消费 span，以及 worker 处理里的子调用
+  - 数据存在容器内存，重启 zipkin 容器即清空，不用于长期留痕
 
 ## 抓取配置
 
@@ -152,10 +161,50 @@ worker 进程注册，所以这两类告警依赖 `peergrab-worker` job 在线�
 Dashboard 由文件 provisioning 加载，改 `peergrab.json` 后最多 30s 自动重载；
 在 UI 里的修改不会落盘，以文件为准。
 
+## 链路追踪（Zipkin）
+
+默认关闭。叠加本文件并带 `--profile observability` 启动时，overlay 会给 app / worker 注入：
+
+| 环境变量 | 值 | 作用 |
+| --- | --- | --- |
+| `PEERGRAB_TRACING_ENABLED` | `true` | 映射到 `management.tracing.enabled` |
+| `PEERGRAB_ZIPKIN_ENDPOINT` | `http://zipkin:9411/api/v2/spans` | 映射到 `management.zipkin.tracing.endpoint` |
+
+两份 `application.yaml` 的默认值分别是 `false` 与 `http://127.0.0.1:9411/api/v2/spans`，
+所以**不叠加 overlay 时不会产生任何 span，也不会尝试连接 Zipkin**。
+
+已接入的传播点：
+
+- HTTP 入口：Spring Boot 的 Micrometer Observation 自动为 API 请求建 SERVER span；
+- 生产端：`RocketMqDelayMessageAdapter`、`RocketMqCacheEvictAdapter`，以及 worker 的
+  `FundEventOutboxJob`，把当前 span 的传播头（B3/W3C 由 `management.tracing.propagation.type`
+  决定）写进 RocketMQ 消息 properties；
+- 消费端：worker 四个消费者（超时流转、自动结算、延迟双删、资金事件）从消息 properties
+  提取上游上下文，建 CONSUMER span 后再执行业务。消息没有追踪头时新建根 span，
+  at-least-once 重复消费会各自产生新的 span，但业务幂等语义不变；
+- 定时任务没有上游 span 时（如 outbox 投递），会建一个 PRODUCER 根 span，
+  让“投递 → 消费”仍能串成一条链。
+
+日志：两份配置都给 `logging.pattern.level` 加了 `%X{traceId:-}` / `%X{spanId:-}`，
+开启追踪后 `docker compose logs app worker` 的每行日志都带 traceId/spanId，
+可直接拿 traceId 去 Zipkin 搜。
+
+边界与注意：
+
+- **采样默认 10%**：Spring Boot 的 `management.tracing.sampling.probability` 默认 `0.1`，
+  想看全部 trace 需在 `.env`/compose 里显式设成 `1.0`（本 overlay 不覆盖该值）；
+- **tracing 关闭时完全没有开销**：`TraceMessaging` 在检测到 `Tracer.NOOP` 后所有方法直接返回，
+  不做字符串拼接、不建 span；
+- **Zipkin 内存存储**：重启容器丢历史；没有鉴权与 TLS，只能绑回环地址本地使用；
+- **只覆盖 RocketMQ 链路**：Redis / MySQL 客户端调用由 Micrometer Observation 自动建 span
+  （如果对应 instrumentation 在 classpath），但本项目没有为它们单独埋业务标签；
+- **不要把 tracing 开关只开在一个进程**：API 打开而 worker 关闭时，消费端会新建根 span，
+  链路在 MQ 处断开。
+
 ## 边界说明
 
-- **目前没有 tracing**：没有接入 OpenTelemetry / Jaeger / Tempo，跨进程（app -> MQ -> worker）
-  的调用链无法串联，只能靠阶段 Timer（如 `peergrab_grab_phase`）与日志做间接定位。
+- **tracing 默认关闭，且只在本地演示链路可用**：接入的是 Micrometer Tracing + Brave + Zipkin；
+  不接 OpenTelemetry collector / Jaeger / Tempo，也没有尾部采样、span 指标与长期存储。
 - **目前没有日志聚合**：没有 Loki / ELK / 日志采集 agent，日志仍然只能用
   `docker compose logs app worker` 看，非容器日志不在覆盖范围内。
 - **没有 Alertmanager**：告警只在 Prometheus 的 `/alerts` 页面上可见，不会发邮件 / IM，
@@ -198,4 +247,12 @@ python3 -c 'import json; json.load(open("observability/grafana/dashboards/peergr
   自查端点是否正常。
 - Grafana 面板显示 "No data"：先确认 Prometheus 能查到同一个指标，再检查时间范围；
   数据源 uid 固定为 `peergrab-prometheus`，改数据源名时不要改 uid。
+- Zipkin 里没有 trace：①确认启动带了 `--profile observability`；②
+  `docker compose exec app env | grep PEERGRAB_TRACING` 应看到 `true` 与 zipkin endpoint；
+  ③Zipkin 默认采样 10%，多打几次请求或显式把 `management.tracing.sampling.probability` 设为 `1.0`；
+  ④`docker compose logs zipkin` 看是否有接收错误。
 - 告警一直 `pending` 不触发：`for` 最短 1 分钟、最长 10 分钟，属正常现象。
+
+## 后台推进验证
+
+新增各调度池心跳、支付/到期积压、采样新鲜度、任务异常与持续运行时间面板。规则文件含 `worker-alerts.test.yml`，可执行 `promtool test rules worker-alerts.test.yml`；使用 `promtool check rules alerts.yml` 核对全部规则。初始阈值与能力边界见 [API/Worker 运行边界](../../../docs/architecture/api-worker-boundaries.md)。

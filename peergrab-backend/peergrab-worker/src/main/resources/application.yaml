@@ -1,4 +1,6 @@
 spring:
+  config:
+    import: classpath:peergrab-business.properties
   application:
     name: peergrab-worker
   datasource:
@@ -6,45 +8,52 @@ spring:
     username: root
     password: ${PEERGRAB_MYSQL_PASSWORD:peergrab123456}
     hikari:
-      maximum-pool-size: 10     # worker 是后台批量任务，不需要和在线服务抢连接
+      maximum-pool-size: 10     # 与 API 分池；两者仍共享 MySQL 的总连接与 SQL 资源
       minimum-idle: 2
+      connection-timeout: 3000
+  jdbc:
+    template:
+      query-timeout: 10s
   data:
     redis:
       host: ${PEERGRAB_REDIS_HOST:127.0.0.1}
       port: ${PEERGRAB_REDIS_PORT:6380}
       database: ${PEERGRAB_REDIS_DATABASE:0}
       timeout: 500ms
+  flyway:
+    # 部署时由一次性 migrate 进程执行；API/Worker 均等待它成功，不互相依赖启动。
+    enabled: false
+    locations: classpath:db/migration
+    # 旧卷已有 23 张表但没有 flyway history：baseline 到 V1，再执行 V2+。
+    baseline-on-migrate: true
+    baseline-version: 1
+    validate-on-migrate: true
+    clean-disabled: true
 
 peergrab:
+  worker:
+    roles:
+      critical: true
+      delivery: true
+      maintenance: true
   scheduler:
     fast-pool-size: 3          # 超时/结算扫描
-    maintenance-pool-size: 3   # 对账、信用/缓存投影重建、数据保留清理
+    maintenance-pool-size: 1   # 对账、信用/缓存投影重建、数据保留清理
     mq-send-pool-size: 2       # MQ 同步发送独立成池，Broker 故障不占用兜底扫描线程
   settle:
-    commission-rate: 0.05       # 必须与 API 一致：自动结算与手动结算的分账口径不能漂移
-    auto-settle-seconds: 86400  # 与 API 一致；空 deadline 数据修复任务按此回填
     scan-interval-ms: 5000
-    scan-batch-size: 100        # 批量结算单页上限：批量越大 ESCROW/COMMISSION 锁持有越久
+    scan-batch-size: 25        # 批量结算单页上限：批量越大 ESCROW/COMMISSION 锁持有越久
     scan-max-batches: 5         # 同一轮连续处理最多 5 页
-    scan-max-run-ms: 30000      # 一次尽量排空到期页；其它 fast scheduler 仍有独立线程
+    scan-max-run-ms: 10000      # 一次尽量排空到期页；其它 fast scheduler 仍有独立线程
   ws:
     # worker 进程不持有 WebSocket 连接，推送由 app 进程负责；
     # 这里显式关闭以装配 RedisFanoutRealtimeNotifier（用例依赖 RealtimeNotifier 端口）
     enabled: false
   worker-id: 2                  # 与在线服务（1）区分，避免雪花 ID 重复
   mq:
-    enabled: true               # 主通道；关掉则退化为纯兜底扫描
-    endpoints: 127.0.0.1:8081
-    topic:
-      confirm-timeout: errand-confirm-timeout
-      auto-settle: errand-auto-settle
-      cache-evict: errand-cache-evict
-      fund-event: errand-fund-event-v2
     group:
       confirm-timeout: peergrab-timeout-consumer
   timeout:
-    confirm-seconds: 300
-    max-transfer-rounds: 5      # 防无限流转：超过则回退让所有人重新抢
     scan-interval-ms: 5000
     scan-grace-seconds: 2       # 宽限期：让 MQ 主通道先处理
     scan-max-batches: 5         # 同一轮最多连续处理 5 页，每页 200 条
@@ -62,14 +71,9 @@ peergrab:
     recovery-batch: 200
 
   credit:
-    calibration-cron: "0 0 3 * * ?"
-    calibration-batch-size: 1000
     ranking-rebuild-interval-ms: 60000
   cache:
-    shards: 1                 # 与 API 的单实例 Redis 缓存配置一致
-    bloom-enabled: true        # 与 API 默认一致；判否短路防穿透（fail-open + 巡检兜底）
     bloom-rebuild-interval-ms: 300000
-    bloom-refresh-interval-ms: 1800000  # 周期全量校准
   deadline-repair:
     interval-ms: 300000         # 截止时间缺失修复周期；命中时打 ERROR 日志提示人工排查
   retention:
@@ -83,23 +87,39 @@ peergrab:
     notification-days: 180
     sync-diff-days: 90
     grab-request-days: 30   # 终态请求保留幂等窗口；PROCESSING 永不清理
+    account-archive-days: 90
+    account-archive-batch-size: 200
+    candidate-cleanup-days: 7
+    pending-withdraw-days: 7
+  candidate:
+    cleanup-days: 7
+  tracing:
+    enabled: false
 
 server:
   port: 8082
 
 management:
+  tracing:
+    # 默认关闭：worker 与 API 必须使用同一开关，否则消费者建出的 span 无法与 API 串成一条链。
+    enabled: ${PEERGRAB_TRACING_ENABLED:false}
+  zipkin:
+    tracing:
+      endpoint: ${PEERGRAB_ZIPKIN_ENDPOINT:http://127.0.0.1:9411/api/v2/spans}
   endpoint:
     health:
       probes:
         enabled: true
       group:
         readiness:
-          include: readinessState,db,redis,workerScheduler,snowflakeLease
+          include: readinessState,db,redis,workerScheduler,snowflakeLease,runtimeContract
   endpoints:
     web:
       exposure:
         include: health,prometheus
 
 logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"
   level:
     com.peergrab: INFO

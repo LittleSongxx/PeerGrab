@@ -1,11 +1,11 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.GrabErrandUseCase;
-import com.peergrab.application.usecase.GrabRequestRecoveryUseCase;
-import com.peergrab.application.usecase.GrabRequestUseCase;
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.domain.errand.model.ErrandStatus;
-import com.peergrab.domain.errand.model.ErrandType;
+import com.peergrab.core.service.trade.GrabErrandService;
+import com.peergrab.core.service.trade.GrabRequestRecoveryService;
+import com.peergrab.core.service.trade.GrabRequestService;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.model.errand.ErrandStatus;
+import com.peergrab.core.model.errand.ErrandType;
 import com.peergrab.shared.ErrorCode;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -35,10 +35,10 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class GrabRequestV2IT {
 
-    @Autowired PublishErrandUseCase publishUseCase;
-    @Autowired GrabRequestUseCase grabRequestUseCase;
-    @Autowired GrabRequestRecoveryUseCase recoveryUseCase;
-    @Autowired GrabErrandUseCase legacyGrabUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabRequestService grabRequestService;
+    @Autowired GrabRequestRecoveryService recoveryService;
+    @Autowired GrabErrandService legacyGrabService;
     @Autowired JdbcTemplate jdbc;
 
     @BeforeAll
@@ -52,12 +52,12 @@ class GrabRequestV2IT {
         long errandId = publish();
         String requestId = UUID.randomUUID().toString();
 
-        var first = grabRequestUseCase.grab(errandId, 2001L, requestId, 0);
+        var first = grabRequestService.grab(errandId, 2001L, requestId, 0);
         assertTrue(first.grabbed(), "首次请求应抢中: " + first);
         assertEquals(ErrorCode.OK, first.code());
         assertEquals(200, first.httpStatus());
 
-        var replay = grabRequestUseCase.grab(errandId, 2001L, requestId, 0);
+        var replay = grabRequestService.grab(errandId, 2001L, requestId, 0);
         assertTrue(replay.grabbed(), "重放应返回同一成功结果");
         assertTrue(replay.replayed(), "重放必须标记 replayed=true");
 
@@ -76,10 +76,10 @@ class GrabRequestV2IT {
     void same_request_id_with_different_payload_conflicts() {
         long errandId = publish();
         String requestId = UUID.randomUUID().toString();
-        var first = grabRequestUseCase.grab(errandId, 2001L, requestId, 0);
+        var first = grabRequestService.grab(errandId, 2001L, requestId, 0);
         assertTrue(first.grabbed());
 
-        var conflict = grabRequestUseCase.grab(errandId, 2001L, requestId, 1);
+        var conflict = grabRequestService.grab(errandId, 2001L, requestId, 1);
         assertEquals(ErrorCode.REQUEST_CONFLICT, conflict.code());
         assertEquals(409, conflict.httpStatus());
     }
@@ -89,14 +89,14 @@ class GrabRequestV2IT {
     void terminal_failure_is_persisted_and_replayed() {
         long errandId = publish();
         String winnerRequest = UUID.randomUUID().toString();
-        assertTrue(grabRequestUseCase.grab(errandId, 2001L, winnerRequest, 0).grabbed());
+        assertTrue(grabRequestService.grab(errandId, 2001L, winnerRequest, 0).grabbed());
 
         String loserRequest = UUID.randomUUID().toString();
-        var lost = grabRequestUseCase.grab(errandId, 2002L, loserRequest, 0);
+        var lost = grabRequestService.grab(errandId, 2002L, loserRequest, 0);
         assertFalse(lost.grabbed());
         assertEquals(ErrorCode.SLOT_FULL, lost.code());
 
-        var replay = grabRequestUseCase.grab(errandId, 2002L, loserRequest, 0);
+        var replay = grabRequestService.grab(errandId, 2002L, loserRequest, 0);
         assertFalse(replay.grabbed());
         assertTrue(replay.replayed());
         assertEquals(ErrorCode.SLOT_FULL, replay.code());
@@ -113,7 +113,7 @@ class GrabRequestV2IT {
         String requestId = UUID.randomUUID().toString();
         insertStaleRequest(errandId, 2001L, requestId, "PROCESSING");
 
-        recoveryUseCase.expireBatch(200);
+        recoveryService.expireBatch(200);
 
         String status = jdbc.queryForObject(
                 "SELECT status FROM grab_request WHERE errand_id = ? AND request_id = ?",
@@ -127,11 +127,11 @@ class GrabRequestV2IT {
         long errandId = publish();
         String requestId = UUID.randomUUID().toString();
         // 先用 v1 用例完成抢单事实（grab_record 已落库），再伪造一条未终结的请求行。
-        var grabbed = legacyGrabUseCase.grab(new GrabErrandUseCase.Command(errandId, 2001L, requestId));
+        var grabbed = legacyGrabService.grab(new GrabErrandService.Command(errandId, 2001L, requestId));
         assertTrue(grabbed.grabbed(), "前置抢单应成功: " + grabbed);
         insertStaleRequest(errandId, 2001L, requestId, "PROCESSING");
 
-        recoveryUseCase.expireBatch(200);
+        recoveryService.expireBatch(200);
 
         String status = jdbc.queryForObject(
                 "SELECT status FROM grab_request WHERE errand_id = ? AND request_id = ?",
@@ -140,7 +140,7 @@ class GrabRequestV2IT {
     }
 
     private long publish() {
-        var result = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var result = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, "v2-幂等测试-" + UUID.randomUUID(), 800L, 1));
         assertEquals(ErrandStatus.PUBLISHED, result.status());
         return result.errandId();

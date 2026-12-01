@@ -1,7 +1,8 @@
 package com.peergrab.it;
 
-import com.peergrab.infrastructure.cache.RedisCandidateQueueAdapter;
 import org.junit.jupiter.api.Assumptions;
+
+import com.peergrab.core.integration.grab.RedisCandidateQueueAdapter;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

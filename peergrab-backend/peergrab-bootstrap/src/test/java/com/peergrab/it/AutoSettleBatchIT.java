@@ -1,12 +1,18 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.*;
-import com.peergrab.domain.errand.model.Errand;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.domain.errand.ports.ErrandRepository;
-import com.peergrab.domain.recon.ports.ReconRepository;
-import com.peergrab.domain.wallet.model.AccountType;
-import com.peergrab.domain.wallet.ports.WalletRepository;
+import com.peergrab.core.service.trade.ConfirmErrandService;
+import com.peergrab.core.service.trade.DeliverErrandService;
+import com.peergrab.core.service.trade.GrabErrandService;
+import com.peergrab.core.service.trade.PickUpErrandService;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.service.trade.SettleErrandService;
+
+import com.peergrab.core.model.errand.Errand;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.repository.errand.ErrandRepository;
+import com.peergrab.core.repository.recon.ReconRepository;
+import com.peergrab.core.model.wallet.AccountType;
+import com.peergrab.core.repository.wallet.WalletRepository;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -33,12 +39,12 @@ class AutoSettleBatchIT {
     private static final long RUNNER = 2001L;
     private static final long REWARD = 2000L;
 
-    @Autowired PublishErrandUseCase publishUseCase;
-    @Autowired GrabErrandUseCase grabUseCase;
-    @Autowired ConfirmErrandUseCase confirmUseCase;
-    @Autowired PickUpErrandUseCase pickUpUseCase;
-    @Autowired DeliverErrandUseCase deliverUseCase;
-    @Autowired SettleErrandUseCase settleUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
+    @Autowired ConfirmErrandService confirmService;
+    @Autowired PickUpErrandService pickUpService;
+    @Autowired DeliverErrandService deliverService;
+    @Autowired SettleErrandService settleService;
     @Autowired WalletRepository walletRepository;
     @Autowired ReconRepository reconRepository;
     @Autowired ErrandRepository errandRepository;
@@ -68,9 +74,9 @@ class AutoSettleBatchIT {
         var due = List.of(errandRepository.findById(first).orElseThrow(),
                 errandRepository.findById(second).orElseThrow());
 
-        var result = settleUseCase.settleAutoBatch(due);
+        var result = settleService.settleAutoBatch(due);
 
-        assertEquals(new SettleErrandUseCase.BatchResult(2, 0), result);
+        assertEquals(new SettleErrandService.BatchResult(2, 0), result);
         for (long id : List.of(first, second)) {
             assertEquals("SETTLED", jdbc.queryForObject(
                     "SELECT status FROM errand WHERE id = ?", String.class, id));
@@ -97,20 +103,20 @@ class AutoSettleBatchIT {
         assertTrue(reconRepository.findSnapshotDiffs().isEmpty(), "L2 系统户快照一致");
         assertTrue(reconRepository.findEscrowClosureDiffs().isEmpty(), "L3 托管闭环");
 
-        var replay = settleUseCase.settleAutoBatch(List.of(
+        var replay = settleService.settleAutoBatch(List.of(
                 errandRepository.findById(first).orElseThrow(),
                 errandRepository.findById(second).orElseThrow()));
-        assertEquals(new SettleErrandUseCase.BatchResult(0, 2), replay, "已结算任务不得重复入账");
+        assertEquals(new SettleErrandService.BatchResult(0, 2), replay, "已结算任务不得重复入账");
     }
 
     private long deliverDueErrand() {
-        var pub = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var pub = publishService.publish(new PublishErrandService.Command(
                 1L, PUBLISHER, ErrandType.DELIVERY, "batch_settle_" + UUID.randomUUID(), REWARD, 1));
         long errandId = pub.errandId();
-        grabUseCase.grab(new GrabErrandUseCase.Command(errandId, RUNNER, UUID.randomUUID().toString()));
-        confirmUseCase.confirm(new ConfirmErrandUseCase.Command(errandId, RUNNER));
-        pickUpUseCase.pickUp(errandId, RUNNER);
-        deliverUseCase.deliver(errandId, RUNNER);
+        grabService.grab(new GrabErrandService.Command(errandId, RUNNER, UUID.randomUUID().toString()));
+        confirmService.confirm(new ConfirmErrandService.Command(errandId, RUNNER));
+        pickUpService.pickUp(errandId, RUNNER);
+        deliverService.deliver(errandId, RUNNER);
         jdbc.update("""
                 UPDATE errand
                    SET delivered_at = DATE_SUB(NOW(3), INTERVAL 2 HOUR),

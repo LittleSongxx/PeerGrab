@@ -25,6 +25,9 @@ jobs:
       - name: Start isolated integration middleware
         run: docker compose -p peergrab-ci -f docker-compose.yaml up -d --wait mysql redis
         working-directory: peergrab-backend/docker
+      - name: Test Surefire summary validation
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
+        working-directory: peergrab-backend
       - name: Unit and integration tests
         run: mvn -B -ntp -Dpeergrab.it=true test
         working-directory: peergrab-backend
@@ -99,6 +102,20 @@ jobs:
           PEERGRAB_AUTH_DEMO_PASSWORD_2001: ci-only-2001
           PEERGRAB_AUTH_DEMO_PASSWORD_2002: ci-only-2002
           PEERGRAB_AUTH_DEMO_PASSWORD_9001: ci-only-9001
+          PEERGRAB_AUTH_DEMO_PASSWORD_9002: ci-only-9002
+      - name: Validate tune and scan-only overlays
+        run: |
+          docker compose -f docker-compose.yaml -f docker-compose.full.yaml \
+            -f docker-compose.tune.yaml config --quiet
+          docker compose -f docker-compose.yaml -f docker-compose.full.yaml \
+            -f docker-compose.scan-only.yaml config --quiet
+        working-directory: peergrab-backend/docker
+        env:
+          PEERGRAB_AUTH_DEMO_PASSWORD_1001: ci-only-1001
+          PEERGRAB_AUTH_DEMO_PASSWORD_2001: ci-only-2001
+          PEERGRAB_AUTH_DEMO_PASSWORD_2002: ci-only-2002
+          PEERGRAB_AUTH_DEMO_PASSWORD_9001: ci-only-9001
+          PEERGRAB_AUTH_DEMO_PASSWORD_9002: ci-only-9002
       - name: Validate production Compose config
         run: docker compose --env-file .env.prod.example -f docker-compose.prod.yaml config --quiet
         working-directory: peergrab-backend/docker
@@ -119,6 +136,7 @@ jobs:
           PEERGRAB_AUTH_DEMO_PASSWORD_2001: ci-only-2001
           PEERGRAB_AUTH_DEMO_PASSWORD_2002: ci-only-2002
           PEERGRAB_AUTH_DEMO_PASSWORD_9001: ci-only-9001
+          PEERGRAB_AUTH_DEMO_PASSWORD_9002: ci-only-9002
       - name: Assert runtime timezone and recoverable Redis policy
         run: |
           docker compose -f docker-compose.yaml -f docker-compose.full.yaml \
@@ -148,6 +166,7 @@ jobs:
           PEERGRAB_AUTH_DEMO_PASSWORD_2001: ci-only-2001
           PEERGRAB_AUTH_DEMO_PASSWORD_2002: ci-only-2002
           PEERGRAB_AUTH_DEMO_PASSWORD_9001: ci-only-9001
+          PEERGRAB_AUTH_DEMO_PASSWORD_9002: ci-only-9002
           PEERGRAB_MYSQL_ROOT_PASSWORD: ci-only-root
           PEERGRAB_MYSQL_APP_PASSWORD: ci-only-app
           PEERGRAB_AUTH_JWT_SECRET: ci-only-jwt-secret-with-at-least-thirty-two-bytes
@@ -170,7 +189,7 @@ jobs:
           assert not services["rmqnamesrv"].get("ports")
           volumes = model["volumes"]
           assert set(volumes) == {"peergrab-mysql-data", "peergrab-redis-data",
-                                  "peergrab-rmq-broker-store"}
+                                  "peergrab-rmq-broker-store", "peergrab-files"}
           assert all(v["labels"]["org.peergrab.bench.disposable"] == "true"
                      for v in volumes.values())
           '
@@ -273,3 +292,5 @@ jobs:
           python-version: '3.12'
       - name: Check documentation links and index coverage
         run: python3 scripts/check_docs.py
+      - name: Check init.sql matches Flyway baseline
+        run: python3 scripts/generate_init_sql.py --check

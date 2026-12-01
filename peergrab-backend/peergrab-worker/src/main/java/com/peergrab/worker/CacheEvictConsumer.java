@@ -1,7 +1,8 @@
 package com.peergrab.worker;
 
-import com.peergrab.domain.errand.ports.CacheEvictDelayPort;
-import com.peergrab.domain.errand.ports.ErrandCachePort;
+import com.peergrab.core.integration.cache.CacheEvictionScheduler;
+import com.peergrab.core.integration.cache.ErrandCache;
+import com.peergrab.core.integration.tracing.TraceMessaging;
 import com.peergrab.shared.MessagePayloadCodec;
 import jakarta.annotation.PreDestroy;
 import org.apache.rocketmq.client.apis.ClientConfiguration;
@@ -10,8 +11,10 @@ import org.apache.rocketmq.client.apis.consumer.ConsumeResult;
 import org.apache.rocketmq.client.apis.consumer.FilterExpression;
 import org.apache.rocketmq.client.apis.consumer.FilterExpressionType;
 import org.apache.rocketmq.client.apis.consumer.PushConsumer;
+import org.apache.rocketmq.client.apis.message.MessageView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -29,6 +32,7 @@ import java.util.Collections;
  * 幂等：删除本身幂等（删不存在的 key 无副作用），重复消费无影响。
  */
 @Component
+@WorkerRole("delivery")
 @ConditionalOnProperty(name = "peergrab.mq.enabled", havingValue = "true")
 public class CacheEvictConsumer {
 
@@ -36,15 +40,23 @@ public class CacheEvictConsumer {
 
     private final ClientServiceProvider provider;
     private final ClientConfiguration configuration;
-    private final ErrandCachePort cache;
+    private final ErrandCache cache;
     private final String group;
     private final String topic;
 
     private PushConsumer consumer;
 
+    /** 可选注入：tracing 关闭时为 no-op，毒消息与重试语义完全不变。 */
+    private TraceMessaging traceMessaging;
+
+    @Autowired(required = false)
+    public void setTraceMessaging(TraceMessaging traceMessaging) {
+        this.traceMessaging = traceMessaging;
+    }
+
     public CacheEvictConsumer(ClientServiceProvider provider,
                               ClientConfiguration configuration,
-                              ErrandCachePort cache,
+                              ErrandCache cache,
                               @Value("${peergrab.mq.group.cache-evict:peergrab-cache-evict-consumer}") String group,
                               @Value("${peergrab.mq.topic.cache-evict:errand-cache-evict}") String topic) {
         this.provider = provider;
@@ -71,27 +83,32 @@ public class CacheEvictConsumer {
                 .setSubscriptionExpressions(Collections.singletonMap(
                         topic,
                         new FilterExpression("*", FilterExpressionType.TAG)))
-                .setMessageListener(msg -> {
-                    String body = StandardCharsets.UTF_8.decode(msg.getBody()).toString();
-                    long errandId;
-                    try {
-                        errandId = MessagePayloadCodec.readCacheEvict(body).errandId();
-                    } catch (IllegalArgumentException e) { // NumberFormatException 是其子类
-                        // 只有消息格式错误才能丢弃；Redis 删除的任何异常都必须重试。
-                        log.error("延迟双删毒消息，丢弃 body={}", body, e);
-                        return ConsumeResult.SUCCESS;
-                    }
-                    try {
-                        cache.evict(errandId);
-                        log.debug("延迟双删第二次删除完成 errandId={}", errandId);
-                        return ConsumeResult.SUCCESS;
-                    } catch (RuntimeException e) {
-                        log.error("延迟双删消费失败 body={}", body, e);
-                        return ConsumeResult.FAILURE;
-                    }
-                })
+                .setMessageListener(msg -> traceMessaging == null
+                        ? consume(msg)
+                        : traceMessaging.withConsumerSpan("cache-evict.consume", topic,
+                                msg.getProperties(), () -> consume(msg)))
                 .build();
-        log.info("延迟双删消费者已启动 topic={} group={}", CacheEvictDelayPort.TOPIC_CACHE_EVICT, group);
+        log.info("延迟双删消费者已启动 topic={} group={}", CacheEvictionScheduler.TOPIC_CACHE_EVICT, group);
+    }
+
+    private ConsumeResult consume(MessageView msg) {
+        String body = StandardCharsets.UTF_8.decode(msg.getBody()).toString();
+        long errandId;
+        try {
+            errandId = MessagePayloadCodec.readCacheEvict(body).errandId();
+        } catch (IllegalArgumentException e) { // NumberFormatException 是其子类
+            // 只有消息格式错误才能丢弃；Redis 删除的任何异常都必须重试。
+            log.error("延迟双删毒消息，丢弃 body={}", body, e);
+            return ConsumeResult.SUCCESS;
+        }
+        try {
+            cache.evict(errandId);
+            log.debug("延迟双删第二次删除完成 errandId={}", errandId);
+            return ConsumeResult.SUCCESS;
+        } catch (RuntimeException e) {
+            log.error("延迟双删消费失败 body={}", body, e);
+            return ConsumeResult.FAILURE;
+        }
     }
 
     @PreDestroy

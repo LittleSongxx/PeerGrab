@@ -1,8 +1,8 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.query.BloomRebuildUseCase;
-import com.peergrab.infrastructure.cache.RedisErrandCacheAdapter;
-import com.peergrab.infrastructure.cache.RedissonConfig;
+import com.peergrab.core.service.query.BloomRebuildService;
+import com.peergrab.core.integration.cache.RedisErrandCacheAdapter;
+import com.peergrab.core.integration.cache.RedissonConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
@@ -19,19 +19,19 @@ class BloomRebuildOfflineStartupTest {
 
     @Test
     void worker_cache_rebuild_does_not_block_startup_without_redis() throws Exception {
-        int unavailablePort;
+        int unavailableSender;
         try (ServerSocket socket = new ServerSocket(0)) {
-            unavailablePort = socket.getLocalPort();
+            unavailableSender = socket.getLocalPort();
         }
-        LettuceConnectionFactory factory = new LettuceConnectionFactory("127.0.0.1", unavailablePort);
+        LettuceConnectionFactory factory = new LettuceConnectionFactory("127.0.0.1", unavailableSender);
         factory.afterPropertiesSet();
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("offline-redis",
-                    Map.of("spring.data.redis.host", "127.0.0.1", "spring.data.redis.port", unavailablePort,
+                    Map.of("spring.data.redis.host", "127.0.0.1", "spring.data.redis.port", unavailableSender,
                             "peergrab.cache.bloom-enabled", true)));
             context.register(RedissonConfig.class, RedisErrandCacheAdapter.class, BloomRebuildJob.class);
             context.registerBean(StringRedisTemplate.class, () -> new StringRedisTemplate(factory));
-            context.registerBean(BloomRebuildUseCase.class, () -> mock(BloomRebuildUseCase.class));
+            context.registerBean(BloomRebuildService.class, () -> mock(BloomRebuildService.class));
             assertDoesNotThrow(context::refresh);
 
             BloomRebuildJob job = context.getBean(BloomRebuildJob.class);

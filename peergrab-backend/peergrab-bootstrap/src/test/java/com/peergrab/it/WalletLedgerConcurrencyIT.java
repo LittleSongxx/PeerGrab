@@ -1,9 +1,12 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.application.usecase.RefundErrandUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
 import org.junit.jupiter.api.Assumptions;
+
+import com.peergrab.shared.Result;
+
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.service.trade.RefundErrandService;
+import com.peergrab.core.model.errand.ErrandType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,8 +29,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class WalletLedgerConcurrencyIT {
 
-    @Autowired PublishErrandUseCase publish;
-    @Autowired RefundErrandUseCase refund;
+    @Autowired PublishErrandService publish;
+    @Autowired RefundErrandService refund;
     @Autowired JdbcTemplate jdbc;
 
     private record LedgerRow(String direction, long amount, long after, long version) {}
@@ -46,7 +49,7 @@ class WalletLedgerConcurrencyIT {
 
         List<Long> existing = new ArrayList<>();
         for (int i = 0; i < 12; i++) {
-            existing.add(publish.publish(new PublishErrandUseCase.Command(
+            existing.add(publish.publish(new PublishErrandService.Command(
                     1, userId, ErrandType.DELIVERY, "ledger_concurrency_seed", 100, 1)).errandId());
         }
 
@@ -57,14 +60,14 @@ class WalletLedgerConcurrencyIT {
             for (long errandId : existing) {
                 futures.add(pool.submit(() -> {
                     await(start);
-                    assertEquals(RefundErrandUseCase.Result.REFUNDED,
+                    assertEquals(RefundErrandService.Result.REFUNDED,
                             refund.cancelAndRefund(errandId, userId));
                 }));
             }
             for (int i = 0; i < 12; i++) {
                 futures.add(pool.submit(() -> {
                     await(start);
-                    publish.publish(new PublishErrandUseCase.Command(
+                    publish.publish(new PublishErrandService.Command(
                             1, userId, ErrandType.BUY, "ledger_concurrency_new", 100, 1));
                 }));
             }

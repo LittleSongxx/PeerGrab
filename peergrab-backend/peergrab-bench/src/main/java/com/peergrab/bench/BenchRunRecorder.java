@@ -39,8 +39,9 @@ public class BenchRunRecorder implements AutoCloseable {
     private static String defaultJdbcUrl() {
         String host = System.getenv().getOrDefault("PEERGRAB_TEST_DB_HOST", "127.0.0.1");
         String port = System.getenv().getOrDefault("PEERGRAB_TEST_DB_PORT", "3307");
-        return "jdbc:mysql://" + host + ":" + port
-                + "/peer_grab?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai";
+        String database = System.getenv().getOrDefault("PEERGRAB_TEST_DB_NAME", "peer_grab");
+        return "jdbc:mysql://" + host + ":" + port + "/" + database
+                + "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai";
     }
 
     public BenchRunRecorder(String url, String user, String password) {

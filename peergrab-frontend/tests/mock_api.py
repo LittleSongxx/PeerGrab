@@ -27,6 +27,7 @@ DEMO_PASSWORDS = {
     2001: "demo2001",
     2002: "demo2002",
     9001: "demo9001",
+    9002: "demo9002",
 }
 
 # v2 抢单的稳定业务码文案：与后端 ErrorCode 对齐，仅供 mock 响应使用。
@@ -239,7 +240,7 @@ class MockState:
         return token, refresh
 
     def role_of(self, user_id):
-        return "ARBITRATOR" if user_id == 9001 else "USER"
+        return "ADMIN" if user_id == 9002 else ("ARBITRATOR" if user_id == 9001 else "USER")
 
     def user_for(self, headers):
         auth = headers.get("authorization") or headers.get("Authorization") or ""
@@ -566,6 +567,8 @@ class MockState:
         return True
 
     def _dispatch(self, method, path, query, headers, body):
+        if path == "/api/auth/ws-ticket" and method == "POST":
+            return ok({"ticket": "mock-ws-ticket", "expiresInSeconds": 30})
         if path == "/api/auth/login" and method == "POST":
             payload = body or {}
             user = payload.get("userId")
@@ -580,11 +583,15 @@ class MockState:
                        "userId": user, "role": self.role_of(user)})
         if path == "/api/auth/refresh" and method == "POST":
             refresh = (body or {}).get("refreshToken")
+            # 浏览器前端用 HttpOnly cookie 传 refresh；mock 没有 Cookie jar，
+            # 取最后一次登录或续期的会话，模拟两个标签页共享同一 Cookie。
+            if not refresh and self.refresh_tokens:
+                refresh = next(reversed(self.refresh_tokens))
             user = self.refresh_tokens.pop(refresh, None)
             if not user:
                 return fail("UNAUTHORIZED", "refresh token 已失效")
             token, new_refresh = self.issue_login(user)
-            return ok({"token": token, "accessToken": token, "refreshToken": new_refresh})
+            return ok({"token": token, "accessToken": token, "refreshToken": new_refresh, "userId": user})
         if path == "/api/auth/logout" and method == "POST":
             auth = headers.get("authorization") or headers.get("Authorization") or ""
             if auth.startswith("Bearer "):
@@ -630,7 +637,7 @@ class MockState:
             }
             self.add_ledger(viewer, "DEBIT", reward, "ESCROW", errand_id)
             self.last_publish = {"title": title, "rewardCents": reward}
-            data = {"errandId": errand_id, "status": "PUBLISHED"}
+            data = {"errandId": errand_id, "status": "PUBLISHED", "frozenCents": reward}
             if request_id:
                 self.publish_requests[request_id] = data
             return ok(data)
@@ -906,3 +913,618 @@ def logout(page):
 def goto_hash(page, base_url, path):
     page.goto(f"{base_url}/#{path}", wait_until="load")
     page.wait_for_selector('main#main-content, [data-testid="login-form"]', timeout=8000)
+
+# ===========================================================================
+# Phase 9 企业级扩展 mock：认证/角色、楼栋报价、评价、争议证据、充值提现、
+# 管理台（认证审核/提现审核/争议裁决/对账与 Outbox）。
+# 采用「包装现有 dispatch/card/actions」的方式，不改原有抢单状态机。
+# ===========================================================================
+
+P9_USERS = {
+    1001: {"username": "publisher1001", "displayName": "发单人 1001", "roles": ["USER"],
+           "campusId": 1, "creditScore": 82, "verifiedStudent": True, "completedCount": 18},
+    2001: {"username": "runner2001", "displayName": "跑腿 2001", "roles": ["USER"],
+           "campusId": 1, "creditScore": 82, "verifiedStudent": True, "completedCount": 26},
+    2002: {"username": "runner2002", "displayName": "跑腿 2002", "roles": ["USER"],
+           "campusId": 1, "creditScore": 76, "verifiedStudent": True, "completedCount": 11},
+    9001: {"username": "arbitrator9001", "displayName": "仲裁员 9001", "roles": ["USER", "ARBITRATOR"],
+           "campusId": 1, "creditScore": 60, "verifiedStudent": False, "completedCount": 0},
+    9002: {"username": "admin9002", "displayName": "管理员 9002", "roles": ["USER", "ADMIN"],
+           "campusId": 1, "creditScore": 60, "verifiedStudent": True, "completedCount": 0},
+    2101: {"username": "student2101", "displayName": "待认证学生 2101", "roles": ["USER"],
+           "campusId": 1, "creditScore": 65, "verifiedStudent": False, "completedCount": 2},
+}
+
+P9_BUILDINGS = [
+    {"id": "b-library", "name": "图书馆", "campusId": 1, "distanceMeters": 120},
+    {"id": "b-canteen3", "name": "三食堂", "campusId": 1, "distanceMeters": 260},
+    {"id": "b-dorm6", "name": "6 号楼", "campusId": 1, "distanceMeters": 480},
+    {"id": "b-lab", "name": "实验楼", "campusId": 1, "distanceMeters": 720},
+]
+
+P9_BUILDING_MAP = {item["id"]: item for item in P9_BUILDINGS}
+
+P9_ROLES = {uid: list(meta["roles"]) for uid, meta in P9_USERS.items()}
+
+P9_REVIEW_SEED = [
+    {"id": "r-1", "errandId": "215731113107132421", "errandTitle": "把借阅的三本书还回图书馆",
+     "fromUserId": "1001", "fromDisplayName": "发单人 1001", "toUserId": "2001",
+     "rating": 5, "comment": "很准时，沟通顺畅，书完好归还。", "tags": ["准时", "沟通顺畅"],
+     "createdAt": BASE_TIME},
+    {"id": "r-2", "errandId": "215731113107132418", "errandTitle": "帮我去三食堂带一杯奶茶",
+     "fromUserId": "1001", "fromDisplayName": "发单人 1001", "toUserId": "2002",
+     "rating": 4, "comment": "整体不错，稍微晚了几分钟。", "tags": ["认真负责"],
+     "createdAt": BASE_TIME},
+]
+
+P9_RECON_SEED = [
+    {"id": "rd-1", "bizType": "SETTLE", "bizNo": "settle:215731113107132421",
+     "expectedCents": 1710, "actualCents": 1710, "diffCents": 0, "status": "RESOLVED",
+     "createdAt": BASE_TIME},
+    {"id": "rd-2", "bizType": "REFUND", "bizNo": "refund:215731113107418",
+     "expectedCents": 1200, "actualCents": 1180, "diffCents": 20, "status": "OPEN",
+     "createdAt": BASE_TIME},
+]
+
+P9_OUTBOX = {"total": 128, "pending": 3, "sent": 120, "dead": 5,
+             "oldestPendingSeconds": 42,
+             "byTopic": [{"topic": "errand-fund-event-v2", "pending": 3}]}
+
+
+def _p9_distance(pickup_id, delivery_id):
+    pickup = P9_BUILDING_MAP.get(pickup_id, {"distanceMeters": 120})
+    delivery = P9_BUILDING_MAP.get(delivery_id, {"distanceMeters": 480})
+    return abs(int(pickup["distanceMeters"]) - int(delivery["distanceMeters"])) + 60
+
+
+def _p9_quote(reward_cents, pickup_id, delivery_id, pickup_floor, delivery_floor):
+    distance = _p9_distance(pickup_id, delivery_id)
+    lines = [
+        {"label": "取件服务费", "amountCents": 100},
+        {"label": "配送服务费", "amountCents": 150},
+        {"label": "楼层服务费", "amountCents": max(0, int(pickup_floor) + int(delivery_floor)) * 20},
+        {"label": "超距补贴", "amountCents": (distance // 100) * 50},
+    ]
+    fee = sum(item["amountCents"] for item in lines)
+    reward = int(reward_cents)
+    return {
+        "rewardCents": reward,
+        "distanceMeters": distance,
+        "distanceText": f"{distance} 米",
+        "pickupFloor": int(pickup_floor),
+        "deliveryFloor": int(delivery_floor),
+        "lines": lines,
+        "feeCents": fee,
+        "totalCents": reward + fee,
+        "commissionCents": reward * 5 // 100,
+    }
+
+
+def _p9_all_reviews(self):
+    reviews = []
+    for items in self.p9_reviews.values():
+        reviews.extend(items)
+    return reviews
+
+
+def _p9_profile(self, user_id):
+    meta = self.p9_users.get(user_id)
+    if meta is None:
+        return None
+    received = [item for item in _p9_all_reviews(self) if item["toUserId"] == str(user_id)]
+    rating = round(sum(item["rating"] for item in received) / len(received), 1) if received else 5.0
+    return {
+        "userId": str(user_id),
+        "username": meta["username"],
+        "displayName": meta["displayName"],
+        "roles": list(meta["roles"]),
+        "campusId": meta["campusId"],
+        "creditScore": meta["creditScore"],
+        "verifiedStudent": meta["verifiedStudent"],
+        "ratingAvg": rating,
+        "reviewCount": len(received),
+        "completedCount": meta.get("completedCount", 0),
+        "joinedAt": BASE_TIME,
+    }
+
+
+def _p9_session(self, user_id, username, display_name):
+    token, refresh = self.issue_login(user_id)
+    return {"token": token, "accessToken": token, "refreshToken": refresh,
+            "userId": user_id, "role": self.role_of(user_id),
+            "roles": list(self.p9_users.get(user_id, {}).get("roles", ["USER"])),
+            "username": username, "displayName": display_name}
+
+
+def _p9_auth_viewer(self, headers):
+    auth = headers.get("authorization") or ""
+    if not auth.startswith("Bearer "):
+        return None
+    return self.tokens.get(auth[7:])
+
+
+def _p9_route(self, method, path, query, headers, body):
+    """返回 (status, payload)；不是 Phase 9 路由时返回 None，交回原 dispatch。"""
+    parts = [part for part in path.split("/") if part]
+    payload = body if isinstance(body, dict) else {}
+
+    # ---------------- auth ----------------
+    if path == "/api/auth/login" and method == "POST":
+        identifier = payload.get("userId")
+        username = str(payload.get("username") or "").strip()
+        password = payload.get("password")
+        if self.flags.get("login_fail_once"):
+            self.flags["login_fail_once"] = False
+            return fail("UNAUTHORIZED", "演示口令不正确")
+        if identifier is None and username:
+            identifier = self.p9_usernames.get(username)
+            if identifier is None:
+                return fail("UNAUTHORIZED", "账号或密码不正确")
+        if identifier not in self.p9_users or self.p9_passwords.get(identifier) != password:
+            message = "演示口令不正确" if isinstance(identifier, int) else "账号或密码不正确"
+            return fail("UNAUTHORIZED", message)
+        meta = self.p9_users[identifier]
+        return ok(_p9_session(self, identifier, meta["username"], meta["displayName"]))
+
+    if path == "/api/auth/register" and method == "POST":
+        username = str(payload.get("username") or "").strip()
+        password = str(payload.get("password") or "")
+        display_name = str(payload.get("displayName") or username).strip()
+        campus_id = int(payload.get("campusId") or 1)
+        if len(username) < 4:
+            return fail("INVALID_ARGUMENT", "账号至少 4 位")
+        if username in self.p9_usernames:
+            return fail("USERNAME_TAKEN", "账号已存在")
+        self.seq += 1
+        user_id = 5000 + self.seq
+        self.p9_users[user_id] = {
+            "username": username, "displayName": display_name, "roles": ["USER"],
+            "campusId": campus_id, "creditScore": 60, "verifiedStudent": False,
+            "completedCount": 0,
+        }
+        self.p9_usernames[username] = user_id
+        self.p9_passwords[user_id] = password
+        self.wallets[user_id] = {"availableCents": 0, "frozenCents": 0}
+        self.ledger[user_id] = []
+        self.notifications[user_id] = []
+        self.credit_events[user_id] = []
+        return ok(_p9_session(self, user_id, username, display_name))
+
+    # ---------------- users ----------------
+    if len(parts) >= 3 and parts[0] == "api" and parts[1] == "users":
+        viewer = _p9_auth_viewer(self, headers)
+        if viewer is None:
+            return 401, {"code": "UNAUTHORIZED", "message": "未登录", "data": None}
+        if parts[2] == "me" and len(parts) == 3 and method == "GET":
+            profile = _p9_profile(self, viewer)
+            return ok(profile) if profile else fail("USER_NOT_FOUND", "用户不存在")
+        if len(parts) == 3 and method == "GET":
+            try:
+                target = int(parts[2])
+            except ValueError:
+                return fail("USER_NOT_FOUND", "用户不存在")
+            profile = _p9_profile(self, target)
+            return ok(profile) if profile else fail("USER_NOT_FOUND", "用户不存在")
+        if len(parts) == 4 and parts[3] == "reviews" and method == "GET":
+            try:
+                target = str(int(parts[2]))
+            except ValueError:
+                return fail("USER_NOT_FOUND", "用户不存在")
+            return ok([item for item in _p9_all_reviews(self) if item["toUserId"] == target])
+
+    # ---------------- campus buildings ----------------
+    if len(parts) == 4 and parts[1] == "campus" and parts[3] == "buildings" and method == "GET":
+        if _p9_auth_viewer(self, headers) is None:
+            return 401, {"code": "UNAUTHORIZED", "message": "未登录", "data": None}
+        return ok(list(self.p9_buildings))
+
+    # ---------------- file upload ----------------
+    if path == "/api/files" and method == "POST":
+        if _p9_auth_viewer(self, headers) is None:
+            return 401, {"code": "UNAUTHORIZED", "message": "未登录", "data": None}
+        self.seq += 1
+        file_id = f"f-{self.seq}"
+        return ok({"fileId": file_id, "url": f"/mock-files/{file_id}.png",
+                   "fileName": "student-card.png", "size": 2048})
+
+    # ---------------- quote ----------------
+    if path == "/api/errands/quote" and method == "POST":
+        if _p9_auth_viewer(self, headers) is None:
+            return 401, {"code": "UNAUTHORIZED", "message": "未登录", "data": None}
+        return ok(_p9_quote(
+            payload.get("rewardCents") or 0,
+            payload.get("pickupBuildingId") or "b-library",
+            payload.get("deliveryBuildingId") or "b-dorm6",
+            payload.get("pickupFloor") or 1,
+            payload.get("deliveryFloor") or 1,
+        ))
+
+    # ---------------- publish（在原逻辑后补楼栋/报价字段） ----------------
+    if path == "/api/errands" and method == "POST":
+        response = _ORIG_DISPATCH(self, method, path, query, headers, body)
+        if response and isinstance(response[1], dict) and response[1].get("code") == "OK":
+            errand_id = response[1]["data"]["errandId"]
+            task = self.tasks.get(errand_id)
+            if task is not None:
+                pickup_id = payload.get("pickupBuildingId") or "b-library"
+                delivery_id = payload.get("deliveryBuildingId") or "b-dorm6"
+                pickup_floor = int(payload.get("pickupFloor") or 1)
+                delivery_floor = int(payload.get("deliveryFloor") or 1)
+                task.update({
+                    "pickupBuildingId": pickup_id, "deliveryBuildingId": delivery_id,
+                    "pickupFloor": pickup_floor, "deliveryFloor": delivery_floor,
+                })
+                self.last_publish = {
+                    "title": task["title"], "rewardCents": task["rewardCents"],
+                    "pickupBuildingId": pickup_id, "deliveryBuildingId": delivery_id,
+                    "pickupFloor": pickup_floor, "deliveryFloor": delivery_floor,
+                    "quote": _p9_quote(task["rewardCents"], pickup_id, delivery_id, pickup_floor, delivery_floor),
+                }
+        return response
+
+    # ---------------- errand reviews / dispute ----------------
+    if len(parts) >= 4 and parts[0] == "api" and parts[1] == "errands":
+        errand_id = parts[2]
+        if len(parts) == 4 and parts[3] == "reviews":
+            if method == "GET":
+                return ok(list(self.p9_reviews.get(errand_id, [])))
+            if method == "POST":
+                viewer = _p9_auth_viewer(self, headers)
+                task = self.tasks.get(errand_id)
+                if viewer is None:
+                    return 401, {"code": "UNAUTHORIZED", "message": "未登录", "data": None}
+                if task is None:
+                    return fail("ERRAND_NOT_FOUND", "任务不存在")
+                try:
+                    rating = int(payload.get("rating") or 0)
+                except (TypeError, ValueError):
+                    rating = 0
+                if not 1 <= rating <= 5:
+                    return fail("INVALID_ARGUMENT", "评分必须为 1–5")
+                if viewer not in (int(task["publisherId"]), int(task["grabberId"])):
+                    return fail("FORBIDDEN", "只有交易双方可以评价")
+                if any(item["fromUserId"] == str(viewer) for item in self.p9_reviews.get(errand_id, [])):
+                    return fail("ALREADY_REVIEWED", "你已评价过该任务")
+                target = task["grabberId"] if viewer == int(task["publisherId"]) else task["publisherId"]
+                review = {
+                    "id": f"r-{self.seq + 1}", "errandId": errand_id, "errandTitle": task["title"],
+                    "fromUserId": str(viewer), "fromDisplayName": self.p9_users[viewer]["displayName"],
+                    "toUserId": str(target), "rating": rating,
+                    "comment": str(payload.get("comment") or "").strip(),
+                    "tags": list(payload.get("tags") or []), "createdAt": BASE_TIME,
+                }
+                self.seq += 1
+                self.p9_reviews.setdefault(errand_id, []).append(review)
+                return ok(review)
+        if len(parts) == 4 and parts[3] == "dispute" and method == "GET":
+            dispute = next(
+                (item for item in self.p9_disputes.values() if item["errandId"] == errand_id),
+                None,
+            )
+            return ok(dispute)
+        if len(parts) == 5 and parts[3] == "dispute" and parts[4] == "evidence" and method == "POST":
+            viewer = _p9_auth_viewer(self, headers)
+            if viewer is None:
+                return 401, {"code": "UNAUTHORIZED", "message": "未登录", "data": None}
+            dispute = next(
+                (item for item in self.p9_disputes.values() if item["errandId"] == errand_id),
+                None,
+            )
+            if dispute is None:
+                return fail("NOT_FOUND", "该任务没有进行中的争议")
+            self.seq += 1
+            evidence = {
+                "id": f"e-{self.seq}", "uploaderId": str(viewer),
+                "description": str(payload.get("description") or ""),
+                "fileUrl": payload.get("fileUrl") or None,
+                "fileName": payload.get("fileName") or None,
+                "createdAt": BASE_TIME,
+            }
+            dispute["evidence"].append(evidence)
+            return ok(evidence)
+
+    # ---------------- wallet recharges / withdrawals ----------------
+    if path in ("/api/wallet/recharges", "/api/wallet/withdrawals"):
+        viewer = _p9_auth_viewer(self, headers)
+        if viewer is None:
+            return 401, {"code": "UNAUTHORIZED", "message": "未登录", "data": None}
+        is_recharge = path.endswith("recharges")
+        key = "p9_recharges" if is_recharge else "p9_withdrawals"
+        orders = getattr(self, key)
+        if method == "GET":
+            return ok(list(orders.get(viewer, [])))
+        if method == "POST":
+            try:
+                amount = int(payload.get("amountCents") or 0)
+            except (TypeError, ValueError):
+                amount = 0
+            if amount <= 0:
+                return fail("INVALID_ARGUMENT", "金额必须大于 0")
+            request_id = payload.get("requestId")
+            if not request_id:
+                return fail("INVALID_ARGUMENT", "requestId 必填")
+            previous = next((row for row in orders.get(viewer, [])
+                             if row.get("requestId") == request_id), None)
+            if previous:
+                return ok(previous) if previous["amountCents"] == amount else fail("REQUEST_CONFLICT", "金额不同")
+            self.seq += 1
+            order = {
+                "requestId": request_id,
+                "id": f"{'rc' if is_recharge else 'wd'}-{self.seq}", "userId": str(viewer),
+                "amountCents": amount, "channel": payload.get("channel") or "ALIPAY",
+                "account": payload.get("account") or "alipay",
+                "status": "SUCCEEDED" if is_recharge else "PENDING",
+                "note": None, "createdAt": BASE_TIME, "reviewedAt": None,
+                "username": self.p9_users.get(viewer, {}).get("username", f"user{viewer}"),
+            }
+            if is_recharge:
+                self.add_ledger(viewer, "CREDIT", amount, "RECHARGE", order["id"])
+            else:
+                if self.wallets[viewer]["availableCents"] < amount:
+                    return fail("INSUFFICIENT_BALANCE", "可用余额不足")
+                self.add_ledger(viewer, "DEBIT", amount, "WITHDRAW", order["id"])
+            orders.setdefault(viewer, []).insert(0, order)
+            return ok(order)
+
+    # ---------------- admin ----------------
+    if path.startswith("/api/admin/"):
+        viewer = _p9_auth_viewer(self, headers)
+        if viewer is None:
+            return 401, {"code": "UNAUTHORIZED", "message": "未登录", "data": None}
+        if "ADMIN" not in self.p9_users.get(viewer, {}).get("roles", []):
+            return fail("ROLE_NOT_ALLOWED", "只有管理员可以访问")
+        segment = parts[2] if len(parts) > 2 else ""
+        if segment == "student-verifications":
+            if len(parts) == 3 and method == "GET":
+                status = (query.get("status") or [""])[0]
+                items = [item for item in self.p9_verifications.values()
+                         if not status or item["status"] == status]
+                return ok({"items": items, "nextCursor": ""})
+            if len(parts) == 5 and parts[4] == "review" and method == "POST":
+                record = self.p9_verifications.get(parts[3])
+                if record is None:
+                    return fail("NOT_FOUND", "认证申请不存在")
+                decision = payload.get("decision")
+                record["status"] = "APPROVED" if decision == "APPROVE" else "REJECTED"
+                record["reason"] = payload.get("reason") or ""
+                record["reviewedAt"] = BASE_TIME
+                if record["status"] == "APPROVED" and int(record["userId"]) in self.p9_users:
+                    self.p9_users[int(record["userId"])]["verifiedStudent"] = True
+                return ok(record)
+        if segment == "withdrawals":
+            if len(parts) == 3 and method == "GET":
+                status = (query.get("status") or [""])[0]
+                items = []
+                for uid, orders in self.p9_withdrawals.items():
+                    for order in orders:
+                        if not status or status == "ALL" or order["status"] == status:
+                            items.append(dict(order, userId=str(uid),
+                                              username=self.p9_users.get(uid, {}).get("username", f"user{uid}")))
+                return ok({"items": items, "nextCursor": ""})
+            if len(parts) == 5 and parts[4] in ("approve", "reject") and method == "POST":
+                target = None
+                for orders in self.p9_withdrawals.values():
+                    for order in orders:
+                        if order["id"] == parts[3]:
+                            target = order
+                if target is None:
+                    return fail("NOT_FOUND", "提现申请不存在")
+                if target["status"] != "PENDING":
+                    return fail("ALREADY_REVIEWED", "该提现申请已处理")
+                approved = parts[4] == "approve"
+                target["status"] = "PAYING" if approved else "REJECTED"
+                target["note"] = payload.get("comment") or ""
+                target["reviewedAt"] = BASE_TIME
+                if not approved:
+                    uid = int(target["userId"])
+                    self.add_ledger(uid, "CREDIT", int(target["amountCents"]), "REFUND", target["id"])
+                return ok(target)
+        if segment == "disputes" and len(parts) == 3 and method == "GET":
+            status = (query.get("status") or [""])[0]
+            items = []
+            for dispute in self.p9_disputes.values():
+                task = self.tasks.get(dispute["errandId"])
+                enriched = dict(dispute)
+                enriched["errandTitle"] = task["title"] if task else ""
+                if not status or dispute["status"] == status:
+                    items.append(enriched)
+            return ok({"items": items, "nextCursor": ""})
+        if segment == "recon-diffs" and method == "GET":
+            status = (query.get("status") or [""])[0]
+            return ok({"items": [item for item in self.p9_recon if not status or item["status"] == status],
+                       "nextCursor": ""})
+        if segment == "outbox" and method == "GET":
+            return ok(dict(P9_OUTBOX))
+
+    # ---------------- arbitration ----------------
+    if path.startswith("/api/arbitration/disputes"):
+        viewer = _p9_auth_viewer(self, headers)
+        roles = self.p9_users.get(viewer, {}).get("roles", []) if viewer else []
+        if not ({"ARBITRATOR", "ADMIN"} & set(roles)):
+            return fail("ROLE_NOT_ALLOWED", "只有仲裁员/管理员可以裁决")
+        if len(parts) == 4 and method == "GET":
+            status = (query.get("status") or [""])[0]
+            items = []
+            for dispute in self.p9_disputes.values():
+                task = self.tasks.get(dispute["errandId"])
+                enriched = dict(dispute)
+                enriched["errandTitle"] = task["title"] if task else ""
+                if not status or dispute["status"] == status:
+                    items.append(enriched)
+            return ok(items)
+        if len(parts) == 5 and parts[4] == "decide" and method == "POST":
+            dispute = self.p9_disputes.get(parts[3])
+            if dispute is None:
+                return fail("NOT_FOUND", "争议不存在")
+            if dispute["status"] != "OPEN":
+                return fail("DISPUTE_CLOSED", "争议已裁决")
+            favor = payload.get("favor")
+            if favor not in ("RUNNER", "PUBLISHER", "SPLIT"):
+                return fail("INVALID_ARGUMENT", "favor 必须是 RUNNER/PUBLISHER/SPLIT")
+            task = self.tasks.get(dispute["errandId"])
+            dispute["status"] = "DECIDED"
+            dispute["favor"] = favor
+            dispute["runnerAmountCents"] = payload.get("runnerAmountCents")
+            dispute["reasonOfDecision"] = payload.get("reason") or ""
+            dispute["decidedAt"] = BASE_TIME
+            if task is not None:
+                if favor == "PUBLISHER":
+                    task["status"] = "REFUNDED"
+                elif favor == "RUNNER":
+                    task["status"] = "SETTLED"
+                else:
+                    task["status"] = "SETTLED"
+            return ok({"result": "DECIDED", "status": "DECIDED"})
+
+    # ---------------- student verification（学生本人） ----------------
+    if path == "/api/student-verifications":
+        viewer = _p9_auth_viewer(self, headers)
+        if viewer is None:
+            return 401, {"code": "UNAUTHORIZED", "message": "未登录", "data": None}
+        if method == "GET":
+            record = None
+            for item in self.p9_verifications.values():
+                if str(item["userId"]) == str(viewer):
+                    record = item
+            return ok(record)
+        if method == "POST":
+            existing = None
+            for item in self.p9_verifications.values():
+                if str(item["userId"]) == str(viewer) and item["status"] in ("PENDING", "APPROVED"):
+                    existing = item
+            if existing is not None:
+                return fail("ALREADY_SUBMITTED", "已有待审核或已通过的认证申请")
+            self.seq += 1
+            record = {
+                "id": f"sv-{self.seq}", "userId": str(viewer), "status": "PENDING",
+                "studentNo": str(payload.get("studentNo") or ""),
+                "realName": str(payload.get("realName") or ""),
+                "college": str(payload.get("college") or ""),
+                "campusId": int(payload.get("campusId") or 1),
+                "evidenceUrl": payload.get("evidenceUrl") or None,
+                "reason": None, "submittedAt": BASE_TIME, "reviewedAt": None,
+                "username": self.p9_users.get(viewer, {}).get("username", f"user{viewer}"),
+                "displayName": self.p9_users.get(viewer, {}).get("displayName", f"用户 {viewer}"),
+            }
+            self.p9_verifications[record["id"]] = record
+            return ok(record)
+
+    return None
+
+
+def _p9_dispatch(self, method, path, query, headers, body):
+    handled = _p9_route(self, method, path, query, headers, body)
+    if handled is not None:
+        return handled
+    return _ORIG_DISPATCH(self, method, path, query, headers, body)
+
+
+def _p9_seed(self):
+    self.p9_users = {uid: dict(meta, userId=uid) for uid, meta in P9_USERS.items()}
+    self.p9_usernames = {meta["username"]: uid for uid, meta in P9_USERS.items()}
+    self.p9_passwords = dict(DEMO_PASSWORDS)
+    # 9002 管理员是后加身份：钱包/流水/通知/信用桶按需补齐，避免钱包查询 KeyError。
+    self.wallets.setdefault(9002, {"availableCents": 0, "frozenCents": 0})
+    self.ledger.setdefault(9002, [])
+    self.notifications.setdefault(9002, [])
+    self.credit_events.setdefault(9002, [])
+    self.p9_buildings = list(P9_BUILDINGS)
+    self.p9_reviews = {}
+    for review in P9_REVIEW_SEED:
+        self.p9_reviews.setdefault(review["errandId"], []).append(dict(review))
+    self.p9_recon = [dict(item) for item in P9_RECON_SEED]
+    self.p9_files = {}
+    self.p9_verifications = {
+        "sv-1": {"id": "sv-1", "userId": "2101", "status": "PENDING", "studentNo": "2024010199",
+                 "realName": "陈同学", "college": "计算机学院", "campusId": 1,
+                 "evidenceUrl": "/mock-files/student-card.png", "reason": None,
+                 "submittedAt": BASE_TIME, "reviewedAt": None,
+                 "username": "student2101", "displayName": "待认证学生 2101"},
+    }
+    self.p9_recharges = {1001: [{"id": "rc-seed", "userId": "1001", "amountCents": 5000,
+                                  "channel": "ALIPAY", "account": "alipay", "status": "COMPLETED",
+                                  "note": None, "createdAt": BASE_TIME, "reviewedAt": BASE_TIME,
+                                  "username": "publisher1001"}]}
+    self.p9_withdrawals = {2001: [{"id": "wd-seed", "userId": "2001", "amountCents": 5000,
+                                    "channel": "ALIPAY", "account": "alipay", "status": "PENDING",
+                                    "note": None, "createdAt": BASE_TIME, "reviewedAt": None,
+                                    "username": "runner2001"}]}
+    building_pairs = [("b-library", "b-canteen3"), ("b-canteen3", "b-dorm6"),
+                      ("b-library", "b-dorm6"), ("b-dorm6", "b-lab")]
+    for index, task in enumerate(self.tasks.values()):
+        pickup_id, delivery_id = building_pairs[index % len(building_pairs)]
+        task.setdefault("pickupBuildingId", pickup_id)
+        task.setdefault("deliveryBuildingId", delivery_id)
+        task.setdefault("pickupFloor", 1 + index % 4)
+        task.setdefault("deliveryFloor", 2 + index % 6)
+    # 一个已结算任务，用于评价流程回归（发单人 1001 / 跑腿 2001）。
+    extra_id = "215731113107132424"
+    self.tasks[extra_id] = {
+        "id": extra_id, "title": "帮我把实验报告送到 3 号楼", "status": "SETTLED",
+        "type": "DELIVERY", "rewardCents": 1200, "slotTotal": 1, "slotTaken": 1,
+        "publisherId": "1001", "grabberId": "2001", "round": 0,
+        "history": self.history_for("SETTLED", 1001, 2001),
+        "pickupBuildingId": "b-lab", "deliveryBuildingId": "b-dorm6",
+        "pickupFloor": 2, "deliveryFloor": 5,
+    }
+    self.p9_disputes = {
+        "d-422": {"id": "d-422", "errandId": "215731113107132422", "status": "OPEN",
+                  "openedBy": "2001", "reason": "送达地点与约定不一致，发起人要求退款。",
+                  "evidence": [{"id": "e-seed", "uploaderId": "2001",
+                                "description": "已在约定地点等待 20 分钟，现场照片见附件。",
+                                "fileUrl": "/mock-files/scene.png", "fileName": "scene.png",
+                                "createdAt": BASE_TIME}],
+                  "favor": None, "runnerAmountCents": None, "reasonOfDecision": None,
+                  "decidedAt": None, "createdAt": BASE_TIME},
+    }
+
+
+def _p9_card(self, task, viewer):
+    card = _ORIG_CARD(self, task, viewer)
+    pickup_id = task.get("pickupBuildingId", "b-library")
+    delivery_id = task.get("deliveryBuildingId", "b-dorm6")
+    pickup = P9_BUILDING_MAP.get(pickup_id, {"id": pickup_id, "name": pickup_id})
+    delivery = P9_BUILDING_MAP.get(delivery_id, {"id": delivery_id, "name": delivery_id})
+    distance = _p9_distance(pickup_id, delivery_id)
+    cards_reviews = self.p9_reviews.get(task["id"], [])
+    card.update({
+        "pickupBuilding": {"id": pickup["id"], "name": pickup["name"]},
+        "deliveryBuilding": {"id": delivery["id"], "name": delivery["name"]},
+        "pickupFloor": task.get("pickupFloor", 1),
+        "deliveryFloor": task.get("deliveryFloor", 1),
+        "distanceMeters": distance,
+        "distanceText": f"{distance} 米",
+        "quote": _p9_quote(task["rewardCents"], pickup_id, delivery_id,
+                           task.get("pickupFloor", 1), task.get("deliveryFloor", 1)),
+        "hasReviewed": any(item["fromUserId"] == str(viewer) for item in cards_reviews),
+        "myReview": next((item for item in cards_reviews if item["fromUserId"] == str(viewer)), None),
+        "dispute": self.p9_disputes.get(task["id"]),
+    })
+    return card
+
+
+def _p9_actions(self, task, viewer):
+    actions = list(_ORIG_ACTIONS(self, task, viewer))
+    if task["status"] in ("SETTLED", "REFUNDED"):
+        parties = (int(task["publisherId"]), int(task["grabberId"]))
+        if viewer in parties and not any(
+            item["fromUserId"] == str(viewer) for item in self.p9_reviews.get(task["id"], [])
+        ):
+            actions.append("REVIEW")
+    return actions
+
+
+def _p9_init_wrapper(self):
+    _ORIG_INIT(self)
+    _p9_seed(self)
+
+
+_ORIG_DISPATCH = MockState._dispatch
+_ORIG_CARD = MockState.card
+_ORIG_ACTIONS = MockState.actions_for
+_ORIG_INIT = MockState.__init__
+
+MockState._dispatch = _p9_dispatch
+MockState.card = _p9_card
+MockState.actions_for = _p9_actions
+MockState.__init__ = _p9_init_wrapper

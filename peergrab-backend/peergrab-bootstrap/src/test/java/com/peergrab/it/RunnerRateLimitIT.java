@@ -1,6 +1,6 @@
 package com.peergrab.it;
 
-import com.peergrab.domain.grab.ports.RunnerRateLimiterPort;
+import com.peergrab.core.integration.ratelimit.RunnerRateLimiter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,7 +38,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class RunnerRateLimitIT {
 
-    @Autowired RunnerRateLimiterPort limiter;
+    @Autowired RunnerRateLimiter limiter;
     @Autowired StringRedisTemplate redis;
 
     @BeforeAll
@@ -66,8 +66,8 @@ class RunnerRateLimitIT {
         assertAllowed(limiter.checkGrab(runner, 71001L));
         assertAllowed(limiter.checkGrab(runner, 71002L));
 
-        RunnerRateLimiterPort.Decision third = limiter.checkGrab(runner, 71003L);
-        assertEquals(RunnerRateLimiterPort.Status.LIMITED, third.status());
+        RunnerRateLimiter.Decision third = limiter.checkGrab(runner, 71003L);
+        assertEquals(RunnerRateLimiter.Status.LIMITED, third.status());
         assertTrue(third.retryAfterMillis() > 0, "限流结果必须携带 Retry-After");
     }
 
@@ -78,8 +78,8 @@ class RunnerRateLimitIT {
         long errand = 71004L;
         assertAllowed(limiter.checkGrab(runner, errand));
 
-        RunnerRateLimiterPort.Decision second = limiter.checkGrab(runner, errand);
-        assertEquals(RunnerRateLimiterPort.Status.LIMITED, second.status());
+        RunnerRateLimiter.Decision second = limiter.checkGrab(runner, errand);
+        assertEquals(RunnerRateLimiter.Status.LIMITED, second.status());
     }
 
     @Test
@@ -91,10 +91,10 @@ class RunnerRateLimitIT {
 
         assertAllowed(limiter.checkQuery(runner));
         assertAllowed(limiter.checkQuery(runner));
-        assertEquals(RunnerRateLimiterPort.Status.LIMITED, limiter.checkQuery(runner).status());
+        assertEquals(RunnerRateLimiter.Status.LIMITED, limiter.checkQuery(runner).status());
     }
 
-    private static void assertAllowed(RunnerRateLimiterPort.Decision decision) {
-        assertEquals(RunnerRateLimiterPort.Status.ALLOWED, decision.status());
+    private static void assertAllowed(RunnerRateLimiter.Decision decision) {
+        assertEquals(RunnerRateLimiter.Status.ALLOWED, decision.status());
     }
 }

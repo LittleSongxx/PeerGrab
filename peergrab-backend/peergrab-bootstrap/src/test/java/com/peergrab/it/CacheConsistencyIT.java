@@ -1,11 +1,11 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.ConfirmErrandUseCase;
-import com.peergrab.application.usecase.GrabErrandUseCase;
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.application.usecase.query.GetErrandDetailUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.domain.errand.ports.ErrandCachePort;
+import com.peergrab.core.service.trade.ConfirmErrandService;
+import com.peergrab.core.service.trade.GrabErrandService;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.service.query.ErrandDetailService;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.integration.cache.ErrandCache;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -33,11 +33,11 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class CacheConsistencyIT {
 
-    @Autowired PublishErrandUseCase publishUseCase;
-    @Autowired GrabErrandUseCase grabUseCase;
-    @Autowired ConfirmErrandUseCase confirmUseCase;
-    @Autowired GetErrandDetailUseCase detailUseCase;
-    @Autowired ErrandCachePort cache;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
+    @Autowired ConfirmErrandService confirmService;
+    @Autowired ErrandDetailService detailService;
+    @Autowired ErrandCache cache;
     @Autowired StringRedisTemplate redis;
     @Autowired JdbcTemplate jdbc;
 
@@ -52,11 +52,11 @@ class CacheConsistencyIT {
         jdbc.update("UPDATE wallet_account SET available = 5000, frozen = 0 WHERE owner_id = 2001 AND owner_type = 'USER'");
         jdbc.update("DELETE FROM credit_event WHERE user_id = 2001");
         jdbc.update("DELETE FROM credit_score WHERE user_id = 2001");
-        detailUseCase.resetStats();
+        detailService.resetStats();
     }
 
     private long publish(String title) {
-        var r = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var r = publishService.publish(new PublishErrandService.Command(
                 1L, 1001L, ErrandType.DELIVERY, title, 1000L, 1));
         return r.errandId();
     }
@@ -67,13 +67,13 @@ class CacheConsistencyIT {
     void read_through_and_backfill() {
         long id = publish("cache_穿透回填_" + UUID.randomUUID().toString().substring(0, 6));
 
-        var first = detailUseCase.detailJson(id);
+        var first = detailService.detailJson(id);
         assertTrue(first.isPresent());
-        assertEquals(1, detailUseCase.dbLoadCount(), "首次读应回源一次");
+        assertEquals(1, detailService.dbLoadCount(), "首次读应回源一次");
 
-        var second = detailUseCase.detailJson(id);
+        var second = detailService.detailJson(id);
         assertTrue(second.isPresent());
-        assertEquals(1, detailUseCase.dbLoadCount(), "二次读应命中缓存，不再回源");
+        assertEquals(1, detailService.dbLoadCount(), "二次读应命中缓存，不再回源");
         assertEquals(first.get(), second.get(), "两次返回内容一致");
     }
 
@@ -85,15 +85,15 @@ class CacheConsistencyIT {
         // 发布登记让真实任务进入过滤器，未登记的 id 判否短路、零回源。
         publish("cache_布隆初始化_" + UUID.randomUUID().toString().substring(0, 6));
         redis.opsForValue().set("errand:bloom:ready", "1");
-        detailUseCase.resetStats();
+        detailService.resetStats();
         try {
             for (int i = 0; i < 1000; i++) {
-                var r = detailUseCase.detailJson(900_000_000_000_000L);
+                var r = detailService.detailJson(900_000_000_000_000L);
                 assertTrue(r.isEmpty(), "不存在的 id 应返回 empty");
             }
-            assertEquals(1000, detailUseCase.bloomShortCircuitCount(),
+            assertEquals(1000, detailService.bloomShortCircuitCount(),
                     "1000 次判否全部短路");
-            assertEquals(0, detailUseCase.dbLoadCount(),
+            assertEquals(0, detailService.dbLoadCount(),
                     "索引就绪后判否短路，不存在的 id 不应再打 DB");
         } finally {
             // 就绪标记是手工置位的，删掉避免影响共享中间件上的后续测试
@@ -106,8 +106,8 @@ class CacheConsistencyIT {
     @DisplayName("逻辑过期防击穿：50 并发读，回源远少于并发数，其余拿旧值")
     void logical_expiry_single_rebuild() throws Exception {
         long id = publish("cache_击穿_" + UUID.randomUUID().toString().substring(0, 6));
-        detailUseCase.detailJson(id); // 正常回填一次
-        detailUseCase.resetStats();
+        detailService.detailJson(id); // 正常回填一次
+        detailService.resetStats();
 
         // 手工把活动代的 4 个分片都写成"逻辑已过期"的旧值
         String stale = "{\"exp\":1,\"empty\":false,\"data\":{\"id\":\"" + id
@@ -128,7 +128,7 @@ class CacheConsistencyIT {
             futures.add(pool.submit(() -> {
                 ready.countDown();
                 fire.await();
-                return detailUseCase.detailJson(id).orElse("EMPTY");
+                return detailService.detailJson(id).orElse("EMPTY");
             }));
         }
         assertTrue(ready.await(10, TimeUnit.SECONDS));
@@ -149,7 +149,7 @@ class CacheConsistencyIT {
         // 互斥重建的不变式是"回源远少于并发总数"，不是"恰好 1 次"：
         // 高负载下 Redisson 锁可能偶发失败导致多个线程回源，但只要远少于
         // 并发总数（50），就说明互斥重建在起作用，没有缓存击穿
-        long loads = detailUseCase.dbLoadCount();
+        long loads = detailService.dbLoadCount();
         long maxAllowedLoads = Math.max(10, concurrency / 3);
         assertTrue(loads >= 1 && loads <= maxAllowedLoads,
                 "回源次数应 1~" + maxAllowedLoads + " 次（远少于并发总数 "
@@ -165,15 +165,15 @@ class CacheConsistencyIT {
     void write_then_read_sees_new_value() {
         long id = publish("cache_写后一致_" + UUID.randomUUID().toString().substring(0, 6));
 
-        var before = detailUseCase.detailJson(id).orElseThrow();
+        var before = detailService.detailJson(id).orElseThrow();
         assertTrue(before.contains("\"status\":\"PUBLISHED\""));
 
         // 抢单：PUBLISHED -> LOCKED，写用例在 afterCommit 失效缓存
-        grabUseCase.grab(new GrabErrandUseCase.Command(id, 2001L, UUID.randomUUID().toString(), 60));
+        grabService.grab(new GrabErrandService.Command(id, 2001L, UUID.randomUUID().toString(), 60));
 
-        var after = detailUseCase.detailJson(id).orElseThrow();
+        var after = detailService.detailJson(id).orElseThrow();
         assertTrue(after.contains("\"status\":\"LOCKED\""),
                 "状态变更后必须读到新值，实际: " + after);
-        assertEquals(2, detailUseCase.dbLoadCount(), "第二次读应回源（缓存已被失效）");
+        assertEquals(2, detailService.dbLoadCount(), "第二次读应回源（缓存已被失效）");
     }
 }

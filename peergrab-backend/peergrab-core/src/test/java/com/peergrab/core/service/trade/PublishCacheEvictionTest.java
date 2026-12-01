@@ -1,0 +1,119 @@
+package com.peergrab.core.service.trade;
+
+import com.peergrab.core.service.pricing.ErrandPricingService;
+import com.peergrab.core.service.security.ActorRolePolicy;
+import com.peergrab.core.model.errand.Errand;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.integration.cache.CacheEvictionScheduler;
+import com.peergrab.core.integration.cache.ErrandCache;
+import com.peergrab.core.repository.errand.ErrandRepository;
+import com.peergrab.core.repository.errand.PublishRequestRepository;
+import com.peergrab.core.integration.grab.GrabSlotStore;
+import com.peergrab.core.model.wallet.AccountType;
+import com.peergrab.core.model.wallet.WalletAccount;
+import com.peergrab.core.repository.wallet.WalletRepository;
+import com.peergrab.shared.BizException;
+import com.peergrab.shared.ErrorCode;
+import com.peergrab.shared.Money;
+import com.peergrab.shared.SnowflakeIdGenerator;
+import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static com.peergrab.core.service.trade.PublishTestSupport.*;
+
+class PublishCacheEvictionTest {
+
+    @Test
+    void rejectsTrailingSpaceRequestIdBeforeClaimingOrDebiting() {
+        PublishRequestRepository requests = mock(PublishRequestRepository.class);
+        WalletRepository wallets = mock(WalletRepository.class);
+        PublishErrandService service = new PublishErrandService(
+                mock(ErrandRepository.class), requests, wallets, mock(GrabSlotStore.class),
+                new SnowflakeIdGenerator(1), mock(ErrandCache.class),
+                mock(CacheEvictSupport.class), mock(ErrandPricingService.class),
+                mock(ActorRolePolicy.class), transactions(), metrics(), 5);
+
+        BizException error = assertThrows(BizException.class, () -> service.publish(
+                new PublishErrandService.Command(1, 1001, ErrandType.DELIVERY,
+                        "same key", 100, 1, "request-id ")));
+        assertEquals(ErrorCode.INVALID_ARGUMENT, error.code());
+        verifyNoInteractions(requests, wallets);
+    }
+
+    @Test
+    void cacheWritesRunAfterTransactionCleanupAndRedisFailureDoesNotFailPublish() {
+        ErrandRepository errands = mock(ErrandRepository.class);
+        PublishRequestRepository requests = mock(PublishRequestRepository.class);
+        WalletRepository wallets = mock(WalletRepository.class);
+        GrabSlotStore slots = mock(GrabSlotStore.class);
+        ErrandCache cache = mock(ErrandCache.class);
+        CacheEvictionScheduler delay = mock(CacheEvictionScheduler.class);
+        CacheEvictSupport cacheEvict = new CacheEvictSupport(cache, delay, 500, false);
+        PublishErrandService service = new PublishErrandService(errands, requests, wallets, slots,
+                new SnowflakeIdGenerator(1), cache, cacheEvict,
+                mock(ErrandPricingService.class), mock(ActorRolePolicy.class), transactions(), metrics(), 5);
+
+        when(requests.claimAndLock(eq(1001L), anyString(), anyString())).thenAnswer(
+                invocation -> new PublishRequestRepository.Claim(invocation.getArgument(2), null));
+        when(requests.complete(eq(1001L), anyString(), anyLong(), nullable(String.class))).thenAnswer(invocation -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            verifyNoInteractions(slots, cache);
+            return 1;
+        });
+        when(wallets.findByOwner(1001, AccountType.USER))
+                .thenReturn(Optional.of(account(1001, 1001, AccountType.USER, 1_000)));
+        // 发布时按 errandId 幂等开通每单 ESCROW/COMMISSION 账户（ownerId = errandId），
+        // 托管户接收悬赏金，佣金户留待结算/仲裁入账，二者都不再是全局固定系统户。
+        when(wallets.ensureAccount(anyLong(), eq(AccountType.ESCROW))).thenAnswer(invocation ->
+                account(1, invocation.<Long>getArgument(0), AccountType.ESCROW, 0));
+        when(wallets.ensureAccount(anyLong(), eq(AccountType.COMMISSION))).thenAnswer(invocation ->
+                account(2, invocation.<Long>getArgument(0), AccountType.COMMISSION, 0));
+        when(wallets.lockAccountsInOrder(any(long[].class))).thenAnswer(invocation -> {
+            // vararg long... 在 Mockito 调用点被展开成多个 Long 实参，逐个还原账户 ID。
+            Map<Long, WalletAccount> locked = new java.util.LinkedHashMap<>();
+            for (Object raw : invocation.getArguments()) {
+                long accountId = ((Number) raw).longValue();
+                locked.put(accountId, accountId == 1L
+                        ? account(1, 0, AccountType.ESCROW, 0)
+                        : account(1001, 1001, AccountType.USER, 1_000));
+            }
+            return locked;
+        });
+        when(wallets.casDebit(eq(1001L), any())).thenReturn(1);
+        when(wallets.casCredit(eq(1L), any())).thenReturn(1);
+        when(errands.casPublish(anyLong(), eq(0L))).thenReturn(1);
+        when(errands.findById(anyLong())).thenAnswer(invocation -> {
+            long id = invocation.getArgument(0);
+            Errand errand = Errand.draft(id, 1, 1001, ErrandType.DELIVERY,
+                    "cache eviction", Money.ofCents(100), 1);
+            errand.publish(0);
+            return Optional.of(errand);
+        });
+        when(cache.registerExisting(anyLong())).thenAnswer(invocation -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            assertFalse(TransactionSynchronizationManager.isSynchronizationActive());
+            return true;
+        });
+        doThrow(new IllegalStateException("Redis unavailable"))
+                .when(slots).initSlot(anyLong(), anyInt(), anyLong());
+
+        long id = service.publish(new PublishErrandService.Command(
+                1, 1001, ErrandType.DELIVERY, "cache eviction", 100, 1)).errandId();
+        verify(cache).evict(id);
+        verify(cache).registerExisting(id);
+        verify(slots).initSlot(eq(id), eq(1), anyLong());
+    }
+
+    private static WalletAccount account(long id, long owner, AccountType type, long available) {
+        return new WalletAccount(id, owner, type, Money.ofCents(available), Money.ZERO, 0);
+    }
+}

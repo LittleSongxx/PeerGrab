@@ -1,9 +1,9 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.TimeoutTransferUseCase;
-import com.peergrab.domain.errand.model.Errand;
-import com.peergrab.domain.errand.model.ErrandStatus;
-import com.peergrab.domain.errand.ports.ErrandRepository;
+import com.peergrab.core.service.trade.TimeoutTransferService;
+import com.peergrab.core.model.errand.Errand;
+import com.peergrab.core.model.errand.ErrandStatus;
+import com.peergrab.core.repository.errand.ErrandRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
  * 失败重试仍按单轮最多 50 条处理，不计入以下新到期扫描预算。
  */
 @Component
+@WorkerRole("critical")
 @ConditionalOnProperty(name = "peergrab.timeout.scan.enabled", havingValue = "true", matchIfMissing = true)
 public class TimeoutScanJob {
 
@@ -41,7 +42,7 @@ public class TimeoutScanJob {
     private static final int RETRY_LIMIT = 50;
 
     private final ErrandRepository errandRepository;
-    private final TimeoutTransferUseCase timeoutTransferUseCase;
+    private final TimeoutTransferService timeoutTransferService;
     private final ScanRetryQueue retryQueue;
     private final long graceSeconds;
     private final int maxBatches;
@@ -52,17 +53,17 @@ public class TimeoutScanJob {
 
     @Autowired
     public TimeoutScanJob(ErrandRepository errandRepository,
-                          TimeoutTransferUseCase timeoutTransferUseCase,
+                          TimeoutTransferService timeoutTransferService,
                           ScanRetryQueue retryQueue,
                           @Value("${peergrab.timeout.scan-grace-seconds:2}") long graceSeconds,
                           @Value("${peergrab.timeout.scan-max-batches:5}") int maxBatches,
                           @Value("${peergrab.timeout.scan-max-run-ms:10000}") long maxRunMs) {
-        this(errandRepository, timeoutTransferUseCase, retryQueue,
+        this(errandRepository, timeoutTransferService, retryQueue,
                 graceSeconds, maxBatches, maxRunMs, System::nanoTime);
     }
 
     TimeoutScanJob(ErrandRepository errandRepository,
-                   TimeoutTransferUseCase timeoutTransferUseCase,
+                   TimeoutTransferService timeoutTransferService,
                    ScanRetryQueue retryQueue,
                    long graceSeconds,
                    int maxBatches,
@@ -72,7 +73,7 @@ public class TimeoutScanJob {
             throw new IllegalArgumentException("timeout scan limits must be positive");
         }
         this.errandRepository = errandRepository;
-        this.timeoutTransferUseCase = timeoutTransferUseCase;
+        this.timeoutTransferService = timeoutTransferService;
         this.retryQueue = retryQueue;
         this.graceSeconds = graceSeconds;
         this.maxBatches = maxBatches;
@@ -81,6 +82,7 @@ public class TimeoutScanJob {
     }
 
     @Scheduled(fixedDelayString = "${peergrab.timeout.scan-interval-ms:5000}", scheduler = "fastTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="TimeoutScanJob", lockAtMostFor="PT1M", lockAtLeastFor="PT1S")
     public void scan() {
         retryFailed();
         long startedAt = nanoTime.getAsLong();
@@ -119,7 +121,7 @@ public class TimeoutScanJob {
                     continue;
                 }
                 try {
-                    switch (timeoutTransferUseCase.handleTimeout(errand.id(), errand.round())) {
+                    switch (timeoutTransferService.handleTimeout(errand.id(), errand.round())) {
                         case TRANSFERRED -> transferred++;
                         case REVERTED -> reverted++;
                         case SKIPPED -> skipped++;
@@ -184,7 +186,7 @@ public class TimeoutScanJob {
                     retryQueue.complete(ScanRetryQueue.Type.CONFIRM_TIMEOUT, item);
                     continue;
                 }
-                timeoutTransferUseCase.handleTimeout(item.errandId(), item.round());
+                timeoutTransferService.handleTimeout(item.errandId(), item.round());
                 retryQueue.complete(ScanRetryQueue.Type.CONFIRM_TIMEOUT, item);
             } catch (RuntimeException e) {
                 log.warn("重试超时流转失败 errandId={} round={}", item.errandId(), item.round(), e);

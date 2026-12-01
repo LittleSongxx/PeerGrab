@@ -41,6 +41,7 @@ public enum ErrorCode {
     // 确认与流转
     NOT_CURRENT_GRABBER("你不是当前抢中者"),
     ALREADY_CONFIRMED("任务已确认"),
+    CONFIRM_DEADLINE_EXPIRED("确认时限已过，任务将自动流转"),
     TRANSFER_SKIPPED("流转已失效（状态或轮次不匹配）"),
     NO_CANDIDATE("候选队列为空"),
 
@@ -49,6 +50,48 @@ public enum ErrorCode {
     NOT_ARBITRABLE("任务当前不可仲裁"),
     ROLE_NOT_ALLOWED("当前身份不能参与交易"),
     TOO_MANY_ATTEMPTS("尝试次数过多，请稍后再试"),
+    ADMIN_ONLY("需要管理员权限"),
+    USER_NOT_FOUND("用户不存在"),
+    USER_DISABLED("账号已被禁用"),
+    USERNAME_TAKEN("用户名已被占用"),
+    INVALID_CREDENTIALS("用户名或密码错误"),
+
+    // 学生认证/文件
+    STUDENT_NOT_VERIFIED("请先完成学生认证"),
+    VERIFICATION_NOT_FOUND("学生认证记录不存在"),
+    VERIFICATION_ALREADY_PENDING("已有待审核的学生认证"),
+    FILE_NOT_FOUND("文件不存在"),
+    FILE_TOO_LARGE("文件超过大小限制"),
+    FILE_STORAGE_FULL("上传存储空间不足，请稍后再试"),
+    FILE_TYPE_NOT_ALLOWED("文件类型不允许"),
+
+    // 争议/仲裁
+    DISPUTE_NOT_FOUND("争议不存在"),
+    DISPUTE_NOT_OPEN("争议当前不可处理"),
+    EVIDENCE_NOT_ALLOWED("无权提交该争议证据"),
+    ARBITRATION_SPLIT_INVALID("部分分账金额不合法"),
+    ARBITRATION_NOT_FOUND("裁决记录不存在"),
+
+    // 评价
+    REVIEW_NOT_ALLOWED("当前状态不允许评价"),
+    ALREADY_REVIEWED("该任务你已经评价过"),
+    REVIEW_NOT_FOUND("评价不存在"),
+
+    // 支付/提现
+    PAYMENT_FAILED("支付失败，请稍后重试"),
+    RECHARGE_NOT_FOUND("充值单不存在"),
+    WITHDRAW_INSUFFICIENT("可提现余额不足"),
+    WITHDRAW_NOT_PENDING("提现申请不在待审核状态"),
+    WITHDRAW_NOT_FOUND("提现申请不存在"),
+    HOLD_NOT_FOUND("冻结记录不存在"),
+
+    // 定价
+    INVALID_BUILDING("楼栋不存在或不属于该校区"),
+    PRICING_RULE_NOT_FOUND("该校区/任务类型没有可用计价规则"),
+    QUOTE_REQUIRED("缺少服务端报价"),
+
+    // 候选队列
+    CANDIDATE_CLAIM_CONFLICT("候选租约已被其他请求领取"),
 
     // 通用
     UNAUTHORIZED("未登录或会话已过期"),

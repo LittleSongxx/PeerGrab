@@ -1,0 +1,44 @@
+package com.peergrab.core.service.query;
+
+import com.peergrab.core.model.payment.RechargeOrder;
+import com.peergrab.core.model.payment.WithdrawRequest;
+import com.peergrab.core.repository.payment.PaymentRepository;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+/** 充值单 / 提现申请读模型：用户看自己的，管理员看待审核队列。 */
+@Service
+public class PaymentQueryService {
+
+    private static final int MAX_PAGE_SIZE = 50;
+
+    private final PaymentRepository payments;
+
+    public PaymentQueryService(PaymentRepository payments) {
+        this.payments = payments;
+    }
+
+    public List<RechargeOrder> recharges(long userId, int page, int size) {
+        int normalized = PageBounds.size(size, MAX_PAGE_SIZE);
+        return payments.listRecharges(userId, normalized, PageBounds.offset(page, normalized));
+    }
+
+    public long rechargeCount(long userId) {
+        return payments.countRecharges(userId);
+    }
+
+    public List<WithdrawRequest> withdrawals(long userId, int page, int size) {
+        int normalized = PageBounds.size(size, MAX_PAGE_SIZE);
+        return payments.listWithdrawsByUser(userId, normalized, PageBounds.offset(page, normalized));
+    }
+
+    public long withdrawCount(long userId) {
+        return payments.countWithdrawsByUser(userId);
+    }
+
+    /** 管理员队列：默认 PENDING，按创建时间升序（先到先审）。 */
+    public List<WithdrawRequest> withdrawalsByStatus(WithdrawRequest.Status status, int limit) {
+        return payments.listWithdrawsByStatus(status, PageBounds.size(limit, MAX_PAGE_SIZE));
+    }
+}

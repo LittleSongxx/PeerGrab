@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.GrabRequestRecoveryUseCase;
+import com.peergrab.core.service.trade.GrabRequestRecoveryService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -16,20 +16,21 @@ import org.springframework.stereotype.Component;
  * 恢复逻辑完全以数据库为入口，不扫 Redis key，避免"Redis 里有什么"成为事实来源。</p>
  */
 @Component
+@WorkerRole("critical")
 @ConditionalOnProperty(name = "peergrab.grab-request.recovery-enabled", havingValue = "true", matchIfMissing = true)
 public class GrabRequestRecoveryJob {
 
     private static final Logger log = LoggerFactory.getLogger(GrabRequestRecoveryJob.class);
 
-    private final GrabRequestRecoveryUseCase recoveryUseCase;
+    private final GrabRequestRecoveryService recoveryService;
     private final int batchSize;
 
-    public GrabRequestRecoveryJob(GrabRequestRecoveryUseCase recoveryUseCase,
+    public GrabRequestRecoveryJob(GrabRequestRecoveryService recoveryService,
                                   @Value("${peergrab.grab-request.recovery-batch:200}") int batchSize) {
         if (batchSize < 1) {
             throw new IllegalArgumentException("恢复批次数必须为正");
         }
-        this.recoveryUseCase = recoveryUseCase;
+        this.recoveryService = recoveryService;
         this.batchSize = batchSize;
     }
 
@@ -37,7 +38,7 @@ public class GrabRequestRecoveryJob {
             scheduler = "fastTaskScheduler")
     public void run() {
         try {
-            recoveryUseCase.expireBatch(batchSize);
+            recoveryService.expireBatch(batchSize);
         } catch (RuntimeException e) {
             log.warn("抢单请求恢复扫描失败，下一轮重试", e);
         }

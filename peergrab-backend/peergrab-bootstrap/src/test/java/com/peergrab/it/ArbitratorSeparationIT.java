@@ -1,10 +1,10 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.ArbitrateErrandUseCase;
-import com.peergrab.application.usecase.GrabErrandUseCase;
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.domain.errand.model.ArbitrationFavor;
-import com.peergrab.domain.errand.model.ErrandType;
+import com.peergrab.core.service.trade.ArbitrateErrandService;
+import com.peergrab.core.service.trade.GrabErrandService;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.model.errand.ArbitrationFavor;
+import com.peergrab.core.model.errand.ErrandType;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import org.junit.jupiter.api.*;
@@ -28,9 +28,9 @@ class ArbitratorSeparationIT {
     private static final long RUNNER = 2001L;
     private static final long BASE = 960_000_000_000L;
 
-    @Autowired PublishErrandUseCase publishUseCase;
-    @Autowired GrabErrandUseCase grabUseCase;
-    @Autowired ArbitrateErrandUseCase arbitrateUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
+    @Autowired ArbitrateErrandService arbitrateService;
     @Autowired JdbcTemplate jdbc;
 
     @BeforeAll
@@ -55,8 +55,8 @@ class ArbitratorSeparationIT {
     @Test
     @DisplayName("仲裁员不能发布任务")
     void arbitratorCannotPublish() {
-        BizException ex = assertThrows(BizException.class, () -> publishUseCase.publish(
-                new PublishErrandUseCase.Command(1L, ARBITRATOR, ErrandType.DELIVERY,
+        BizException ex = assertThrows(BizException.class, () -> publishService.publish(
+                new PublishErrandService.Command(1L, ARBITRATOR, ErrandType.DELIVERY,
                         "arbitrator_publish", 1000L, 1, UUID.randomUUID().toString())));
         assertEquals(ErrorCode.ROLE_NOT_ALLOWED, ex.code());
     }
@@ -64,9 +64,9 @@ class ArbitratorSeparationIT {
     @Test
     @DisplayName("仲裁员不能抢单")
     void arbitratorCannotGrab() {
-        var pub = publishUseCase.publish(new PublishErrandUseCase.Command(
+        var pub = publishService.publish(new PublishErrandService.Command(
                 1L, PUBLISHER, ErrandType.DELIVERY, "arbitrator_grab", 1000L, 1));
-        var result = grabUseCase.grab(new GrabErrandUseCase.Command(
+        var result = grabService.grab(new GrabErrandService.Command(
                 pub.errandId(), ARBITRATOR, UUID.randomUUID().toString()));
         assertFalse(result.grabbed());
         assertEquals(ErrorCode.ROLE_NOT_ALLOWED, result.code());
@@ -87,7 +87,7 @@ class ArbitratorSeparationIT {
                 """, BASE + 8, errandId, PUBLISHER);
 
         BizException ex = assertThrows(BizException.class, () ->
-                arbitrateUseCase.arbitrate(errandId, ArbitrationFavor.RUNNER, ARBITRATOR));
+                arbitrateService.arbitrate(errandId, ArbitrationFavor.RUNNER, ARBITRATOR));
         assertEquals(ErrorCode.ROLE_NOT_ALLOWED, ex.code());
     }
 }

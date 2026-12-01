@@ -1,8 +1,8 @@
 package com.peergrab.worker;
 
-import com.peergrab.domain.errand.ports.LocalMessageRepository;
-import com.peergrab.domain.errand.ports.DelayMessagePort;
-import com.peergrab.infrastructure.config.NoopDelayMessageAdapter;
+import com.peergrab.core.repository.errand.LocalMessageRepository;
+import com.peergrab.core.integration.messaging.DelayMessageSender;
+import com.peergrab.core.integration.messaging.NoopDelayMessageAdapter;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -24,7 +24,7 @@ class LocalMessageRetryJobTest {
     @Test
     void budget_exhaustion_releases_unprocessed_claims() {
         LocalMessageRepository repository = mock(LocalMessageRepository.class);
-        DelayMessagePort mq = mock(DelayMessagePort.class);
+        DelayMessageSender mq = mock(DelayMessageSender.class);
         var first = new LocalMessageRepository.ClaimedMessage(
                 new LocalMessageRepository.PendingMessage(1L, "timeout:1:0",
                         "topic", "{}", Instant.now(), 0), "claim-1");
@@ -48,7 +48,7 @@ class LocalMessageRetryJobTest {
     @Test
     void failedImmediateSendCanBeRetriedAndMarkedSentByWorker() {
         LocalMessageRepository repository = mock(LocalMessageRepository.class);
-        DelayMessagePort mq = mock(DelayMessagePort.class);
+        DelayMessageSender mq = mock(DelayMessageSender.class);
         var message = new LocalMessageRepository.PendingMessage(1L, "timeout:42:0",
                 "errand-confirm-timeout", "{}", Instant.now().plusSeconds(300), 0);
         var claim = new LocalMessageRepository.ClaimedMessage(message, "claim-1");

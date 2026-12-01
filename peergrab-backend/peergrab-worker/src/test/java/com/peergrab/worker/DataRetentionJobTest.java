@@ -24,14 +24,16 @@ class DataRetentionJobTest {
         jdbc.responses.add(new int[]{7});             // notification
         jdbc.responses.add(new int[]{1});             // sync_diff
         jdbc.responses.add(new int[]{0});             // grab_request
+        // 同一张 candidate_offer 的两条 DELETE 共用识别键，按调用顺序给出两条响应。
+        jdbc.responses.add(new int[]{2, 1});          // candidate_offer(terminal) + stale claim
 
         DataRetentionJob job = new DataRetentionJob(jdbc, true, 500, 20,
-                7, 30, 30, 180, 90, 30);
+                7, 30, 30, 180, 90, 30, 7);
         job.run();
 
-        assertEquals(6, jdbc.distinctTables(), "六张可清理表各清理一次（含分批重复调用）");
+        assertEquals(7, jdbc.distinctTables(), "七张可清理表各清理一次（含分批重复调用）");
         assertEquals(3, jdbc.callsFor("local_message"), "满批后继续删，尾批后停止");
-        assertEquals(1023, jdbc.totalRemoved);
+        assertEquals(1026, jdbc.totalRemoved);
     }
 
     @Test
@@ -44,16 +46,16 @@ class DataRetentionJobTest {
         jdbc.responses.add(new int[]{1}); // notification
         jdbc.responses.add(new int[]{1}); // sync_diff
 
-        new DataRetentionJob(jdbc, true, 500, 20, 7, 30, 30, 180, 90, 30).run();
+        new DataRetentionJob(jdbc, true, 500, 20, 7, 30, 30, 180, 90, 30, 7).run();
 
-        assertEquals(5, jdbc.successfulTables(), "local_message 失败后其余 5 张表仍继续");
+        assertEquals(6, jdbc.successfulTables(), "local_message 失败后其余 6 张表仍继续");
     }
 
     @Test
     @DisplayName("关闭保留策略时不执行任何删除")
     void disabledSkipsEverything() {
         RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate();
-        new DataRetentionJob(jdbc, false, 500, 20, 7, 30, 30, 180, 90, 30).run();
+        new DataRetentionJob(jdbc, false, 500, 20, 7, 30, 30, 180, 90, 30, 7).run();
         assertEquals(0, jdbc.totalCalls);
     }
 
@@ -105,11 +107,11 @@ class DataRetentionJobTest {
 
         private String identify(String sql) {
             for (String table : List.of("local_message", "fund_event_outbox", "publish_request",
-                    "notification", "recon_diff", "sync_diff", "grab_request")) {
+                    "notification", "recon_diff", "sync_diff", "grab_request", "candidate_offer")) {
                 if (sql.contains(" " + table) || sql.contains(table + "\n")) return table;
             }
             for (String table : List.of("local_message", "fund_event_outbox", "publish_request",
-                    "notification", "recon_diff", "sync_diff", "grab_request")) {
+                    "notification", "recon_diff", "sync_diff", "grab_request", "candidate_offer")) {
                 if (sql.contains(table)) return table;
             }
             throw new IllegalArgumentException(sql);

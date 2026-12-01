@@ -4,12 +4,30 @@
 name: ${COMPOSE_PROJECT_NAME:-peergrab-edge}
 
 services:
+  migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.backend
+      target: app
+    command: ["--peergrab.migration.only=true", "--spring.flyway.enabled=true"]
+    environment:
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx192m
+      SPRING_DATASOURCE_URL: ${PEERGRAB_JDBC_URL:?Set the shared MySQL JDBC URL}
+      SPRING_DATASOURCE_USERNAME: ${PEERGRAB_DB_USER:?Set the MySQL application user}
+      SPRING_DATASOURCE_PASSWORD: ${PEERGRAB_DB_PASSWORD:?Set the MySQL application password}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 2
+      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: 0
+    mem_limit: 384m
+    cpus: 0.5
+    restart: "no"
+
   app:
     build:
       context: ..
       dockerfile: docker/Dockerfile.backend
       target: app
     environment:
+      SPRING_FLYWAY_ENABLED: "false"
       JAVA_TOOL_OPTIONS: ${PEERGRAB_APP_JAVA_OPTIONS:--Xms128m -Xmx768m}
       TZ: Asia/Shanghai
       SPRING_DATASOURCE_URL: ${PEERGRAB_JDBC_URL:?Set the shared MySQL JDBC URL}
@@ -33,13 +51,19 @@ services:
       PEERGRAB_AUTH_DEMO_PASSWORD_9001: ${PEERGRAB_AUTH_DEMO_PASSWORD_9001:?Set demo password}
       # 可选：设置后 /api/internal/** 额外要求 X-Internal-Token；留空=不启用。
       PEERGRAB_INTERNAL_TOKEN: "${PEERGRAB_INTERNAL_TOKEN:-}"
-      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db,snowflakeLease
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db,snowflakeLease,runtimeContract
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
       interval: 10s
       timeout: 5s
       retries: 12
       start_period: 90s
+    mem_limit: 1152m
+    cpus: 2.0
+    stop_grace_period: 45s
     restart: unless-stopped
 
   worker:
@@ -48,6 +72,10 @@ services:
       dockerfile: docker/Dockerfile.backend
       target: worker
     environment:
+      PEERGRAB_WORKER_ROLES_CRITICAL: "${PEERGRAB_WORKER_ROLES_CRITICAL:-true}"
+      PEERGRAB_WORKER_ROLES_DELIVERY: "${PEERGRAB_WORKER_ROLES_DELIVERY:-true}"
+      PEERGRAB_WORKER_ROLES_MAINTENANCE: "${PEERGRAB_WORKER_ROLES_MAINTENANCE:-true}"
+      SPRING_FLYWAY_ENABLED: "false"
       JAVA_TOOL_OPTIONS: ${PEERGRAB_WORKER_JAVA_OPTIONS:--Xms128m -Xmx512m}
       TZ: Asia/Shanghai
       SPRING_DATASOURCE_URL: ${PEERGRAB_JDBC_URL:?Set the shared MySQL JDBC URL}
@@ -59,12 +87,18 @@ services:
       PEERGRAB_MQ_ENABLED: "true"
       PEERGRAB_WORKER_ID: 2
       PEERGRAB_WORKER_LEASE_CLOSE_ON_LOSS: "true"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8082/actuator/health/readiness"]
       interval: 10s
       timeout: 5s
       retries: 6
       start_period: 60s
+    mem_limit: 768m
+    cpus: 1.0
+    stop_grace_period: 45s
     restart: unless-stopped
 
   frontend:

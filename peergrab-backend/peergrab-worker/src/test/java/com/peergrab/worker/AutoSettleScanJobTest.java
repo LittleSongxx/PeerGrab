@@ -1,10 +1,14 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.SettleErrandUseCase;
-import com.peergrab.domain.errand.model.Errand;
-import com.peergrab.domain.errand.model.ErrandStatus;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.domain.errand.ports.ErrandRepository;
+import java.util.stream.IntStream;
+
+import com.peergrab.shared.Result;
+
+import com.peergrab.core.service.trade.SettleErrandService;
+import com.peergrab.core.model.errand.Errand;
+import com.peergrab.core.model.errand.ErrandStatus;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.repository.errand.ErrandRepository;
 import com.peergrab.shared.Money;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
@@ -15,7 +19,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.stream.IntStream;
 
 import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -25,7 +28,7 @@ class AutoSettleScanJobTest {
     @Test
     void a_failing_old_task_does_not_starve_later_due_tasks() {
         ErrandRepository repository = mock(ErrandRepository.class);
-        SettleErrandUseCase settle = mock(SettleErrandUseCase.class);
+        SettleErrandService settle = mock(SettleErrandService.class);
         ScanRetryQueue retry = mock(ScanRetryQueue.class);
         when(retry.claimDue(ScanRetryQueue.Type.AUTO_SETTLE, 50)).thenReturn(List.of());
         when(retry.trackedRounds(eq(ScanRetryQueue.Type.AUTO_SETTLE), anyList())).thenReturn(Map.of());
@@ -50,7 +53,7 @@ class AutoSettleScanJobTest {
     @Test
     void failed_retry_registration_keeps_cursor_before_failed_task() {
         ErrandRepository repository = mock(ErrandRepository.class);
-        SettleErrandUseCase settle = mock(SettleErrandUseCase.class);
+        SettleErrandService settle = mock(SettleErrandService.class);
         ScanRetryQueue retry = mock(ScanRetryQueue.class);
         Instant firstTime = Instant.parse("2026-01-01T00:00:00Z");
         when(retry.claimDue(ScanRetryQueue.Type.AUTO_SETTLE, 50)).thenReturn(List.of());
@@ -73,7 +76,7 @@ class AutoSettleScanJobTest {
     @Test
     void due_retry_is_processed_after_worker_recreation() {
         ErrandRepository repository = mock(ErrandRepository.class);
-        SettleErrandUseCase settle = mock(SettleErrandUseCase.class);
+        SettleErrandService settle = mock(SettleErrandService.class);
         ScanRetryQueue retry = mock(ScanRetryQueue.class);
         ScanRetryQueue.RetryItem item = new ScanRetryQueue.RetryItem(1, 0, 2, "lease-token");
         when(retry.claimDue(ScanRetryQueue.Type.AUTO_SETTLE, 50)).thenReturn(List.of(item));
@@ -90,7 +93,7 @@ class AutoSettleScanJobTest {
     @Test
     void failing_due_retry_is_rescheduled_without_blocking_fresh_scan() {
         ErrandRepository repository = mock(ErrandRepository.class);
-        SettleErrandUseCase settle = mock(SettleErrandUseCase.class);
+        SettleErrandService settle = mock(SettleErrandService.class);
         ScanRetryQueue retry = mock(ScanRetryQueue.class);
         ScanRetryQueue.RetryItem item = new ScanRetryQueue.RetryItem(1, 0, 2, "lease-token");
         Instant firstTime = Instant.parse("2026-01-01T00:00:00Z");
@@ -111,7 +114,7 @@ class AutoSettleScanJobTest {
     @Test
     void one_invocation_drains_multiple_pages_without_waiting_for_next_schedule() {
         ErrandRepository repository = mock(ErrandRepository.class);
-        SettleErrandUseCase settle = mock(SettleErrandUseCase.class);
+        SettleErrandService settle = mock(SettleErrandService.class);
         ScanRetryQueue retry = mock(ScanRetryQueue.class);
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         List<Errand> first = new ArrayList<>();
@@ -143,14 +146,14 @@ class AutoSettleScanJobTest {
     @Test
     void one_page_uses_transactional_batch_and_does_not_replay_single_rows() {
         ErrandRepository repository = mock(ErrandRepository.class);
-        SettleErrandUseCase settle = mock(SettleErrandUseCase.class);
+        SettleErrandService settle = mock(SettleErrandService.class);
         ScanRetryQueue retry = mock(ScanRetryQueue.class);
         Instant firstTime = Instant.parse("2026-01-01T00:00:00Z");
         List<Errand> due = List.of(errand(1, firstTime), errand(2, firstTime.plusSeconds(1)));
         when(retry.claimDue(ScanRetryQueue.Type.AUTO_SETTLE, 50)).thenReturn(List.of());
         when(retry.trackedRounds(eq(ScanRetryQueue.Type.AUTO_SETTLE), anyList())).thenReturn(Map.of());
         when(repository.findAutoSettleDueAfter(0, null, 0, 200)).thenReturn(due);
-        when(settle.settleAutoBatch(due)).thenReturn(new SettleErrandUseCase.BatchResult(2, 0));
+        when(settle.settleAutoBatch(due)).thenReturn(new SettleErrandService.BatchResult(2, 0));
 
         new AutoSettleScanJob(repository, settle, retry).scan();
 
@@ -161,14 +164,14 @@ class AutoSettleScanJobTest {
     @Test
     void conflict_result_enters_durable_retry_queue() {
         ErrandRepository repository = mock(ErrandRepository.class);
-        SettleErrandUseCase settle = mock(SettleErrandUseCase.class);
+        SettleErrandService settle = mock(SettleErrandService.class);
         ScanRetryQueue retry = mock(ScanRetryQueue.class);
         Instant due = Instant.parse("2026-01-01T00:00:00Z");
         when(retry.claimDue(ScanRetryQueue.Type.AUTO_SETTLE, 50)).thenReturn(List.of());
         when(retry.trackedRounds(eq(ScanRetryQueue.Type.AUTO_SETTLE), anyList())).thenReturn(Map.of());
         when(repository.findAutoSettleDueAfter(0, null, 0, 200)).thenReturn(List.of(errand(1, due)));
         when(settle.settleAutoBatch(anyList())).thenThrow(new IllegalStateException("batch conflict"));
-        when(settle.settle(1, Errand.SYSTEM_OPERATOR)).thenReturn(SettleErrandUseCase.Result.CONFLICT);
+        when(settle.settle(1, Errand.SYSTEM_OPERATOR)).thenReturn(SettleErrandService.Result.CONFLICT);
 
         new AutoSettleScanJob(repository, settle, retry).scan();
 

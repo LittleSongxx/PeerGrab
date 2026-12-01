@@ -1,6 +1,6 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.query.CacheConsistencyCheckUseCase;
+import com.peergrab.core.service.query.CacheConsistencyCheckService;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -9,16 +9,18 @@ import org.springframework.stereotype.Component;
  * worker 只负责"每 5 分钟触发一次"。
  */
 @Component
+@WorkerRole("maintenance")
 public class CacheConsistencyCheckScheduler {
 
-    private final CacheConsistencyCheckUseCase checkUseCase;
+    private final CacheConsistencyCheckService checkService;
 
-    public CacheConsistencyCheckScheduler(CacheConsistencyCheckUseCase checkUseCase) {
-        this.checkUseCase = checkUseCase;
+    public CacheConsistencyCheckScheduler(CacheConsistencyCheckService checkService) {
+        this.checkService = checkService;
     }
 
     @Scheduled(fixedDelayString = "${peergrab.cache.check-interval-ms:300000}", scheduler = "maintenanceTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="cache-check", lockAtMostFor="PT10M", lockAtLeastFor="PT1M")
     public void check() {
-        checkUseCase.runOnce();
+        checkService.runOnce();
     }
 }

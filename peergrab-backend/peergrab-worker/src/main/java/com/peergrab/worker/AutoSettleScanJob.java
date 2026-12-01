@@ -1,9 +1,11 @@
 package com.peergrab.worker;
 
-import com.peergrab.application.usecase.SettleErrandUseCase;
-import com.peergrab.domain.errand.model.Errand;
-import com.peergrab.domain.errand.model.ErrandStatus;
-import com.peergrab.domain.errand.ports.ErrandRepository;
+import com.peergrab.shared.Result;
+
+import com.peergrab.core.service.trade.SettleErrandService;
+import com.peergrab.core.model.errand.Errand;
+import com.peergrab.core.model.errand.ErrandStatus;
+import com.peergrab.core.repository.errand.ErrandRepository;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -27,17 +29,18 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 自动结算兜底扫描：每 5 秒扫一次 DELIVERED 超过窗口的任务。
  *
  * 与超时流转的兜底扫描（TimeoutScanJob）是同一个模式：
- * 主通道是 MQ 定时消息追实时性，本 job 追不丢。靠 SettleErrandUseCase 的
+ * 主通道是 MQ 定时消息追实时性，本 job 追不丢。靠 SettleErrandService 的
  * 幂等三道闸门保证"主通道和兜底同时到达也不会重复打钱"。
  */
 @Component
+@WorkerRole("critical")
 public class AutoSettleScanJob {
 
     private static final Logger log = LoggerFactory.getLogger(AutoSettleScanJob.class);
     private static final int RETRY_LIMIT = 50;
 
     private final ErrandRepository errandRepository;
-    private final SettleErrandUseCase settleUseCase;
+    private final SettleErrandService settleService;
     private final ScanRetryQueue retryQueue;
     private final int batchLimit;
     private final int maxBatches;
@@ -59,26 +62,26 @@ public class AutoSettleScanJob {
 
     @Autowired
     public AutoSettleScanJob(ErrandRepository errandRepository,
-                             SettleErrandUseCase settleUseCase,
+                             SettleErrandService settleService,
                              ScanRetryQueue retryQueue,
                              MeterRegistry registry,
                              @Value("${peergrab.settle.scan-batch-size:100}") int batchSize,
                              @Value("${peergrab.settle.scan-max-batches:5}") int maxBatches,
                              @Value("${peergrab.settle.scan-max-run-ms:30000}") long maxRunMs) {
-        this(errandRepository, settleUseCase, retryQueue, registry,
+        this(errandRepository, settleService, retryQueue, registry,
                 batchSize, maxBatches, maxRunMs, System::nanoTime);
     }
 
     /** Lightweight constructor retained for unit tests and non-Spring callers. */
     AutoSettleScanJob(ErrandRepository errandRepository,
-                      SettleErrandUseCase settleUseCase,
+                      SettleErrandService settleService,
                       ScanRetryQueue retryQueue) {
-        this(errandRepository, settleUseCase, retryQueue, new SimpleMeterRegistry(),
+        this(errandRepository, settleService, retryQueue, new SimpleMeterRegistry(),
                 200, 5, 30_000, System::nanoTime);
     }
 
     AutoSettleScanJob(ErrandRepository errandRepository,
-                      SettleErrandUseCase settleUseCase,
+                      SettleErrandService settleService,
                       ScanRetryQueue retryQueue,
                       MeterRegistry registry,
                       int batchSize,
@@ -89,7 +92,7 @@ public class AutoSettleScanJob {
             throw new IllegalArgumentException("auto-settle scan limits must be positive");
         }
         this.errandRepository = errandRepository;
-        this.settleUseCase = settleUseCase;
+        this.settleService = settleService;
         this.retryQueue = retryQueue;
         this.batchLimit = batchSize;
         this.maxBatches = maxBatches;
@@ -140,6 +143,7 @@ public class AutoSettleScanJob {
     }
 
     @Scheduled(fixedDelayString = "${peergrab.settle.scan-interval-ms:5000}", scheduler = "fastTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="AutoSettleScanJob", lockAtMostFor="PT1M", lockAtLeastFor="PT1S")
     public void scan() {
         long started = nanoTime.getAsLong();
         try {
@@ -177,7 +181,7 @@ public class AutoSettleScanJob {
                     batchAttemptCounter.increment();
                     long batchStarted = nanoTime.getAsLong();
                     try {
-                        SettleErrandUseCase.BatchResult result = settleUseCase.settleAutoBatch(candidates);
+                        SettleErrandService.BatchResult result = settleService.settleAutoBatch(candidates);
                         batchSettledCounter.increment(result.settled());
                         batchSkippedCounter.increment(result.skipped());
                         batchSettleTimer.record(nanoTime.getAsLong() - batchStarted, TimeUnit.NANOSECONDS);
@@ -243,9 +247,9 @@ public class AutoSettleScanJob {
     private boolean settleOneWithRetry(Errand errand, AtomicInteger failures) {
         long settleStarted = nanoTime.getAsLong();
         try {
-            SettleErrandUseCase.Result result =
-                    settleUseCase.settle(errand.id(), Errand.SYSTEM_OPERATOR);
-            if (result == SettleErrandUseCase.Result.CONFLICT) {
+            SettleErrandService.Result result =
+                    settleService.settle(errand.id(), Errand.SYSTEM_OPERATOR);
+            if (result == SettleErrandService.Result.CONFLICT) {
                 // escrow/errand 状态不一致不是幂等成功：登记重试并暴露失败，避免资金永久滞留且无人知晓。
                 IllegalStateException conflict =
                         new IllegalStateException("auto settle conflict errandId=" + errand.id());
@@ -291,9 +295,9 @@ public class AutoSettleScanJob {
                     retryQueue.complete(ScanRetryQueue.Type.AUTO_SETTLE, item);
                     continue;
                 }
-                SettleErrandUseCase.Result result =
-                        settleUseCase.settle(item.errandId(), Errand.SYSTEM_OPERATOR);
-                if (result == SettleErrandUseCase.Result.CONFLICT) {
+                SettleErrandService.Result result =
+                        settleService.settle(item.errandId(), Errand.SYSTEM_OPERATOR);
+                if (result == SettleErrandService.Result.CONFLICT) {
                     retryQueue.reschedule(ScanRetryQueue.Type.AUTO_SETTLE, item,
                             new IllegalStateException("auto settle conflict errandId=" + item.errandId()));
                     continue;

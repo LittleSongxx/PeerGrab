@@ -9,14 +9,11 @@
   <version>1.0.0-SNAPSHOT</version>
   <packaging>pom</packaging>
   <name>PeerGrab</name>
-  <description>校园跑腿抢单市场 - DDD 洋葱架构高并发后端</description>
+  <description>校园跑腿抢单市场 - 传统分层与独立后台任务后端</description>
 
   <modules>
     <module>peergrab-shared</module>
-    <module>peergrab-domain</module>
-    <module>peergrab-application</module>
-    <module>peergrab-infrastructure</module>
-    <module>peergrab-presentation</module>
+    <module>peergrab-core</module>
     <module>peergrab-bootstrap</module>
     <module>peergrab-worker</module>
     <module>peergrab-bench</module>
@@ -34,7 +31,6 @@
     <archunit.version>1.3.0</archunit.version>
     <!-- 只有 5.x 客户端支持任意时间定时消息（setDeliveryTimestamp） -->
     <rocketmq.version>5.2.0</rocketmq.version>
-    <sentinel.version>1.8.8</sentinel.version>
     <shardingsphere.version>5.5.2</shardingsphere.version>
   </properties>
 
@@ -56,24 +52,12 @@
       </dependency>
       <dependency>
         <groupId>com.peergrab</groupId>
-        <artifactId>peergrab-domain</artifactId>
+        <artifactId>peergrab-core</artifactId>
         <version>${project.version}</version>
       </dependency>
-      <dependency>
-        <groupId>com.peergrab</groupId>
-        <artifactId>peergrab-application</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.peergrab</groupId>
-        <artifactId>peergrab-infrastructure</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.peergrab</groupId>
-        <artifactId>peergrab-presentation</artifactId>
-        <version>${project.version}</version>
-      </dependency>
+
+
+
 
       <!-- 三方 -->
       <dependency>
@@ -99,17 +83,6 @@
         <groupId>org.apache.shardingsphere</groupId>
         <artifactId>shardingsphere-jdbc</artifactId>
         <version>${shardingsphere.version}</version>
-      </dependency>
-      <!-- P7：抢单热点参数限流，按 errandId 维度快速失败，保护 Redis Lua 与 DB CAS。 -->
-      <dependency>
-        <groupId>com.alibaba.csp</groupId>
-        <artifactId>sentinel-core</artifactId>
-        <version>${sentinel.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.alibaba.csp</groupId>
-        <artifactId>sentinel-parameter-flow-control</artifactId>
-        <version>${sentinel.version}</version>
       </dependency>
       <!-- P5：JWT 与 Session 双实现，由 peergrab.auth.mode 切换 -->
       <dependency>
@@ -173,6 +146,10 @@
             <include>**/*Tests.java</include>
             <include>**/*IT.java</include>
           </includes>
+          <systemPropertyVariables>
+            <!-- Bound cached Spring contexts: each owns JDBC/Redis pools. -->
+            <spring.test.context.cache.maxSize>4</spring.test.context.cache.maxSize>
+          </systemPropertyVariables>
         </configuration>
       </plugin>
     </plugins>

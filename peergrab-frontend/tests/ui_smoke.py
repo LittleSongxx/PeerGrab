@@ -16,7 +16,7 @@ import traceback
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 import mock_api
 
@@ -92,7 +92,8 @@ def login_page_renders(browser, base):
     context, page, _ = open_app(browser, base, user=None)
     try:
         expect(page.locator('[data-testid="login-form"]').count() == 1, "登录表单应存在")
-        expect(page.locator('[data-testid^="identity-"]').count() == 4, "应有 4 个演示身份")
+        expect(page.locator('[data-testid^="identity-"]').count() == 5, "应有 5 个演示身份（含 9002 管理员）")
+        expect(page.locator('[data-testid="identity-9002"]').count() == 1, "应有 9002 管理员身份")
         expect("PeerGrab" in page.locator("body").inner_text(), "登录页应展示品牌")
     finally:
         context.close()
@@ -279,6 +280,31 @@ def publish_success_updates_wallet(browser, base):
 
 
 @case
+def publish_success_shows_server_escrow_instead_of_stale_preview(browser, base):
+    context, page, _ = open_app(browser, base, 1001)
+    try:
+        def published_response(route, request):
+            if request.method != "POST":
+                route.fallback()
+                return
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({
+                "code": "OK", "message": "OK",
+                "data": {"errandId": "published-with-original-quote", "status": "PUBLISHED",
+                         "frozenCents": "300"},
+            }))
+
+        context.route("**/api/errands", published_response)
+        mock_api.goto_hash(page, base, "/publish")
+        page.locator("#publish-title").fill("沿用原报价的发布重试")
+        page.locator("[data-testid=publish-reward]").fill("12.34")
+        page.locator("[data-testid=publish-submit]").click()
+        wait_toast(page, "任务已发布并完成资金托管")
+        expect("¥3.00 已托管" in body_text(page), "成功提示必须使用服务端实际托管金额")
+    finally:
+        context.close()
+
+
+@case
 def grab_confirm_flow(browser, base):
     context, page, _ = open_app(browser, base, 2001)
     try:
@@ -398,7 +424,13 @@ def grab_v2_replay_is_idempotent(browser, base):
     try:
         result = page.evaluate(
             """async () => {
-              const token = localStorage.getItem('peergrab_token');
+              const refreshed = await (await fetch('/api/auth/refresh', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}',
+              })).json();
+              const token = refreshed.data.accessToken;
               const requestId = '00000000-0000-4000-8000-000000000001';
               const url = '/api/errands/215731113107132416/grab-v2';
               const init = {
@@ -670,6 +702,318 @@ def console_errors_are_clean(browser, base):
         expect(not unexpected, f"存在 console error: {unexpected[:5]}")
     finally:
         context.close()
+
+
+
+# ============================================================
+# Phase 9 新页面/新角色/新表单的 mock UI 契约回归
+# ============================================================
+
+@case
+def register_page_creates_account(browser, base):
+    context, page, state = open_app(browser, base, user=None)
+    try:
+        page.get_by_role("link", name="注册新账号").click()
+        page.wait_for_selector('[data-testid="register-form"]', timeout=6000)
+        page.locator('[data-testid="register-username"]').fill("newuser01")
+        page.locator('[data-testid="register-display-name"]').fill("新同学")
+        page.locator('[data-testid="register-password"]').fill("secret12")
+        page.locator('[data-testid="register-submit"]').click()
+        page.wait_for_selector('[data-testid="square-page"]', timeout=8000)
+        expect(any(meta["username"] == "newuser01" for meta in state.p9_users.values()),
+               "注册应写入 mock 用户表")
+    finally:
+        context.close()
+
+
+@case
+def role_guard_blocks_admin_for_user(browser, base):
+    context, page, _ = open_app(browser, base, 2001)
+    try:
+        mock_api.goto_hash(page, base, "/admin")
+        page.wait_for_selector('[data-testid="square-page"]', timeout=8000)
+        expect(page.locator('[data-testid="admin-page"]').count() == 0, "非 ADMIN 不应看到管理台")
+        expect(page.locator('[data-testid="nav-admin"]').count() == 0, "非 ADMIN 不应看到管理入口")
+    finally:
+        context.close()
+
+
+
+
+@case
+def admin_identity_separation(browser, base):
+    context, page, _ = open_app(browser, base, 9001)
+    try:
+        expect(page.locator('[data-testid="nav-admin"]').count() == 0, "9001 仲裁员不应看到管理入口")
+        mock_api.goto_hash(page, base, "/admin")
+        page.wait_for_selector('[data-testid="square-page"]', timeout=8000)
+        expect(page.locator('[data-testid="admin-page"]').count() == 0, "9001 访问 /admin 应被重定向")
+        mock_api.login(page, base, 9002)
+        page.wait_for_selector('[data-testid="nav-admin"]', timeout=8000)
+        mock_api.goto_hash(page, base, "/admin")
+        page.wait_for_selector('[data-testid="admin-page"]', timeout=8000)
+        expect("管理工作台" in body_text(page), "9002 应进入管理台")
+    finally:
+        context.close()
+
+@case
+def admin_verification_review(browser, base):
+    context, page, state = open_app(browser, base, 9002)
+    try:
+        mock_api.goto_hash(page, base, "/admin/verifications")
+        page.wait_for_selector('[data-testid="admin-page"]', timeout=8000)
+        page.wait_for_selector('[data-testid="admin-verification-row"]', timeout=8000)
+        page.locator('[data-testid="admin-approve-verification"]').first.click()
+        wait_toast(page, "认证已通过")
+        expect(state.p9_verifications["sv-1"]["status"] == "APPROVED", "认证应被批准")
+    finally:
+        context.close()
+
+
+@case
+def admin_withdrawal_review(browser, base):
+    context, page, state = open_app(browser, base, 9002)
+    try:
+        mock_api.goto_hash(page, base, "/admin/withdrawals")
+        page.wait_for_selector('[data-testid="admin-withdrawal-row"]', timeout=8000)
+        page.locator('[data-testid="admin-approve-withdrawal"]').first.click()
+        wait_toast(page, "审核通过，出款处理中")
+        expect(state.p9_withdrawals[2001][0]["status"] == "PAYING", "提现应被批准")
+    finally:
+        context.close()
+
+
+@case
+def admin_dispute_decide(browser, base):
+    context, page, state = open_app(browser, base, 9002)
+    try:
+        mock_api.goto_hash(page, base, "/admin/disputes")
+        page.wait_for_selector('[data-testid="admin-dispute-row"]', timeout=8000)
+        page.locator('[data-testid^="admin-decide-"]').first.click()
+        page.wait_for_selector('[data-testid="admin-decide-form"]', timeout=6000)
+        page.locator('[data-testid="admin-decide-reason"]').fill("证据显示双方均有责任，按分摊处理。")
+        page.locator('[data-testid="admin-decide-submit"]').click()
+        wait_toast(page, "裁决已提交")
+        expect(state.p9_disputes["d-422"]["status"] == "DECIDED", "争议应被裁决")
+    finally:
+        context.close()
+
+
+@case
+def admin_recon_and_outbox(browser, base):
+    context, page, _ = open_app(browser, base, 9002)
+    try:
+        mock_api.goto_hash(page, base, "/admin/recon")
+        page.wait_for_selector('[data-testid="admin-outbox-stats"]', timeout=8000)
+        expect("PENDING" in body_text(page), "Outbox 卡片应展示 PENDING 状态")
+        page.wait_for_selector('[data-testid="admin-recon-row"]', timeout=8000)
+        expect(page.locator('[data-testid="admin-recon-row"]').count() >= 1, "应展示对账差异行")
+    finally:
+        context.close()
+
+
+@case
+def wallet_recharge_and_withdraw(browser, base):
+    context, page, state = open_app(browser, base, 1001)
+    try:
+        mock_api.goto_hash(page, base, "/wallet")
+        page.wait_for_selector('[data-testid="wallet-page"]')
+        expect("¥936.00" in body_text(page), "初始余额应为 ¥936.00")
+        page.locator('[data-testid="recharge-amount"]').fill("50")
+        page.locator('[data-testid="recharge-submit"]').click()
+        wait_toast(page, "充值已到账")
+        page.wait_for_function("document.body.innerText.includes('¥986.00')", timeout=6000)
+        page.locator('[data-testid="withdraw-amount"]').fill("10")
+        page.locator('[data-testid="withdraw-submit"]').click()
+        wait_toast(page, "提现申请已提交")
+        page.wait_for_function("document.body.innerText.includes('¥976.00')", timeout=6000)
+        expect(page.locator('[data-testid="recharge-orders"] .order-row').count() >= 2,
+               "充值记录应包含新订单")
+        expect(page.locator('[data-testid="withdraw-orders"] .order-row').count() >= 1,
+               "提现记录应包含新订单")
+    finally:
+        context.close()
+
+
+@case
+def wallet_replays_lost_payment_after_reload(browser, base):
+    context, page, state = open_app(browser, base, 1001)
+    try:
+        mock_api.goto_hash(page, base, "/wallet")
+        seen = []
+
+        def drop_first_response(route):
+            if route.request.method != "POST":
+                route.fallback()
+                return
+            payload = route.request.post_data_json
+            seen.append(payload)
+            if len(seen) > 1:
+                route.fallback()
+                return
+            state.handle("POST", "/api/wallet/recharges", {}, route.request.headers, payload)
+            route.abort("connectionreset")
+
+        page.route("**/api/wallet/recharges", drop_first_response)
+        page.get_by_test_id("recharge-amount").fill("7")
+        page.get_by_test_id("recharge-submit").click()
+        page.wait_for_function("sessionStorage.getItem('peergrab_payment:1001:recharge') !== null")
+        page.wait_for_function("!document.querySelector('[data-testid=recharge-submit]').disabled")
+        page.reload()
+        page.get_by_test_id("recharge-amount").fill("8")
+        page.get_by_test_id("recharge-submit").click()
+        wait_toast(page, "上一笔结果待确认")
+        page.get_by_test_id("recharge-amount").fill("7")
+        page.get_by_test_id("recharge-submit").click()
+        wait_toast(page, "充值已到账")
+        expect(len(seen) == 2 and seen[0] == seen[1], "重试应复用原请求键和金额")
+        expect(state.wallets[1001]["availableCents"] == 94300, "第一次提交和重试只应入账一次")
+        expect(page.evaluate("sessionStorage.getItem('peergrab_payment:1001:recharge')") is None,
+               "明确完成后应清理待确认请求键")
+    finally:
+        context.close()
+
+
+@case
+def wallet_cache_drops_previous_user_on_tab_switch(browser, base):
+    context, page, state = open_app(browser, base, 1001, ws_broken=True)
+    try:
+        mock_api.goto_hash(page, base, "/wallet")
+        page.wait_for_selector("text=¥936.00")
+        other = context.new_page()
+        mock_api.goto_hash(other, base, "/")
+        state.holds["wallet"] = True
+        page.get_by_test_id("recharge-amount").fill("1")
+        with page.expect_request(lambda request: request.url.endswith("/api/wallet"), timeout=6000):
+            page.get_by_test_id("recharge-submit").click()
+        for _ in range(10):
+            if "wallet" in state.pending_route:
+                break
+            page.wait_for_timeout(50)
+        expect("wallet" in state.pending_route, "应捕获切换前的钱包响应")
+        expect(any(value in page.locator(".wallet-balance-primary").inner_text() for value in ("¥936.00", "¥937.00")),
+               "切换前钱包应已展示旧账号余额")
+
+        mock_api.login(other, base, 2001)
+        mock_api.goto_hash(other, base, "/wallet")
+        other.wait_for_selector("text=¥123.45")
+        # Return to the wallet without reloading this tab's transport and query cache.
+        page.evaluate("window.location.hash = '/wallet'")
+        page.wait_for_selector("text=¥123.45")
+        try:
+            state.release("wallet")
+        except PlaywrightError:
+            # The browser may already have canceled the previous session's request.
+            pass
+        expect(all(value not in body_text(page) for value in ("¥936.00", "¥937.00")), "旧账户的钱包数据不得覆盖新账户")
+        expect("¥123.45" in body_text(page), "当前标签应读取新账户的数据")
+    finally:
+        context.close()
+
+
+@case
+def publish_quote_and_buildings(browser, base):
+    context, page, state = open_app(browser, base, 1001)
+    try:
+        mock_api.goto_hash(page, base, "/publish")
+        page.wait_for_function(
+            "document.querySelector('[data-testid=publish-pickup-building]') && document.querySelector('[data-testid=publish-pickup-building]').options.length >= 2",
+            timeout=8000,
+        )
+        page.locator('[data-testid="publish-pickup-building"]').select_option("b-lab")
+        page.locator('[data-testid="publish-delivery-building"]').select_option("b-dorm6")
+        page.locator('[data-testid="publish-pickup-floor"]').fill("2")
+        page.locator('[data-testid="publish-delivery-floor"]').fill("5")
+        page.locator("#publish-title").fill("把实验器材送到 6 号楼")
+        page.locator('[data-testid="publish-reward"]').fill("12")
+        page.wait_for_selector('[data-testid="quote-panel"]', timeout=6000)
+        expect("费用明细" in body_text(page), "应展示实时费用明细")
+        expect("合计" in body_text(page), "应展示费用合计")
+        page.locator('[data-testid="publish-submit"]').click()
+        wait_toast(page, "任务已发布并完成资金托管")
+        expect(state.last_publish is not None, "mock 应收到发布请求")
+        expect(state.last_publish["pickupBuildingId"] == "b-lab", "发布应携带取件楼栋")
+        expect(state.last_publish["deliveryFloor"] == 5, "发布应携带送达楼层")
+    finally:
+        context.close()
+
+
+@case
+def detail_dispute_evidence(browser, base):
+    context, page, state = open_app(browser, base, 2001)
+    try:
+        mock_api.goto_hash(page, base, "/detail/215731113107132422")
+        page.wait_for_selector('[data-testid="dispute-panel"]', timeout=8000)
+        page.locator('[data-testid="dispute-evidence-text"]').fill("补充说明：现场照片与沟通记录已上传。")
+        page.locator('[data-testid="dispute-evidence-submit"]').click()
+        wait_toast(page, "证据已提交")
+        expect(len(state.p9_disputes["d-422"]["evidence"]) >= 2, "争议证据应增加")
+    finally:
+        context.close()
+
+
+@case
+def detail_review_flow(browser, base):
+    context, page, state = open_app(browser, base, 2001)
+    try:
+        mock_api.goto_hash(page, base, "/detail/215731113107132424")
+        page.wait_for_selector('[data-testid="detail-page"]', timeout=8000)
+        page.wait_for_selector('[data-testid="review-panel"]', timeout=8000)
+        page.locator('[data-testid="action-review"]').click()
+        page.wait_for_selector('[data-testid="review-dialog"]', timeout=6000)
+        page.locator('[data-testid="review-comment"]').fill("合作顺利，下次还找你。")
+        page.locator('[data-testid="review-submit"]').click()
+        wait_toast(page, "评价已提交")
+        expect(len(state.p9_reviews.get("215731113107132424", [])) == 1, "mock 应收到一条评价")
+        page.wait_for_function(
+            "document.body.innerText.includes('合作顺利')", timeout=6000
+        )
+    finally:
+        context.close()
+
+
+@case
+def verification_submit_flow(browser, base):
+    context, page, state = open_app(browser, base, 2001)
+    try:
+        mock_api.goto_hash(page, base, "/verifications")
+        page.wait_for_selector('[data-testid="verification-form"]', timeout=8000)
+        page.locator('[data-testid="verification-student-no"]').fill("2024010101")
+        page.locator('[data-testid="verification-real-name"]').fill("林同学")
+        page.locator('[data-testid="verification-college"]').fill("计算机学院")
+        page.locator('[data-testid="verification-submit"]').click()
+        wait_toast(page, "认证材料已提交")
+        records = [item for item in state.p9_verifications.values()
+                   if str(item["userId"]) == "2001"]
+        expect(records and records[0]["status"] == "PENDING", "认证记录应为 PENDING")
+        page.wait_for_function("document.body.innerText.includes('审核中')", timeout=6000)
+    finally:
+        context.close()
+
+
+@case
+def profile_page_shows_reviews(browser, base):
+    context, page, _ = open_app(browser, base, 1001)
+    try:
+        mock_api.goto_hash(page, base, "/users/2001")
+        page.wait_for_selector('[data-testid="profile-page"]', timeout=8000)
+        expect("跑腿 2001" in body_text(page), "主页应展示用户名称")
+        expect("很准时" in body_text(page), "主页应展示收到的评价")
+    finally:
+        context.close()
+
+
+@case
+def square_shows_buildings_and_quote(browser, base):
+    context, page, _ = open_app(browser, base, 1001)
+    try:
+        page.wait_for_selector('[data-testid="errand-card"]', timeout=8000)
+        text = body_text(page)
+        expect("图书馆" in text and "→" in text, "任务卡应展示取送楼栋与路线")
+        expect("费用合计" in text, "任务卡应展示报价合计")
+    finally:
+        context.close()
+
 
 
 def run_case(fn, browser, base):

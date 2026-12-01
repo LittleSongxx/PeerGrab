@@ -1,16 +1,19 @@
 package com.peergrab.it;
 
-import com.peergrab.application.usecase.ConfirmErrandUseCase;
-import com.peergrab.application.usecase.DeliverErrandUseCase;
-import com.peergrab.application.usecase.GrabErrandUseCase;
-import com.peergrab.application.usecase.PickUpErrandUseCase;
-import com.peergrab.application.usecase.PublishErrandUseCase;
-import com.peergrab.application.usecase.RefundErrandUseCase;
-import com.peergrab.application.usecase.SettleErrandUseCase;
-import com.peergrab.domain.errand.model.ErrandType;
-import com.peergrab.domain.recon.ports.ReconRepository;
-import com.peergrab.domain.wallet.model.AccountType;
-import com.peergrab.domain.wallet.ports.WalletRepository;
+import com.peergrab.shared.ErrorCode;
+import com.peergrab.shared.Result;
+
+import com.peergrab.core.service.trade.ConfirmErrandService;
+import com.peergrab.core.service.trade.DeliverErrandService;
+import com.peergrab.core.service.trade.GrabErrandService;
+import com.peergrab.core.service.trade.PickUpErrandService;
+import com.peergrab.core.service.trade.PublishErrandService;
+import com.peergrab.core.service.trade.RefundErrandService;
+import com.peergrab.core.service.trade.SettleErrandService;
+import com.peergrab.core.model.errand.ErrandType;
+import com.peergrab.core.repository.recon.ReconRepository;
+import com.peergrab.core.model.wallet.AccountType;
+import com.peergrab.core.repository.wallet.WalletRepository;
 import com.peergrab.shared.BizException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,13 +43,13 @@ class PerErrandWalletTopologyIT {
     private static final long PUBLISHER = 1001L;
     private static final long RUNNER = 2001L;
 
-    @Autowired PublishErrandUseCase publishUseCase;
-    @Autowired GrabErrandUseCase grabUseCase;
-    @Autowired ConfirmErrandUseCase confirmUseCase;
-    @Autowired PickUpErrandUseCase pickUpUseCase;
-    @Autowired DeliverErrandUseCase deliverUseCase;
-    @Autowired SettleErrandUseCase settleUseCase;
-    @Autowired RefundErrandUseCase refundUseCase;
+    @Autowired PublishErrandService publishService;
+    @Autowired GrabErrandService grabService;
+    @Autowired ConfirmErrandService confirmService;
+    @Autowired PickUpErrandService pickUpService;
+    @Autowired DeliverErrandService deliverService;
+    @Autowired SettleErrandService settleService;
+    @Autowired RefundErrandService refundService;
     @Autowired WalletRepository walletRepository;
     @Autowired ReconRepository reconRepository;
     @Autowired JdbcTemplate jdbc;
@@ -82,11 +85,11 @@ class PerErrandWalletTopologyIT {
         assertTrue(walletRepository.findByOwner(-2L, AccountType.COMMISSION).isEmpty(),
                 "新模型不得依赖共享 -2 佣金户");
 
-        grabUseCase.grab(new GrabErrandUseCase.Command(errandId, RUNNER, UUID.randomUUID().toString()));
-        confirmUseCase.confirm(new ConfirmErrandUseCase.Command(errandId, RUNNER));
-        pickUpUseCase.pickUp(errandId, RUNNER);
-        deliverUseCase.deliver(errandId, RUNNER);
-        assertEquals(SettleErrandUseCase.Result.SETTLED, settleUseCase.settle(errandId, PUBLISHER));
+        grabService.grab(new GrabErrandService.Command(errandId, RUNNER, UUID.randomUUID().toString()));
+        confirmService.confirm(new ConfirmErrandService.Command(errandId, RUNNER));
+        pickUpService.pickUp(errandId, RUNNER);
+        deliverService.deliver(errandId, RUNNER);
+        assertEquals(SettleErrandService.Result.SETTLED, settleService.settle(errandId, PUBLISHER));
 
         assertEquals(0L, walletRepository.findByOwner(errandId, AccountType.ESCROW).orElseThrow()
                 .available().cents(), "结算后本任务托管户清零");
@@ -104,8 +107,8 @@ class PerErrandWalletTopologyIT {
     void refundUsesOnlyTheTaskEscrow() {
         long refunded = publish();
         long untouched = publish();
-        assertEquals(RefundErrandUseCase.Result.REFUNDED,
-                refundUseCase.cancelAndRefund(refunded, PUBLISHER));
+        assertEquals(RefundErrandService.Result.REFUNDED,
+                refundService.cancelAndRefund(refunded, PUBLISHER));
 
         assertEquals(0L, walletRepository.findByOwner(refunded, AccountType.ESCROW).orElseThrow()
                 .available().cents());
@@ -122,18 +125,18 @@ class PerErrandWalletTopologyIT {
         long errandId = publish();
         jdbc.update("DELETE FROM wallet_account WHERE owner_id = ? AND owner_type = 'ESCROW'", errandId);
 
-        grabUseCase.grab(new GrabErrandUseCase.Command(errandId, RUNNER, UUID.randomUUID().toString()));
-        confirmUseCase.confirm(new ConfirmErrandUseCase.Command(errandId, RUNNER));
-        pickUpUseCase.pickUp(errandId, RUNNER);
-        deliverUseCase.deliver(errandId, RUNNER);
+        grabService.grab(new GrabErrandService.Command(errandId, RUNNER, UUID.randomUUID().toString()));
+        confirmService.confirm(new ConfirmErrandService.Command(errandId, RUNNER));
+        pickUpService.pickUp(errandId, RUNNER);
+        deliverService.deliver(errandId, RUNNER);
 
         BizException error = assertThrows(BizException.class,
-                () -> settleUseCase.settle(errandId, PUBLISHER));
+                () -> settleService.settle(errandId, PUBLISHER));
         assertEquals(com.peergrab.shared.ErrorCode.ACCOUNT_NOT_FOUND, error.code());
     }
 
     private long publish() {
-        return publishUseCase.publish(new PublishErrandUseCase.Command(
+        return publishService.publish(new PublishErrandService.Command(
                 1L, PUBLISHER, ErrandType.DELIVERY, "topology_" + UUID.randomUUID(), 2000L, 1)).errandId();
     }
 }

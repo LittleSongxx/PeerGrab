@@ -36,7 +36,7 @@ class PeerGrabShardingPolicyTest {
     @Test
     void productionSqlDoesNotQueryTaskBindingTablesByErrandIdOnly() throws Exception {
         String infraSql;
-        try (var paths = Files.walk(Path.of("../peergrab-infrastructure/src/main/java"))) {
+        try (var paths = Files.walk(Path.of("../peergrab-core/src/main/java"))) {
             infraSql = paths.filter(p -> p.toString().endsWith(".java"))
                     .map(path -> {
                         try {

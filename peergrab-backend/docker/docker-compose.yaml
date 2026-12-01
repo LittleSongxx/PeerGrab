@@ -106,3 +106,4 @@ volumes:
   peergrab-mysql-data:
   peergrab-redis-data:
   peergrab-rmq-broker-store:
+  peergrab-files:

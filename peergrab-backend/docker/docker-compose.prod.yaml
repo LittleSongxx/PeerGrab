@@ -96,12 +96,33 @@ services:
         condition: service_healthy
     restart: "no"
 
+  migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.backend
+      target: app
+    command: ["--peergrab.migration.only=true", "--spring.flyway.enabled=true"]
+    environment:
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx192m
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/peer_grab?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true
+      SPRING_DATASOURCE_USERNAME: peergrab
+      SPRING_DATASOURCE_PASSWORD: ${PEERGRAB_MYSQL_APP_PASSWORD:?Set PEERGRAB_MYSQL_APP_PASSWORD in .env.prod}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 2
+      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: 0
+    mem_limit: 384m
+    cpus: 0.5
+    restart: "no"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
   app:
     build:
       context: ..
       dockerfile: docker/Dockerfile.backend
       target: app
     environment:
+      SPRING_FLYWAY_ENABLED: "false"
       JAVA_TOOL_OPTIONS: -Xms128m -Xmx768m
       TZ: Asia/Shanghai        # 对账/信用校准 cron 按东八区执行
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/peer_grab?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true
@@ -116,7 +137,7 @@ services:
       PEERGRAB_AUTH_MODE: jwt
       PEERGRAB_AUTH_JWT_SECRET: ${PEERGRAB_AUTH_JWT_SECRET:?Set an independent random JWT secret of at least 32 bytes in .env.prod}
       # Redis powers hints and realtime fan-out; MySQL-backed JWT keeps core APIs ready without it.
-      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db,snowflakeLease
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db,snowflakeLease,runtimeContract
       PEERGRAB_WEB_CORS_ORIGINS: https://www.peergrab.cn
       PEERGRAB_AUTH_ALLOW_HEADER_IDENTITY: "false"
       # 本编排默认面向公开演示站；正式生产请设 PEERGRAB_AUTH_DEMO_ENABLED=false 并接入真实身份。
@@ -127,7 +148,13 @@ services:
       PEERGRAB_AUTH_DEMO_PASSWORD_2001: ${PEERGRAB_AUTH_DEMO_PASSWORD_2001:?Set a unique demo password in .env.prod}
       PEERGRAB_AUTH_DEMO_PASSWORD_2002: ${PEERGRAB_AUTH_DEMO_PASSWORD_2002:?Set a unique demo password in .env.prod}
       PEERGRAB_AUTH_DEMO_PASSWORD_9001: ${PEERGRAB_AUTH_DEMO_PASSWORD_9001:?Set a unique demo password in .env.prod}
+      PEERGRAB_AUTH_DEMO_PASSWORD_9002: ${PEERGRAB_AUTH_DEMO_PASSWORD_9002:?Set a unique demo password in .env.prod}
+      PEERGRAB_FILE_STORAGE_DIR: /data/files
+    volumes:
+      - peergrab-files:/data/files
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       mysql:
         condition: service_healthy
       mq-init:
@@ -138,6 +165,9 @@ services:
       timeout: 5s
       retries: 12
       start_period: 90s
+    mem_limit: 1152m
+    cpus: 2.0
+    stop_grace_period: 45s
     restart: unless-stopped
 
   worker:
@@ -146,6 +176,10 @@ services:
       dockerfile: docker/Dockerfile.backend
       target: worker
     environment:
+      PEERGRAB_WORKER_ROLES_CRITICAL: "${PEERGRAB_WORKER_ROLES_CRITICAL:-true}"
+      PEERGRAB_WORKER_ROLES_DELIVERY: "${PEERGRAB_WORKER_ROLES_DELIVERY:-true}"
+      PEERGRAB_WORKER_ROLES_MAINTENANCE: "${PEERGRAB_WORKER_ROLES_MAINTENANCE:-true}"
+      SPRING_FLYWAY_ENABLED: "false"
       JAVA_TOOL_OPTIONS: -Xms128m -Xmx512m
       TZ: Asia/Shanghai        # 数据保留/对账 cron 按东八区执行
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/peer_grab?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
@@ -158,6 +192,8 @@ services:
       PEERGRAB_WORKER_ID: 2
       PEERGRAB_WORKER_LEASE_CLOSE_ON_LOSS: "true"
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       mysql:
         condition: service_healthy
       mq-init:
@@ -168,6 +204,9 @@ services:
       timeout: 5s
       retries: 6
       start_period: 60s
+    mem_limit: 768m
+    cpus: 1.0
+    stop_grace_period: 45s
     restart: unless-stopped
 
   frontend:
@@ -190,3 +229,4 @@ volumes:
   peergrab-mysql-data:
   peergrab-redis-data:
   peergrab-rmq-broker-store:
+  peergrab-files:

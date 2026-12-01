@@ -1,0 +1,9 @@
+# 纯扫描降级覆盖层：关闭 RocketMQ 主通道，验证超时/自动结算/资金事件完全由
+# 本地消息表 + outbox + Worker 扫描兜底。用于故障演练与“MQ 可替换性”验证。
+services:
+  app:
+    environment:
+      PEERGRAB_MQ_ENABLED: "false"
+  worker:
+    environment:
+      PEERGRAB_MQ_ENABLED: "false"

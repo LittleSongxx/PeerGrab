@@ -1,5 +1,7 @@
 package com.peergrab.it;
 
+import com.peergrab.core.integration.cache.ErrandCache;
+
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -37,13 +39,13 @@ class ApiEndpointIT {
     @Autowired JdbcTemplate jdbc;
     /**
      * P5 起必须注入：布隆过滤器只认"走过发布用例"的任务 id。
-     * 本用例用 SQL 直接造数（为了快速铺满 7 个状态），绕过了 PublishErrandUseCase，
+     * 本用例用 SQL 直接造数（为了快速铺满 7 个状态），绕过了 PublishErrandService，
      * 所以要手工 registerExisting——否则详情接口被防穿透逻辑判为"不存在"。
      *
      * 这不是测试的特例，而是一个真实的运维约束：数据迁移、DBA 手工修数、
      * 压测批量造数等任何绕过应用写入 DB 的路径，都必须同步补登记布隆或触发重建。
      */
-    @Autowired com.peergrab.domain.errand.ports.ErrandCachePort errandCache;
+    @Autowired com.peergrab.core.integration.cache.ErrandCache errandCache;
 
     private static String pubToken;
     private static String runnerToken;
@@ -254,9 +256,10 @@ class ApiEndpointIT {
         assertActions(910_000_000_005L, PUB, List.of());
         assertActions(910_000_000_005L, RUNNER, List.of());
 
-        // SETTLED 终态：所有人都没有动作
-        assertActions(910_000_000_006L, PUB, List.of());
-        assertActions(910_000_000_006L, RUNNER, List.of());
+        // SETTLED 终态：只剩评价动作，且只有交易当事人能看到（REVIEW 由 RBAC 解析器追加）
+        assertActions(910_000_000_006L, PUB, List.of("REVIEW"));
+        assertActions(910_000_000_006L, RUNNER, List.of("REVIEW"));
+        assertActions(910_000_000_006L, ARBITRATOR, List.of());
     }
 
     @SuppressWarnings("unchecked")
