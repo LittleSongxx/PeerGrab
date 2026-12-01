@@ -41,6 +41,7 @@ public enum ErrorCode {
     // 确认与流转
     NOT_CURRENT_GRABBER("你不是当前抢中者"),
     ALREADY_CONFIRMED("任务已确认"),
+    CONFIRM_DEADLINE_EXPIRED("确认时限已过，任务将自动流转"),
     TRANSFER_SKIPPED("流转已失效（状态或轮次不匹配）"),
     NO_CANDIDATE("候选队列为空"),
 
@@ -61,6 +62,7 @@ public enum ErrorCode {
     VERIFICATION_ALREADY_PENDING("已有待审核的学生认证"),
     FILE_NOT_FOUND("文件不存在"),
     FILE_TOO_LARGE("文件超过大小限制"),
+    FILE_STORAGE_FULL("上传存储空间不足，请稍后再试"),
     FILE_TYPE_NOT_ALLOWED("文件类型不允许"),
 
     // 争议/仲裁

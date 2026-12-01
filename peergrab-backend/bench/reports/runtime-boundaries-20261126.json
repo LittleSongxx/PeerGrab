@@ -1,0 +1,140 @@
+{
+  "date": "2026-11-26",
+  "base_commit": "5bf5ef5",
+  "includes_uncommitted_changes": true,
+  "test_modules": [
+    {
+      "module": "peergrab-shared",
+      "tests": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "it_reports": 0
+    },
+    {
+      "module": "peergrab-core",
+      "tests": 274,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "it_reports": 0
+    },
+    {
+      "module": "peergrab-bench",
+      "tests": 19,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "it_reports": 0
+    },
+    {
+      "module": "peergrab-bootstrap",
+      "tests": 196,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "it_reports": 50
+    },
+    {
+      "module": "peergrab-worker",
+      "tests": 39,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "it_reports": 0
+    }
+  ],
+  "jar_sha256": {
+    "peergrab-bootstrap": "7e1a36a1d1ba2363479daf161f87271eeb29b225d619890ae6daf7ee6eab7216",
+    "peergrab-worker": "23ae2c9efc7c243a337608b07d1ea4c532498a53402933c6c32465e3b8590774"
+  },
+  "comparison": {
+    "schema": "peergrab_topology_5cbf3128",
+    "checks": [
+      "standalone schema migration V15; no API/Worker contract member started",
+      "two Worker JVMs ready; maintenance-disabled instance keeps critical lanes",
+      "effective configuration drift rejected at startup",
+      "Worker SIGKILL leaves API ready; durable notification resumes and replay stays idempotent"
+    ],
+    "measurements": [
+      {
+        "requests": 3000,
+        "errors": 0,
+        "error_examples": [],
+        "achieved_rps": 100.02089036649953,
+        "p50_ms": 1.6769965004641563,
+        "p95_ms": 2.3604790003446396,
+        "p99_ms": 3.265653000198654,
+        "max_ms": 22.607172000789433,
+        "round": 1,
+        "topology": "combined"
+      },
+      {
+        "requests": 3000,
+        "errors": 0,
+        "error_examples": [],
+        "achieved_rps": 100.01995898948827,
+        "p50_ms": 1.6879300001164665,
+        "p95_ms": 2.3836870004743105,
+        "p99_ms": 3.0327429994940758,
+        "max_ms": 22.74764200046775,
+        "round": 2,
+        "topology": "split"
+      },
+      {
+        "requests": 3000,
+        "errors": 0,
+        "error_examples": [],
+        "achieved_rps": 100.02038416762859,
+        "p50_ms": 1.6830080003273906,
+        "p95_ms": 2.4032309993344825,
+        "p99_ms": 3.1262180000339868,
+        "max_ms": 24.476390999552677,
+        "round": 3,
+        "topology": "split"
+      },
+      {
+        "requests": 3000,
+        "errors": 0,
+        "error_examples": [],
+        "achieved_rps": 100.01986478197945,
+        "p50_ms": 1.6816984998513362,
+        "p95_ms": 2.445154001179617,
+        "p99_ms": 3.582622999601881,
+        "max_ms": 24.49643700128945,
+        "round": 4,
+        "topology": "combined"
+      }
+    ],
+    "load": "real reconciliation SQL + synthetic 4 MiB allocations every 30 ms, retained window 32 MiB",
+    "budget": {
+      "total_cpu": 3,
+      "total_container_memory_mib": 1920,
+      "total_max_heap_mib": 1280
+    },
+    "measurement_seconds": 30,
+    "warmup_seconds": 10,
+    "order": [
+      "combined",
+      "split",
+      "split",
+      "combined"
+    ],
+    "complete": true
+  },
+  "fault_checks": [
+    "standalone schema migration V15; no API/Worker contract member started",
+    "two Worker JVMs ready; maintenance-disabled instance keeps critical lanes",
+    "effective configuration drift rejected at startup",
+    "Worker SIGKILL leaves API ready; durable notification resumes and replay stays idempotent",
+    "MQ TCP blackhole: automatic settlement commits, balanced ledger, API ready, fast lane alive, unsent event stays durable"
+  ],
+  "prometheus_rules": 18,
+  "promtool_rules_test": "passed",
+  "compose_config": [
+    "prod",
+    "distributed",
+    "base+full+bench"
+  ],
+  "raw_evidence": "/tmp/peergrab-worker-hardening-20261126"
+}

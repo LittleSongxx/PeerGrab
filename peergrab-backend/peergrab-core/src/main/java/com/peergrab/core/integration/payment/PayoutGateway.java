@@ -22,5 +22,9 @@ public interface PayoutGateway {
         }
     }
 
+    /**
+     * Execute or retrieve the receipt by withdrawId. Resolve an uncertain result against that
+     * same channel key before attempting delivery again. Return failure only for a definitive decline.
+     */
     PayoutResult payout(PayoutCommand command);
 }

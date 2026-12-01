@@ -26,7 +26,8 @@ class IdentityAuthServiceTest {
 
     private final FakeIdentity identity = new FakeIdentity();
     private final LoginService login = new LoginService(identity, identity, identity);
-    private final RegisterService register = new RegisterService(identity, identity, identity);
+    private final RegisterService register = new RegisterService(identity, identity, identity,
+            org.springframework.transaction.support.TransactionOperations.withoutTransaction(), 4);
 
     @Test
     @DisplayName("用户名或 userId 登录成功，返回角色与 BCrypt 校验结果")

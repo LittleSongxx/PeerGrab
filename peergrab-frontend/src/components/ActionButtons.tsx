@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ACTION_TEXT, BizError } from '../api';
 import type { ErrandCard } from '../api';
@@ -55,6 +55,16 @@ export default function ActionButtons({
   const [busy, setBusy] = useState<string | null>(null);
   const actionMutation = useActionMutation();
   const navigate = useNavigate();
+  const canConfirm = card.availableActions.includes('CONFIRM');
+  const deadline = canConfirm && card.confirmDeadlineAt ? Date.parse(card.confirmDeadlineAt) : NaN;
+  const [elapsedDeadline, setElapsedDeadline] = useState<number>();
+  const expired = Number.isFinite(deadline) && (deadline === elapsedDeadline || deadline <= Date.now());
+
+  useEffect(() => {
+    if (!Number.isFinite(deadline) || expired) return;
+    const timer = setTimeout(() => setElapsedDeadline(deadline), Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [deadline, expired]);
 
   const run = async (action: string) => {
     if (action === 'ARBITRATE') {
@@ -99,6 +109,7 @@ export default function ActionButtons({
       onChanged();
     } catch (error) {
       if (error instanceof BizError) {
+        if (error.code === 'CONFIRM_DEADLINE_EXPIRED') onChanged();
         showToast('error', `${error.message}（${error.code}）`);
       } else {
         showToast('error', '网络错误，请稍后重试。');
@@ -112,7 +123,8 @@ export default function ActionButtons({
 
   return (
     <div className={compact ? 'actions compact' : 'actions'}>
-      {card.availableActions.map((action) => (
+      {expired && <span className="muted">确认时间已到</span>}
+      {card.availableActions.filter((action) => action !== 'CONFIRM' || !expired).map((action) => (
         <button
           key={action}
           type="button"

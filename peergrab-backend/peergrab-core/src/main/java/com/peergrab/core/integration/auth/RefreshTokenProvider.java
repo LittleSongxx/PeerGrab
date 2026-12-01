@@ -16,5 +16,5 @@ public interface RefreshTokenProvider extends AuthTokenProvider {
     /** Returns true only when the presented refresh token existed and was deleted. */
     boolean revokeRefresh(String refreshToken);
 
-    record TokenPair(String accessToken, String refreshToken) {}
+    record TokenPair(String accessToken, String refreshToken, long userId) {}
 }

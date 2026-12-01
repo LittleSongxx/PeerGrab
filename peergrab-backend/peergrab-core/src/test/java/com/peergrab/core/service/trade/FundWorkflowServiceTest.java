@@ -6,6 +6,9 @@ import com.peergrab.core.integration.ranking.CreditRankingStore;
 import com.peergrab.core.repository.credit.CreditRepository;
 import com.peergrab.core.model.credit.CreditEvent;
 import com.peergrab.core.model.errand.ArbitrationFavor;
+import com.peergrab.core.model.dispute.DisputeCase;
+import com.peergrab.core.repository.dispute.DisputeRepository;
+import com.peergrab.core.service.security.ActorRolePolicy;
 import com.peergrab.core.model.errand.Errand;
 import com.peergrab.core.model.errand.ErrandStatus;
 import com.peergrab.core.model.errand.ErrandType;
@@ -30,6 +33,7 @@ import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Optional;
 import java.util.Map;
@@ -59,6 +63,7 @@ class FundWorkflowServiceTest {
 
     private final ErrandRepository errands = mock(ErrandRepository.class);
     private final WalletRepository wallets = mock(WalletRepository.class);
+    private final ArbitrationRecordStep records = mock(ArbitrationRecordStep.class);
     private final FundAuditRepository audits = mock(FundAuditRepository.class);
     private final FundEventOutboxWriter events = mock(FundEventOutboxWriter.class);
     private final CacheEvictSupport cache = mock(CacheEvictSupport.class);
@@ -74,10 +79,11 @@ class FundWorkflowServiceTest {
 
     @BeforeEach
     void setUp() {
+        var transactions = new TradeTransactions(tx, tx, tx, new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
         settle = new SettleErrandService(errands, wallets, audits, events, ids,
-                cache, credits, ranking, tx, notifier, 0.05);
+                cache, credits, ranking, transactions, notifier, 0.05);
         refund = new RefundErrandService(errands, wallets, audits, events, ids,
-                cache, tx, notifier, credits, 9001);
+                cache, transactions, notifier, credits, new ActorRolePolicy(9001), records);
     }
 
     @Test
@@ -273,7 +279,6 @@ class FundWorkflowServiceTest {
 
     @Test
     void arbitrationRefundWritesCreditEventInsideFundsTransaction() {
-        when(errands.findById(51)).thenReturn(Optional.of(errand(51, ErrandStatus.DISPUTED)));
         when(wallets.findEscrowByErrandId(1, 51)).thenReturn(Optional.of(escrow(51)));
         when(errands.casRefundFromDispute(51, 3)).thenReturn(1);
         when(wallets.casEscrowStatus(eq(1L), eq(51L), any(), any())).thenReturn(1);
@@ -281,7 +286,7 @@ class FundWorkflowServiceTest {
         when(wallets.casDebit(escrowAccountId(51), Money.ofCents(1000))).thenReturn(1);
         when(wallets.casCredit(PUBLISHER_ACCOUNT, Money.ofCents(1000))).thenReturn(1);
 
-        assertEquals(RefundErrandService.Result.REFUNDED, refund.arbitrateRefund(51, 9001));
+        assertEquals(RefundErrandService.Result.REFUNDED, refund.arbitrateRefund(dispute(51), errand(51, ErrandStatus.DISPUTED), 9001, "refund"));
 
         assertEquals(1, txManager.commits);
         verify(errands).appendStatusLog(51, ErrandStatus.DISPUTED, ErrandStatus.REFUNDED, 0, 9001);
@@ -290,7 +295,6 @@ class FundWorkflowServiceTest {
 
     @Test
     void failedCreditEventRollsBackArbitrationRefund() {
-        when(errands.findById(52)).thenReturn(Optional.of(errand(52, ErrandStatus.DISPUTED)));
         when(wallets.findEscrowByErrandId(1, 52)).thenReturn(Optional.of(escrow(52)));
         when(errands.casRefundFromDispute(52, 3)).thenReturn(1);
         when(wallets.casEscrowStatus(eq(1L), eq(52L), any(), any())).thenReturn(1);
@@ -299,7 +303,7 @@ class FundWorkflowServiceTest {
         when(wallets.casCredit(PUBLISHER_ACCOUNT, Money.ofCents(1000))).thenReturn(1);
         when(credits.applyEvent(any())).thenThrow(new IllegalStateException("credit db unavailable"));
 
-        assertThrows(IllegalStateException.class, () -> refund.arbitrateRefund(52, 9001));
+        assertThrows(IllegalStateException.class, () -> refund.arbitrateRefund(dispute(52), errand(52, ErrandStatus.DISPUTED), 9001, null));
 
         assertEquals(0, txManager.commits);
         assertEquals(1, txManager.rollbacks);
@@ -309,8 +313,8 @@ class FundWorkflowServiceTest {
     @Test
     void arbitrateRequiresConfiguredArbitratorBeforeReadingTask() {
         ArbitrateErrandService arbitrate = new ArbitrateErrandService(errands, wallets,
-                refund, mock(ArbitrateSettleStep.class), audits, cache, credits,
-                notifier, 9001);
+                refund, mock(ArbitrateSettleStep.class), cache, credits, notifier,
+                new ActorRolePolicy(9001), mock(DisputeRepository.class), records);
 
         BizException ex = assertThrows(BizException.class,
                 () -> arbitrate.arbitrate(48, ArbitrationFavor.RUNNER, 1001));
@@ -321,7 +325,7 @@ class FundWorkflowServiceTest {
 
     @Test
     void arbitrationEventReportsActualRunnerNetAndCommission() {
-        var step = new ArbitrateSettleStep(errands, wallets, ids, credits, events, 0.05);
+        var step = new ArbitrateSettleStep(errands, wallets, ids, credits, events, records, audits, 0.05);
         when(errands.casSettleFromDispute(54, 3)).thenReturn(1);
         when(wallets.casEscrowStatus(eq(1L), eq(54L), any(), any())).thenReturn(1);
         stubAccounts();
@@ -329,8 +333,8 @@ class FundWorkflowServiceTest {
         when(wallets.casCredit(RUNNER_ACCOUNT, Money.ofCents(950))).thenReturn(1);
         when(wallets.casCredit(commissionAccountId(54), Money.ofCents(50))).thenReturn(1);
 
-        assertTrue(step.settleFromDispute(54, errand(54, ErrandStatus.DISPUTED),
-                escrow(54), "settle:54", 9001));
+        assertTrue(step.settleFromDispute(errand(54, ErrandStatus.DISPUTED),
+                escrow(54), dispute(54), 9001, "settle"));
 
         var event = ArgumentCaptor.forClass(FundEventOutboxWriter.FundEvent.class);
         verify(events).append(event.capture());
@@ -341,7 +345,7 @@ class FundWorkflowServiceTest {
     @Test
     void refundBranchCannotBeInvokedDirectlyByNonArbitrator() {
         BizException ex = assertThrows(BizException.class,
-                () -> refund.arbitrateRefund(49, 1001));
+                () -> refund.arbitrateRefund(dispute(49), errand(49, ErrandStatus.DISPUTED), 1001, null));
 
         assertEquals(ErrorCode.UNAUTHORIZED, ex.code());
         verifyNoInteractions(errands);
@@ -361,6 +365,11 @@ class FundWorkflowServiceTest {
      * 每单系统账户桩：ESCROW/COMMISSION 账户按 ref.ownerId（即 errandId）动态生成，
      * USER 账户按用户 ID 生成。资金用例的账户查询全部从这份桩取数。
      */
+    private static DisputeCase dispute(long errandId) {
+        return new DisputeCase(errandId + 100, errandId, 1, 1001, "争议",
+                DisputeCase.Status.OPEN, Instant.now(), Instant.now());
+    }
+
     private void stubAccounts() {
         when(wallets.findByOwners(anyList())).thenAnswer(invocation -> {
             List<WalletRepository.OwnerRef> refs = invocation.getArgument(0);

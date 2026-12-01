@@ -112,7 +112,7 @@ export default function Publish() {
       }
       setResult({
         kind: 'success',
-        text: `发布成功，${formatCents(effectiveCents)} 已托管，等待跑腿接单。`,
+        text: `发布成功，${formatCents(response.frozenCents)} 已托管，等待跑腿接单。`,
         id: String(response.errandId),
       });
       showToast('success', '任务已发布并完成资金托管');

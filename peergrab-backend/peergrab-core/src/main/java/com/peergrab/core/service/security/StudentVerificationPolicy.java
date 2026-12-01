@@ -1,5 +1,6 @@
 package com.peergrab.core.service.security;
 
+import com.peergrab.core.model.identity.UserProfile;
 import com.peergrab.core.repository.identity.StudentVerificationRepository;
 import com.peergrab.core.repository.identity.UserRepository;
 import com.peergrab.shared.BizException;
@@ -43,13 +44,21 @@ public class StudentVerificationPolicy {
     }
 
     public boolean isEligible(long runnerId) {
-        if (!requireApproved || directory == null || verifications == null) {
+        if (directory == null || verifications == null) {
             return true;
         }
-        if (!directory.exists(runnerId)) {
-            return true;
-        }
-        return verifications.isApproved(runnerId);
+        return directory.findById(runnerId).map(profile -> isEligible(profile, false)).orElse(true);
+    }
+
+    public boolean isCurrentlyEligible(long runnerId) {
+        if (directory == null || verifications == null) return true;
+        return directory.findCurrentProfile(runnerId).map(profile -> isEligible(profile, true)).orElse(true);
+    }
+
+    private boolean isEligible(UserProfile profile, boolean current) {
+        if (!profile.active()) return false;
+        if (!requireApproved) return true;
+        return current ? verifications.isCurrentlyApproved(profile.id()) : verifications.isApproved(profile.id());
     }
 
     public void requireEligible(long runnerId) {

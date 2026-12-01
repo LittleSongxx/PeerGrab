@@ -2,6 +2,8 @@
 
 PeerGrab 的 Java 后端负责任务状态、抢单裁决、资金过账及异步流转。API 与 Worker 分进程，复用同一套业务 Service、模型和数据访问组件；[项目展示、架构图与功能截图](../README.md)位于仓库首页。
 
+2026-11-26 的角色分工、V15 协调表、独立迁移、资源预算及验证见 [API/Worker 运行边界](../docs/architecture/api-worker-boundaries.md)。
+
 ## 业务与模块
 
 ```text
@@ -19,13 +21,33 @@ peergrab-backend/
 
 Worker 消费 RocketMQ 延迟及资金事件，并通过数据库扫描、本地消息表和资金事件 outbox 补偿；MQ 不可用时资金本地事务仍可提交。结算、退款和仲裁依赖同库事务、业务号唯一约束与资金对账。当前运行环境是**单 MySQL 数据源、单 ECS 部署**；ShardingSphere 规则和算法测试已隔离在 `peergrab-sharding-lab`，不进入线上分片链路。完整取舍见[架构设计](../docs/architecture/架构设计与技术选型.md)及[生产部署及迁移](docker/ECS_DEPLOY.md)。
 
+## 发布事务与幂等重试
+
+发布先做参数/身份校验、查询成功请求和服务端报价，再用独立的 `TransactionTemplate` 完成幂等认领、每单账户、钱包过账、流水、托管单、任务状态及状态日志。事务内重新检查请求唯一键，两个并发请求即使准备了不同报价，也只采用首次成功提交的金额。发布入口不接受外层事务，以保证后处理开始前连接已经归还；死锁重试复用整笔幂等操作，最多 3 次，每次失败先回滚。
+
+Flyway V12 在 `publish_request.quote_snapshot` 保存完整服务端报价，与资金和任务同事务提交。成功请求重试读取原报价、原金额及任务当前状态，不受后来改价、楼栋改名或规则停用影响。V12 前的记录没有完整报价时只省略费用分解，原任务金额仍可重放，不按新规则补算。
+
+Redis 名额、布隆登记、缓存失效在事务提交且连接归还后执行。布隆登记继续在返回成功前完成，避免直接改为后台异步造成新任务短暂查不到；缓存失败仍由现有降级、巡检和重建机制处理。前端成功提示使用响应中的实际托管金额。
+
+`PUBLISH_TRANSACTION_TIMEOUT_SECONDS` 默认 5 秒，通过 Spring 事务预算传递给 JDBC 语句超时，用于约束 SQL 和锁等待；它不是整个 HTTP 请求的硬截止时间，也不同于 Hikari 的 3 秒连接获取超时。观察 `peergrab.publish.phase{stage=request|validation|replay_read|quote|db_transaction|post_commit}`、`peergrab.publish.transaction.timeouts`，并结合已有的 `peergrab.wallet.account.lock` 和 Hikari active/pending 指标调整预算。阶段标签为固定集合，不包含用户或任务 ID。
+
+## 支付恢复与交易边界
+
+钱包充值与提现要求传入 `requestId`。同一用户在同一种操作下按原金额重试时重放原订单，金额变更返回 `REQUEST_CONFLICT`。V13 为旧请求回填作用域键，保留原业务号。审核通过将提现置为 `PAYING`，Worker 再调用模拟出款渠道。结果不明时保留冻结和原渠道订单号并继续恢复。明确成功时才过账，明确失败时解冻。更新 API 后应同时更新 Worker，使待处理订单可以恢复。
+
+确认截止时间由 MySQL 在锁定任务行后校验。确认、取货、送达和发起争议在归还数据库连接后刷新缓存和推送。递补时从数据库重新读取用户角色、账号状态和学生认证。裁决记录与任务、资金和争议关闭同事务提交。历史裁决缺记录时，恢复使用原状态日志和实际流水，历史理由缺失时保留为空。
+
+状态更新、单笔资金过账和批量结算的事务预算分别为 5、10、10 秒。配置键为 `peergrab.errand.status-transaction-timeout-seconds`、`peergrab.trade.fund-transaction-timeout-seconds` 和 `peergrab.settle.batch-transaction-timeout-seconds`。用 `peergrab.trade.transaction` 观察各类数据库事务用时，并在 Worker 观察确认、自动结算、充值和出款的最老未完成订单。抢单容量由 `peergrab.grab.max-in-flight` 和 `peergrab.grab-request.max-in-flight` 控制，遇到满载时客户端可退避继续。
+
+API 侧每分钟巡检一批本地上传文件。仅清理超过 24 小时且无元数据和业务引用的文件。V14 为附件引用检查建立索引。`peergrab.files.min-free-bytes` 默认预留 64 MiB 可用空间，可按上传卷容量配置。
+
 ## 身份与角色
 
 身份真值在 MySQL：`app_user` + `user_credential`（BCrypt）+ `user_role`（USER/ARBITRATOR/ADMIN），token 只是凭证。9001=ARBITRATOR、9002=ADMIN；`ActorRolePolicy` 禁止管理员/仲裁员发布与抢单，仲裁用例再校验当事人回避。仲裁方向由 `ArbitrationFavor.fromWire` 严格解析 `RUNNER`/`PUBLISHER`/`SPLIT`，非法值返回 `INVALID_ARGUMENT`；ADMIN 可作为平台兜底裁决（仍不得裁决自己的争议）。登录响应同时带 `roles[]` 和兼容 `role`；登录失败由 `LoginAttemptGuard` 按 IP+userId 限速（默认 5 次/60 秒窗口、锁 300 秒，优先 Redis 原子计数，故障降级本机）。演示身份 1001/2001/2002/9001/9002 与口令仅供本机/公开演示，生产须关闭 demo 并接真实身份。
 
 ## 可观测性
 
-API 与 Worker 都暴露 `/actuator/prometheus`，含 JVM、HTTP、Hikari、业务结果计数，以及资金 outbox、延迟消息、对账差异和缓存失效失败指标。仓库另提供叠加文件 [`docker/docker-compose.observability.yaml`](docker/docker-compose.observability.yaml)：与基础栈一起启动并加 `--profile observability`，即得到 Prometheus（`127.0.0.1:29090`）与 Grafana（`127.0.0.1:23000`），11 条告警规则覆盖进程存活、outbox 积压与老化、延迟消息 dead、对账差异、双删失败、API 非 OK 比例与 `INTERNAL_ERROR`。使用方法与指标口径见 [observability/README.md](docker/observability/README.md)；已接 Micrometer Tracing + Brave/Zipkin（HTTP/MQ/Worker span；默认关闭，observability overlay 打开），边界是暂无日志聚合与 Alertmanager。
+API 与 Worker 都暴露 `/actuator/prometheus`，含 JVM、HTTP、Hikari、业务结果计数，以及资金 outbox、延迟消息、对账差异和缓存失效失败指标。仓库另提供叠加文件 [`docker/docker-compose.observability.yaml`](docker/docker-compose.observability.yaml)：与基础栈一起启动并加 `--profile observability`，即得到 Prometheus（`127.0.0.1:29090`）与 Grafana（`127.0.0.1:23000`），18 条告警规则覆盖进程存活、outbox 积压与老化、延迟消息 dead、对账差异、双删失败、API 非 OK 比例与 `INTERNAL_ERROR`。使用方法与指标口径见 [observability/README.md](docker/observability/README.md)；已接 Micrometer Tracing + Brave/Zipkin（HTTP/MQ/Worker span；默认关闭，observability overlay 打开），边界是暂无日志聚合与 Alertmanager。
 
 ## 启动全栈演示
 
@@ -94,7 +116,7 @@ java -jar peergrab-bootstrap/target/peergrab-bootstrap-1.0.0-SNAPSHOT.jar
 
 工程文档唯一入口见 [`docs/README.md`](../docs/README.md)：[设计基准](../docs/architecture/design-benchmark.md)、[消息一致性](../docs/architecture/messaging-consistency.md)、[分片设计](../docs/architecture/sharding-design.md)、[演进与踩坑](../docs/engineering/design-evolution.md)、[压测方法论](../docs/benchmark/methodology.md)。
 
-两份进程 `application.yaml` 共享的配置键必须保持同一值，由 `peergrab-bootstrap/src/test/java/com/peergrab/config/SharedConfigConsistencyTest.java` 门禁；测试数量以同一条 `mvn -Dpeergrab.it=true test` 命令配合 [`tools/summarize_tests.py`](tools/summarize_tests.py) 输出为准，不在多个文档里各写一套。
+共享业务配置集中在 `peergrab-core/src/main/resources/peergrab-business.properties`，两份应用配置禁止重复声明；有效环境覆盖由运行时契约守卫核对，源码配置由 `peergrab-bootstrap/src/test/java/com/peergrab/config/SharedConfigConsistencyTest.java` 门禁；测试数量以同一条 `mvn -Dpeergrab.it=true test` 命令配合 [`tools/summarize_tests.py`](tools/summarize_tests.py) 输出为准，不在多个文档里各写一套。
 
 ## API 与验证
 
@@ -114,7 +136,7 @@ export PEERGRAB_TEST_DB_PASSWORD='<独立测试 MySQL 密码>'
 mvn -Dpeergrab.it=true test
 ```
 
-当前基线为 **504 项后端测试，0 失败、0 错误、0 跳过；47 个 IT 报表真实执行**（2026-11-20，自查后；首次改造验收为 485 项/43 IT）。另有 7 项 Python 汇总器校验。测试数量由 [`tools/summarize_tests.py`](tools/summarize_tests.py) 按当前 Maven 模块汇总，严格模式拒绝损坏报告，详见[实施与自查记录](../docs/architecture/传统分层改造实施路线.md#9-全面自查与追加修复)。
+当前基线为 **520 项后端测试，0 失败、0 错误、0 跳过；48 个 IT 报表真实执行**（2026-11-23，发布事务修复后；首次改造验收为 485 项/43 IT）。另有 7 项 Python 汇总器校验。测试数量由 [`tools/summarize_tests.py`](tools/summarize_tests.py) 按当前 Maven 模块汇总，严格模式拒绝损坏报告，详见[实施与自查记录](../docs/architecture/传统分层改造实施路线.md#9-全面自查与追加修复)。
 
 在可丢弃的本地演示库上可运行 `python3 bench/scripts/smoke_e2e.py --env-file docker/.env`；脚本验证发布、抢单、结算、退款、仲裁和通知，**会创建任务并改变演示账户余额**。只读资金不变式检查可执行：
 

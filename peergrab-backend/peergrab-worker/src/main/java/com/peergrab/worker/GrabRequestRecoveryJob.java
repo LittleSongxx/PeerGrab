@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
  * 恢复逻辑完全以数据库为入口，不扫 Redis key，避免"Redis 里有什么"成为事实来源。</p>
  */
 @Component
+@WorkerRole("critical")
 @ConditionalOnProperty(name = "peergrab.grab-request.recovery-enabled", havingValue = "true", matchIfMissing = true)
 public class GrabRequestRecoveryJob {
 

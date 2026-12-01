@@ -17,7 +17,6 @@ import com.peergrab.shared.ErrorCode;
 import com.peergrab.shared.Money;
 import com.peergrab.shared.SnowflakeIdGenerator;
 import org.junit.jupiter.api.Test;
-import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Map;
@@ -25,8 +24,11 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static com.peergrab.core.service.trade.PublishTestSupport.*;
 
 class PublishCacheEvictionTest {
 
@@ -38,7 +40,7 @@ class PublishCacheEvictionTest {
                 mock(ErrandRepository.class), requests, wallets, mock(GrabSlotStore.class),
                 new SnowflakeIdGenerator(1), mock(ErrandCache.class),
                 mock(CacheEvictSupport.class), mock(ErrandPricingService.class),
-                mock(ActorRolePolicy.class));
+                mock(ActorRolePolicy.class), transactions(), metrics(), 5);
 
         BizException error = assertThrows(BizException.class, () -> service.publish(
                 new PublishErrandService.Command(1, 1001, ErrandType.DELIVERY,
@@ -48,7 +50,7 @@ class PublishCacheEvictionTest {
     }
 
     @Test
-    void previouslyCachedEmptyDetailIsEvictedOnlyAfterPublishCommits() {
+    void cacheWritesRunAfterTransactionCleanupAndRedisFailureDoesNotFailPublish() {
         ErrandRepository errands = mock(ErrandRepository.class);
         PublishRequestRepository requests = mock(PublishRequestRepository.class);
         WalletRepository wallets = mock(WalletRepository.class);
@@ -58,11 +60,15 @@ class PublishCacheEvictionTest {
         CacheEvictSupport cacheEvict = new CacheEvictSupport(cache, delay, 500, false);
         PublishErrandService service = new PublishErrandService(errands, requests, wallets, slots,
                 new SnowflakeIdGenerator(1), cache, cacheEvict,
-                mock(ErrandPricingService.class), mock(ActorRolePolicy.class));
+                mock(ErrandPricingService.class), mock(ActorRolePolicy.class), transactions(), metrics(), 5);
 
         when(requests.claimAndLock(eq(1001L), anyString(), anyString())).thenAnswer(
                 invocation -> new PublishRequestRepository.Claim(invocation.getArgument(2), null));
-        when(requests.complete(eq(1001L), anyString(), anyLong())).thenReturn(1);
+        when(requests.complete(eq(1001L), anyString(), anyLong(), nullable(String.class))).thenAnswer(invocation -> {
+            assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+            verifyNoInteractions(slots, cache);
+            return 1;
+        });
         when(wallets.findByOwner(1001, AccountType.USER))
                 .thenReturn(Optional.of(account(1001, 1001, AccountType.USER, 1_000)));
         // 发布时按 errandId 幂等开通每单 ESCROW/COMMISSION 账户（ownerId = errandId），
@@ -92,32 +98,19 @@ class PublishCacheEvictionTest {
             errand.publish(0);
             return Optional.of(errand);
         });
-        when(cache.registerExisting(anyLong())).thenReturn(true);
+        when(cache.registerExisting(anyLong())).thenAnswer(invocation -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            assertFalse(TransactionSynchronizationManager.isSynchronizationActive());
+            return true;
+        });
         doThrow(new IllegalStateException("Redis unavailable"))
                 .when(slots).initSlot(anyLong(), anyInt(), anyLong());
 
-        TransactionSynchronizationManager.initSynchronization();
-        TransactionSynchronizationManager.setActualTransactionActive(true);
-        try {
-            long id = service.publish(new PublishErrandService.Command(
-                    1, 1001, ErrandType.DELIVERY, "cache eviction", 100, 1)).errandId();
-            verify(cache, never()).evict(id);
-            verify(cache, never()).registerExisting(id);
-            verify(slots, never()).initSlot(eq(id), anyInt(), anyLong());
-            assertEquals(2, TransactionSynchronizationManager.getSynchronizations().size());
-            for (TransactionSynchronization synchronization
-                    : TransactionSynchronizationManager.getSynchronizations()) {
-                synchronization.afterCommit();
-            }
-            // Redis failure is logged; the committed task and the remaining Bloom/cache
-            // callbacks still complete, and the original publish result stays successful.
-            verify(cache).evict(id);
-            verify(cache).registerExisting(id);
-            verify(slots).initSlot(eq(id), eq(1), anyLong());
-        } finally {
-            TransactionSynchronizationManager.clearSynchronization();
-            TransactionSynchronizationManager.setActualTransactionActive(false);
-        }
+        long id = service.publish(new PublishErrandService.Command(
+                1, 1001, ErrandType.DELIVERY, "cache eviction", 100, 1)).errandId();
+        verify(cache).evict(id);
+        verify(cache).registerExisting(id);
+        verify(slots).initSlot(eq(id), eq(1), anyLong());
     }
 
     private static WalletAccount account(long id, long owner, AccountType type, long available) {

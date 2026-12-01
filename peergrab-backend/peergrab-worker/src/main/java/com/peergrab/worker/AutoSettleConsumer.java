@@ -35,6 +35,7 @@ import java.util.Collections;
  * 主通道与兜底同时到达也只会结算一次。
  */
 @Component
+@WorkerRole("critical")
 @ConditionalOnProperty(name = "peergrab.mq.enabled", havingValue = "true")
 public class AutoSettleConsumer {
 

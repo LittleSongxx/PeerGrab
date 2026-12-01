@@ -14,6 +14,10 @@ public interface StudentVerificationRepository {
 
     boolean isApproved(long userId);
 
+    default boolean isCurrentlyApproved(long userId) {
+        return isApproved(userId);
+    }
+
     /** 新建或覆盖（PENDING 状态由实现方保证）；返回记录 id。 */
     long submit(StudentVerification submission);
 

@@ -129,6 +129,7 @@ public class ErrandViewService {
         card.put("publisherId", e.publisherId());
         card.put("grabberId", e.grabberId() == null ? -1L : e.grabberId());
         card.put("round", e.round());
+        card.put("confirmDeadlineAt", e.confirmDeadlineAt() == null ? null : e.confirmDeadlineAt().toString());
         card.put("pickupBuildingId", e.pickupBuildingId());
         card.put("deliveryBuildingId", e.deliveryBuildingId());
         card.put("pickupFloor", e.pickupFloor());

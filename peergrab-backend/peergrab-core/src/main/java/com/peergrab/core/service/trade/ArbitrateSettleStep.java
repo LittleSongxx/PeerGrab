@@ -13,7 +13,6 @@ import com.peergrab.core.model.credit.CreditEventType;
 import com.peergrab.core.repository.credit.CreditRepository;
 import com.peergrab.core.model.dispute.ArbitrationRecord;
 import com.peergrab.core.model.dispute.DisputeCase;
-import com.peergrab.core.repository.dispute.DisputeRepository;
 import com.peergrab.core.model.errand.ArbitrationFavor;
 import com.peergrab.core.model.errand.Errand;
 import com.peergrab.core.model.errand.ErrandStatus;
@@ -27,7 +26,6 @@ import com.peergrab.shared.Money;
 import com.peergrab.shared.SnowflakeIdGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,24 +51,22 @@ public class ArbitrateSettleStep {
     private static final Logger log = LoggerFactory.getLogger(ArbitrateSettleStep.class);
     /** 平台动作在流水中的归属标记；不是账户 owner。 */
     private static final long PLATFORM_LEDGER_USER_ID = -2L;
-    private static final int MAX_REASON_CHARS = 500;
 
     private final ErrandRepository errandRepository;
     private final WalletRepository walletRepository;
     private final SnowflakeIdGenerator idGenerator;
     private final CreditRepository creditRepository;
     private final FundEventOutboxWriter fundEventOutbox;
-    private final DisputeRepository disputeRepository;
+    private final ArbitrationRecordStep records;
     private final FundAuditRepository auditRepository;
     private final double commissionRate;
 
-    @Autowired
     public ArbitrateSettleStep(ErrandRepository errandRepository,
                                WalletRepository walletRepository,
                                SnowflakeIdGenerator idGenerator,
                                CreditRepository creditRepository,
                                FundEventOutboxWriter fundEventOutbox,
-                               DisputeRepository disputeRepository,
+                               ArbitrationRecordStep records,
                                FundAuditRepository auditRepository,
                                @Value("${peergrab.settle.commission-rate:0.05}") double commissionRate) {
         this.errandRepository = errandRepository;
@@ -78,28 +74,17 @@ public class ArbitrateSettleStep {
         this.idGenerator = idGenerator;
         this.creditRepository = creditRepository;
         this.fundEventOutbox = fundEventOutbox;
-        this.disputeRepository = disputeRepository;
+        this.records = records;
         this.auditRepository = auditRepository;
         this.commissionRate = CommissionCalculator.requireValidRate(commissionRate);
     }
 
-    /**
-     * @deprecated 兼容不装配争议模块的旧单测；生产请用八参构造。
-     */
-    @Deprecated
-    public ArbitrateSettleStep(ErrandRepository errandRepository,
-                               WalletRepository walletRepository,
-                               SnowflakeIdGenerator idGenerator,
-                               CreditRepository creditRepository,
-                               FundEventOutboxWriter fundEventOutbox,
-                               double commissionRate) {
-        this(errandRepository, walletRepository, idGenerator, creditRepository, fundEventOutbox,
-                null, null, commissionRate);
-    }
 
-    @Transactional(rollbackFor = Exception.class)
-    public boolean settleFromDispute(long errandId, Errand errand, EscrowOrder escrow,
-                                     String bizNo, long operatorId) {
+    @Transactional(timeoutString = "${peergrab.trade.fund-transaction-timeout-seconds:10}", rollbackFor = Exception.class)
+    public boolean settleFromDispute(Errand errand, EscrowOrder escrow, DisputeCase dispute,
+                                     long operatorId, String reason) {
+        long errandId = errand.id();
+        String bizNo = LedgerEntry.settleBizNo(errandId);
         // 与普通结算、退款使用相同锁顺序：先任务，再托管单。
         if (errandRepository.casSettleFromDispute(errandId, errand.version()) == 0) {
             log.info("仲裁结算幂等：errand 已非 DISPUTED errandId={}", errandId);
@@ -140,6 +125,8 @@ public class ArbitrateSettleStep {
         }
         WalletPosting.post(walletRepository, idGenerator, bizNo, LedgerEntry.RefType.SETTLE,
                 errandId, legs);
+        records.record(dispute, ArbitrationFavor.RUNNER, operatorId, reason, bizNo,
+                runnerAmount.cents(), commissionCents, 0);
         // 仲裁支持跑腿：跑腿无过错，按正常结算计分（同事务）
         creditRepository.applyEvent(new CreditEvent(
                 idGenerator.nextId(), CreditEvent.settleBizNo(errandId), errand.grabberId(),
@@ -169,12 +156,9 @@ public class ArbitrateSettleStep {
      * @param runnerGrossCents 判给跑腿一侧的税前金额，必须严格位于 (0, 托管总额)
      * @return false 表示任务/托管单状态已变（幂等或冲突），此时未动任何资金
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(timeoutString = "${peergrab.trade.fund-transaction-timeout-seconds:10}", rollbackFor = Exception.class)
     public boolean settleSplitFromDispute(Errand errand, EscrowOrder escrow, DisputeCase dispute,
                                            long runnerGrossCents, long operatorId, String reason) {
-        if (disputeRepository == null) {
-            throw new IllegalStateException("争议模块未装配，不能执行 SPLIT 裁决");
-        }
         long errandId = errand.id();
         long total = escrow.amount().cents();
         ArbitrationSplitCalculator.Split split =
@@ -225,17 +209,8 @@ public class ArbitrateSettleStep {
         WalletPosting.post(walletRepository, idGenerator, bizNo, LedgerEntry.RefType.SETTLE,
                 errandId, legs);
 
-        ArbitrationRecord record = new ArbitrationRecord(
-                idGenerator.nextId(), dispute.id(), errandId, operatorId, ArbitrationFavor.SPLIT,
-                split.runnerGrossCents(), split.runnerNetCents(), split.commissionCents(),
-                split.publisherRefundCents(), truncate(reason), bizNo, Instant.now());
-        boolean inserted = disputeRepository.insertArbitrationRecord(record);
-        boolean resolved = disputeRepository.resolve(dispute.id());
-        if (!inserted || !resolved) {
-            // 唯一键冲突/争议已终态说明与本次资金动作不一致；回滚整笔，避免重复入账。
-            throw new IllegalStateException("SPLIT 裁决记录/争议状态异常，回滚资金 "
-                    + "errandId=" + errandId + " inserted=" + inserted + " resolved=" + resolved);
-        }
+        records.record(dispute, ArbitrationFavor.SPLIT, operatorId, reason, bizNo,
+                split.runnerNetCents(), split.commissionCents(), split.publisherRefundCents());
 
         fundEventOutbox.append(new FundEventOutboxWriter.FundEvent(
                 bizNo, "ARBITRATED_SPLIT", errandId, errand.publisherId(), errand.grabberId(),
@@ -253,15 +228,4 @@ public class ArbitrateSettleStep {
         return totalCents - CommissionCalculator.commissionCents(totalCents, commissionRate);
     }
 
-    private static String truncate(String reason) {
-        if (reason == null) {
-            return null;
-        }
-        String trimmed = reason.strip();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
-        return trimmed.length() <= MAX_REASON_CHARS
-                ? trimmed : trimmed.substring(0, MAX_REASON_CHARS);
-    }
 }

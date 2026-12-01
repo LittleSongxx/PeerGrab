@@ -1,6 +1,7 @@
 package com.peergrab.core.service.trade;
 
-import com.peergrab.shared.Result;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.peergrab.core.model.errand.Errand;
 import com.peergrab.core.model.errand.ErrandStatus;
@@ -22,17 +23,23 @@ import com.peergrab.shared.Money;
 import com.peergrab.shared.SnowflakeIdGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionTimedOutException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
+
+import static com.peergrab.core.service.trade.PublishPhaseMetrics.Stage.*;
 
 /**
  * 发布任务用例：一个本地事务内完成资金托管与任务发布。
@@ -52,6 +59,7 @@ import java.util.UUID;
 public class PublishErrandService {
 
     private static final Logger log = LoggerFactory.getLogger(PublishErrandService.class);
+    private static final ObjectMapper JSON = new ObjectMapper();
     /** 名额键 TTL 给足，避免任务还没被抢完 Redis 键就过期了；回退重开时复用同一 TTL。 */
     private static final long SLOT_TTL_SECONDS = GrabSlotStore.DEFAULT_SLOT_TTL_SECONDS;
 
@@ -64,6 +72,8 @@ public class PublishErrandService {
     private final CacheEvictSupport cacheEvict;
     private final ErrandPricingService quoteService;
     private final ActorRolePolicy rolePolicy;
+    private final TransactionTemplate transaction;
+    private final PublishPhaseMetrics metrics;
 
     @org.springframework.beans.factory.annotation.Autowired
     public PublishErrandService(ErrandRepository errandRepository,
@@ -74,7 +84,10 @@ public class PublishErrandService {
                                 ErrandCache cache,
                                 CacheEvictSupport cacheEvict,
                                 ErrandPricingService quoteService,
-                                ActorRolePolicy rolePolicy) {
+                                ActorRolePolicy rolePolicy,
+                                PlatformTransactionManager transactionManager,
+                                PublishPhaseMetrics metrics,
+                                @Value("${peergrab.publish.transaction-timeout-seconds:5}") int timeoutSeconds) {
         this.errandRepository = errandRepository;
         this.publishRequests = publishRequests;
         this.walletRepository = walletRepository;
@@ -84,6 +97,12 @@ public class PublishErrandService {
         this.cacheEvict = cacheEvict;
         this.quoteService = quoteService;
         this.rolePolicy = rolePolicy;
+        if (timeoutSeconds < 1) {
+            throw new IllegalArgumentException("publish transaction timeout must be positive");
+        }
+        this.transaction = new TransactionTemplate(transactionManager);
+        this.transaction.setTimeout(timeoutSeconds);
+        this.metrics = metrics;
     }
 
     public record Command(long campusId, long publisherId, ErrandType type,
@@ -112,7 +131,7 @@ public class PublishErrandService {
         }
     }
 
-    /** quote 为 null 表示 legacy 发布（无楼栋），presentation 按 null 省略报价展示。 */
+    /** quote may also be absent on a historical request without a full quote snapshot. */
     public record Result(long errandId, ErrandStatus status, long frozenCents,
                          ErrandPricingService.Quoted quote) {
         public Result(long errandId, ErrandStatus status, long frozenCents) {
@@ -120,13 +139,55 @@ public class PublishErrandService {
         }
     }
 
-    /**
-     * rollbackFor 必须显式写 Exception.class：
-     * Spring 默认只对 RuntimeException 回滚，checked 异常不会触发回滚，
-     * 这是 @Transactional 六种失效场景里最常见的一种。
-     */
-    @Transactional(rollbackFor = Exception.class)
+    private record Prepared(ErrandPricingService.Quoted quote, Money reward, String quoteJson) {}
+    private record Outcome(Result result, boolean created) {}
+
+    /** Preparation and external calls never retain the financial transaction's connection. */
     public Result publish(Command cmd) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                || TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("publish must be called outside an existing transaction");
+        }
+        return metrics.time(REQUEST, () -> publishRequest(cmd));
+    }
+
+    private Result publishRequest(Command cmd) {
+        metrics.time(VALIDATION, () -> validate(cmd));
+        String hash = payloadHash(cmd);
+        Result replay = metrics.time(REPLAY_READ, () -> findReplay(cmd, hash));
+        if (replay != null) return replay;
+
+        Prepared prepared;
+        try {
+            prepared = metrics.time(QUOTE, () -> prepare(cmd));
+        } catch (BizException invalidQuote) {
+            // A same-key request may have committed while this request was preparing.
+            // A newly invalid rule must not hide that already committed result.
+            replay = metrics.time(REPLAY_READ, () -> findReplay(cmd, hash));
+            if (replay != null) return replay;
+            throw invalidQuote;
+        }
+        Outcome outcome = WalletDeadlockRetry.execute(() -> {
+            try {
+                return metrics.time(DB_TRANSACTION, () -> Objects.requireNonNull(
+                        transaction.execute(status -> publishInTransaction(cmd, hash, prepared))));
+            } catch (TransactionTimedOutException | QueryTimeoutException timedOut) {
+                metrics.transactionTimedOut();
+                throw timedOut;
+            }
+        });
+        // execute() has completed commit AND connection cleanup. afterCommit callbacks
+        // would still hold that connection, even though their row locks were released.
+        if (outcome.created()) {
+            metrics.time(POST_COMMIT, () -> afterCommitted(outcome.result().errandId(), cmd.slotTotal()));
+        }
+        return outcome.result();
+    }
+
+    private void validate(Command cmd) {
+        if (cmd == null) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "publish details are required");
+        }
         // A task has one current runner, one confirmation window and one escrow order.
         // Until those models support multiple independent runners, reject extra slots.
         if (cmd.slotTotal() != 1) {
@@ -148,9 +209,10 @@ public class PublishErrandService {
         if (!hasLocation && cmd.rewardCents() <= 0) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "rewardCents must be positive");
         }
+    }
 
-        // 报价先于 claim：楼栋/规则非法时快速失败，不留下幂等登记行。
-        ErrandPricingService.Quoted quoted = hasLocation
+    private Prepared prepare(Command cmd) {
+        ErrandPricingService.Quoted quoted = cmd.hasLocation()
                 ? quoteService.quote(new ErrandPricingService.Command(
                         cmd.campusId(), cmd.type(), cmd.pickupBuildingId(),
                         cmd.deliveryBuildingId(), cmd.pickupFloor(), cmd.deliveryFloor()))
@@ -159,23 +221,56 @@ public class PublishErrandService {
         Money reward = quoted == null
                 ? Money.ofCents(cmd.rewardCents())
                 : Money.ofCents(quoted.quote().feeCents());
+        try {
+            return new Prepared(quoted, reward, quoted == null ? null : JSON.writeValueAsString(quoted));
+        } catch (JsonProcessingException invalidSnapshot) {
+            throw new IllegalStateException("cannot serialize server quote", invalidSnapshot);
+        }
+    }
 
-        String payloadHash = payloadHash(cmd);
-        PublishRequestRepository.Claim claim = publishRequests.claimAndLock(
-                cmd.publisherId(), cmd.requestId(), payloadHash);
-        if (!payloadHash.equals(claim.payloadHash())) {
+    private Result findReplay(Command cmd, String hash) {
+        PublishRequestRepository.Claim claim = publishRequests.find(cmd.publisherId(), cmd.requestId())
+                .orElse(null);
+        if (claim == null) return null;
+        requireSamePayload(claim, hash);
+        return claim.errandId() == null ? null : replay(claim);
+    }
+
+    private static void requireSamePayload(PublishRequestRepository.Claim claim, String hash) {
+        if (!hash.equals(claim.payloadHash())) {
             throw new BizException(ErrorCode.DUPLICATE_REQUEST,
                     "X-Request-Id reused with different publish details");
         }
-        if (claim.errandId() != null) {
-            // 幂等重放必须返回任务当前真实状态，否则任务已结算/取消时前端仍显示可取消的 PUBLISHED。
-            Errand current = errandRepository.findById(claim.errandId()).orElse(null);
-            ErrandStatus currentStatus = current == null
-                    ? ErrandStatus.PUBLISHED : current.status();
-            long frozenCents = current == null ? reward.cents() : current.reward().cents();
-            return new Result(claim.errandId(), currentStatus, frozenCents,
-                    replayQuote(current));
+    }
+
+    private Result replay(PublishRequestRepository.Claim claim) {
+        Errand current = errandRepository.findById(claim.errandId())
+                .orElseThrow(() -> new BizException(ErrorCode.ERRAND_NOT_FOUND, "id=" + claim.errandId()));
+        ErrandPricingService.Quoted quoted = null;
+        if (claim.quoteSnapshotJson() != null) {
+            try {
+                quoted = JSON.readValue(claim.quoteSnapshotJson(), ErrandPricingService.Quoted.class);
+                if (quoted.quote().feeCents() != current.reward().cents()) {
+                    throw new IllegalArgumentException("quote snapshot disagrees with task amount");
+                }
+            } catch (RuntimeException | JsonProcessingException invalidSnapshot) {
+                // Old/incomplete snapshots may omit the breakdown; never reprice old money.
+                log.warn("published quote snapshot unavailable errandId={}", current.id(), invalidSnapshot);
+                quoted = null;
+            }
         }
+        return new Result(current.id(), current.status(), current.reward().cents(), quoted);
+    }
+
+    private Outcome publishInTransaction(Command cmd, String payloadHash, Prepared prepared) {
+        PublishRequestRepository.Claim claim = publishRequests.claimAndLock(
+                cmd.publisherId(), cmd.requestId(), payloadHash);
+        requireSamePayload(claim, payloadHash);
+        if (claim.errandId() != null) {
+            return new Outcome(replay(claim), false);
+        }
+        Money reward = prepared.reward();
+        ErrandPricingService.Quoted quoted = prepared.quote();
 
         // The claim's unique key and row lock are acquired before any wallet row.
         // Same-key competitors wait for this transaction, then replay its committed ID.
@@ -223,62 +318,33 @@ public class PublishErrandService {
         errandRepository.appendStatusLog(errandId, ErrandStatus.DRAFT, ErrandStatus.PUBLISHED,
                 0, cmd.publisherId());
 
-        if (publishRequests.complete(cmd.publisherId(), cmd.requestId(), errandId) != 1) {
+        if (publishRequests.complete(cmd.publisherId(), cmd.requestId(), errandId, prepared.quoteJson()) != 1) {
             throw new IllegalStateException("publish claim was not completed: " + cmd.requestId());
         }
-
-        // Redis is a hint. Database CAS handles a missing slot and DB lookup handles a
-        // missing Bloom entry, so both external writes can happen after the DB commits.
-        // This also removes network waits from the transaction that holds wallet locks.
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            throw new IllegalStateException("publish requires transaction synchronization");
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                Errand committed = null;
-                try {
-                    committed = errandRepository.findById(errandId).orElse(null);
-                } catch (RuntimeException e) {
-                    log.warn("published task committed but post-commit status lookup failed errandId={}",
-                            errandId, e);
-                }
-                try {
-                    if (committed != null && committed.status() == ErrandStatus.PUBLISHED
-                            && committed.slotAvailable()) {
-                        grabSlotStore.initSlot(errandId, cmd.slotTotal(), SLOT_TTL_SECONDS);
-                    }
-                } catch (RuntimeException e) {
-                    log.warn("published task committed but Redis slot init failed errandId={}",
-                            errandId, e);
-                }
-                if (committed != null) {
-                    registerBloomWithRetry(errandId);
-                }
-            }
-        });
-        // A previous read could have cached this new ID as absent.
-        cacheEvict.evictAfterCommit(errandId);
-
-        return new Result(errandId, ErrandStatus.PUBLISHED, reward.cents(), quoted);
+        return new Outcome(new Result(errandId, ErrandStatus.PUBLISHED, reward.cents(), quoted), true);
     }
 
-    /**
-     * 幂等重放时按任务上持久化的位置快照重建报价（楼栋/规则若已停用则返回 null，
-     * 不影响重放本身成功——回复里的金额以任务快照为准）。
-     */
-    private ErrandPricingService.Quoted replayQuote(Errand errand) {
-        if (errand == null || !errand.hasLocation()) {
-            return null;
+    private void afterCommitted(long errandId, int slotTotal) {
+        Errand committed = null;
+        try {
+            committed = errandRepository.findById(errandId).orElse(null);
+        } catch (RuntimeException e) {
+            log.warn("published task committed but post-commit status lookup failed errandId={}", errandId, e);
         }
         try {
-            return quoteService.quote(new ErrandPricingService.Command(
-                    errand.campusId(), errand.type(),
-                    errand.pickupBuildingId(), errand.deliveryBuildingId(),
-                    errand.pickupFloor(), errand.deliveryFloor()));
+            if (committed != null && committed.status() == ErrandStatus.PUBLISHED && committed.slotAvailable()) {
+                grabSlotStore.initSlot(errandId, slotTotal, SLOT_TTL_SECONDS);
+            }
         } catch (RuntimeException e) {
-            log.warn("幂等重放无法重建报价（按任务快照金额返回）errandId={}", errand.id(), e);
-            return null;
+            log.warn("published task committed but Redis slot init failed errandId={}", errandId, e);
+        }
+        // Keep registration synchronous until the read path can safely tolerate its absence.
+        // The transaction's connection is already back in the pool during these Redis calls.
+        registerBloomWithRetry(errandId);
+        try {
+            cacheEvict.evictAfterCommit(errandId);
+        } catch (RuntimeException e) {
+            log.warn("published task committed but cache invalidation failed errandId={}", errandId, e);
         }
     }
 
@@ -296,6 +362,7 @@ public class PublishErrandService {
                 log.warn("published task committed but Bloom registration failed attempt={} errandId={}",
                         attempt, errandId, e);
             }
+            if (attempt == 3) break;
             try {
                 Thread.sleep(25L * attempt);
             } catch (InterruptedException interrupted) {

@@ -30,6 +30,7 @@ import java.util.concurrent.TimeUnit;
  * 使用主键游标分批读取；就绪标记仅在全部登记成功后恢复。
  */
 @Component
+@WorkerRole("maintenance")
 public class BloomRebuildJob {
 
     private static final Logger log = LoggerFactory.getLogger(BloomRebuildJob.class);

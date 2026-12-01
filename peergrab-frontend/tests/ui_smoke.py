@@ -16,7 +16,7 @@ import traceback
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 import mock_api
 
@@ -275,6 +275,31 @@ def publish_success_updates_wallet(browser, base):
         mock_api.goto_hash(page, base, "/wallet")
         page.wait_for_selector('[data-testid="wallet-page"]')
         expect("¥923.66" in body_text(page), "发布后余额应为 936.00 - 12.34 = ¥923.66")
+    finally:
+        context.close()
+
+
+@case
+def publish_success_shows_server_escrow_instead_of_stale_preview(browser, base):
+    context, page, _ = open_app(browser, base, 1001)
+    try:
+        def published_response(route, request):
+            if request.method != "POST":
+                route.fallback()
+                return
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({
+                "code": "OK", "message": "OK",
+                "data": {"errandId": "published-with-original-quote", "status": "PUBLISHED",
+                         "frozenCents": "300"},
+            }))
+
+        context.route("**/api/errands", published_response)
+        mock_api.goto_hash(page, base, "/publish")
+        page.locator("#publish-title").fill("沿用原报价的发布重试")
+        page.locator("[data-testid=publish-reward]").fill("12.34")
+        page.locator("[data-testid=publish-submit]").click()
+        wait_toast(page, "任务已发布并完成资金托管")
+        expect("¥3.00 已托管" in body_text(page), "成功提示必须使用服务端实际托管金额")
     finally:
         context.close()
 
@@ -752,8 +777,8 @@ def admin_withdrawal_review(browser, base):
         mock_api.goto_hash(page, base, "/admin/withdrawals")
         page.wait_for_selector('[data-testid="admin-withdrawal-row"]', timeout=8000)
         page.locator('[data-testid="admin-approve-withdrawal"]').first.click()
-        wait_toast(page, "提现已批准")
-        expect(state.p9_withdrawals[2001][0]["status"] == "COMPLETED", "提现应被批准")
+        wait_toast(page, "审核通过，出款处理中")
+        expect(state.p9_withdrawals[2001][0]["status"] == "PAYING", "提现应被批准")
     finally:
         context.close()
 
@@ -796,7 +821,7 @@ def wallet_recharge_and_withdraw(browser, base):
         expect("¥936.00" in body_text(page), "初始余额应为 ¥936.00")
         page.locator('[data-testid="recharge-amount"]').fill("50")
         page.locator('[data-testid="recharge-submit"]').click()
-        wait_toast(page, "充值申请已提交")
+        wait_toast(page, "充值已到账")
         page.wait_for_function("document.body.innerText.includes('¥986.00')", timeout=6000)
         page.locator('[data-testid="withdraw-amount"]').fill("10")
         page.locator('[data-testid="withdraw-submit"]').click()
@@ -806,6 +831,82 @@ def wallet_recharge_and_withdraw(browser, base):
                "充值记录应包含新订单")
         expect(page.locator('[data-testid="withdraw-orders"] .order-row').count() >= 1,
                "提现记录应包含新订单")
+    finally:
+        context.close()
+
+
+@case
+def wallet_replays_lost_payment_after_reload(browser, base):
+    context, page, state = open_app(browser, base, 1001)
+    try:
+        mock_api.goto_hash(page, base, "/wallet")
+        seen = []
+
+        def drop_first_response(route):
+            if route.request.method != "POST":
+                route.fallback()
+                return
+            payload = route.request.post_data_json
+            seen.append(payload)
+            if len(seen) > 1:
+                route.fallback()
+                return
+            state.handle("POST", "/api/wallet/recharges", {}, route.request.headers, payload)
+            route.abort("connectionreset")
+
+        page.route("**/api/wallet/recharges", drop_first_response)
+        page.get_by_test_id("recharge-amount").fill("7")
+        page.get_by_test_id("recharge-submit").click()
+        page.wait_for_function("sessionStorage.getItem('peergrab_payment:1001:recharge') !== null")
+        page.wait_for_function("!document.querySelector('[data-testid=recharge-submit]').disabled")
+        page.reload()
+        page.get_by_test_id("recharge-amount").fill("8")
+        page.get_by_test_id("recharge-submit").click()
+        wait_toast(page, "上一笔结果待确认")
+        page.get_by_test_id("recharge-amount").fill("7")
+        page.get_by_test_id("recharge-submit").click()
+        wait_toast(page, "充值已到账")
+        expect(len(seen) == 2 and seen[0] == seen[1], "重试应复用原请求键和金额")
+        expect(state.wallets[1001]["availableCents"] == 94300, "第一次提交和重试只应入账一次")
+        expect(page.evaluate("sessionStorage.getItem('peergrab_payment:1001:recharge')") is None,
+               "明确完成后应清理待确认请求键")
+    finally:
+        context.close()
+
+
+@case
+def wallet_cache_drops_previous_user_on_tab_switch(browser, base):
+    context, page, state = open_app(browser, base, 1001, ws_broken=True)
+    try:
+        mock_api.goto_hash(page, base, "/wallet")
+        page.wait_for_selector("text=¥936.00")
+        other = context.new_page()
+        mock_api.goto_hash(other, base, "/")
+        state.holds["wallet"] = True
+        page.get_by_test_id("recharge-amount").fill("1")
+        with page.expect_request(lambda request: request.url.endswith("/api/wallet"), timeout=6000):
+            page.get_by_test_id("recharge-submit").click()
+        for _ in range(10):
+            if "wallet" in state.pending_route:
+                break
+            page.wait_for_timeout(50)
+        expect("wallet" in state.pending_route, "应捕获切换前的钱包响应")
+        expect(any(value in page.locator(".wallet-balance-primary").inner_text() for value in ("¥936.00", "¥937.00")),
+               "切换前钱包应已展示旧账号余额")
+
+        mock_api.login(other, base, 2001)
+        mock_api.goto_hash(other, base, "/wallet")
+        other.wait_for_selector("text=¥123.45")
+        # Return to the wallet without reloading this tab's transport and query cache.
+        page.evaluate("window.location.hash = '/wallet'")
+        page.wait_for_selector("text=¥123.45")
+        try:
+            state.release("wallet")
+        except PlaywrightError:
+            # The browser may already have canceled the previous session's request.
+            pass
+        expect(all(value not in body_text(page) for value in ("¥936.00", "¥937.00")), "旧账户的钱包数据不得覆盖新账户")
+        expect("¥123.45" in body_text(page), "当前标签应读取新账户的数据")
     finally:
         context.close()
 

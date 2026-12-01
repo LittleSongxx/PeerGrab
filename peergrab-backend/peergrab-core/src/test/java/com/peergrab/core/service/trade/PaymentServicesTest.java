@@ -1,7 +1,5 @@
 package com.peergrab.core.service.trade;
 
-import com.peergrab.shared.Result;
-
 import com.peergrab.core.model.payment.RechargeOrder;
 import com.peergrab.core.model.payment.WalletHold;
 import com.peergrab.core.model.payment.WithdrawRequest;
@@ -58,11 +56,12 @@ class PaymentServicesTest {
 
     @BeforeEach
     void setUp() {
-        recharge = new RechargeService(gateway, payments, wallets, ids, tx, 100, 100_000);
-        requestWithdraw = new RequestWithdrawService(payments, wallets, ids, tx, 100);
-        approve = new ApproveWithdrawService(payments, wallets, payout, ids, tx);
-        reject = new RejectWithdrawService(payments, wallets, tx);
-        expire = new ExpirePendingWithdrawService(payments, wallets, tx);
+        var transactions = new TradeTransactions(tx, tx, tx, new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        recharge = new RechargeService(gateway, payments, wallets, ids, transactions, 100, 100_000);
+        requestWithdraw = new RequestWithdrawService(payments, wallets, ids, transactions, 100);
+        approve = new ApproveWithdrawService(payments, wallets, payout, ids, transactions);
+        reject = new RejectWithdrawService(payments, wallets, transactions);
+        expire = new ExpirePendingWithdrawService(payments, wallets, transactions);
     }
 
     @Test
@@ -82,17 +81,19 @@ class PaymentServicesTest {
         doAnswer(invocation -> {
             inserted.set(invocation.getArgument(0));
             return null;
-        }).when(payments).insertRecharge(any());
+        }).when(payments).insertRecharge(any(), eq("req-r1"));
         when(payments.findRechargeById(anyLong())).thenAnswer(invocation ->
                 Optional.of(inserted.get().succeed("MOCK-PAY-OK", Instant.now())));
-        when(payments.markRechargeSucceeded(anyLong(), anyString())).thenReturn(true);
+        when(payments.claim(eq(PaymentRepository.Work.RECHARGE), anyLong(), anyString())).thenReturn(true);
+        when(payments.finishRecharge(anyLong(), anyString(), eq(RechargeOrder.Status.SUCCEEDED), anyString()))
+                .thenReturn(true);
 
         RechargeService.Result result = recharge.recharge(USER_ID, 500, "req-r1");
 
         assertEquals("SUCCEEDED", result.status());
         assertEquals(500, result.amountCents());
-        verify(payments).insertRecharge(any());
-        verify(payments).markRechargeSucceeded(anyLong(), eq("MOCK-PAY-OK"));
+        verify(payments).insertRecharge(any(), eq("req-r1"));
+        verify(payments).finishRecharge(anyLong(), anyString(), eq(RechargeOrder.Status.SUCCEEDED), eq("MOCK-PAY-OK"));
         assertEquals(1, txManager.commits);
         assertEquals(0, txManager.rollbacks);
 
@@ -117,7 +118,7 @@ class PaymentServicesTest {
     void rechargeReplaysCompletedOrder() {
         RechargeOrder succeeded = RechargeOrder.pending(77L, "recharge-req:r2", USER_ID,
                 Money.ofCents(300), "MOCK", Instant.now()).succeed("MOCK-PAY-77", Instant.now());
-        when(payments.findRechargeByBizNo(eq("recharge-req:r2"))).thenReturn(Optional.of(succeeded));
+        when(payments.findRechargeByRequest(USER_ID, "r2")).thenReturn(Optional.of(succeeded));
 
         RechargeService.Result result = recharge.recharge(USER_ID, 300, "r2");
 
@@ -130,16 +131,24 @@ class PaymentServicesTest {
     @Test
     @DisplayName("充值：渠道失败 -> 订单 FAILED + PAYMENT_FAILED，不入账")
     void rechargeFailsWhenGatewayRejects() {
-        when(payments.findRechargeByBizNo(anyString())).thenReturn(Optional.empty());
         when(gateway.charge(any())).thenReturn(PaymentGateway.ChargeResult.failure("mock declined"));
-        when(payments.markRechargeFailed(anyLong())).thenReturn(true);
+        WalletAccount platform = account(PLATFORM_ACCOUNT, 0L, AccountType.PLATFORM, 1_000_000, 0, 5);
+        WalletAccount user = account(USER_ACCOUNT, USER_ID, AccountType.USER, 0, 0, 0);
+        when(wallets.findByOwner(0L, AccountType.PLATFORM)).thenReturn(Optional.of(platform));
+        when(wallets.findByOwner(USER_ID, AccountType.USER)).thenReturn(Optional.of(user));
+        when(payments.claim(eq(PaymentRepository.Work.RECHARGE), anyLong(), anyString())).thenReturn(true);
+        when(payments.finishRecharge(anyLong(), anyString(), eq(RechargeOrder.Status.FAILED), isNull()))
+                .thenReturn(true);
+        when(payments.findRechargeById(anyLong())).thenAnswer(call -> Optional.of(
+                RechargeOrder.pending(call.getArgument(0), "recharge:failed", USER_ID,
+                        Money.ofCents(500), "MOCK", Instant.now()).fail()));
 
         BizException ex = assertThrows(BizException.class,
-                () -> recharge.recharge(USER_ID, 500, null));
+                () -> recharge.recharge(USER_ID, 500, "failed"));
         assertEquals(ErrorCode.PAYMENT_FAILED, ex.code());
-        verify(payments).markRechargeFailed(anyLong());
+        verify(payments).finishRecharge(anyLong(), anyString(), eq(RechargeOrder.Status.FAILED), isNull());
         verify(wallets, never()).insertLedger(any());
-        assertEquals(0, txManager.commits);
+        assertEquals(1, txManager.commits);
     }
 
     @Test
@@ -153,11 +162,10 @@ class PaymentServicesTest {
         RequestWithdrawService.Result result = requestWithdraw.request(USER_ID, 300, "w-1");
 
         assertEquals("PENDING", result.status());
-        verify(wallets).ensureUserAccount(USER_ID);
         verify(wallets).casFreeze(eq(USER_ACCOUNT), eq(Money.ofCents(300)));
         verify(wallets, never()).insertLedger(any());
         ArgumentCaptor<WithdrawRequest> requestCaptor = ArgumentCaptor.forClass(WithdrawRequest.class);
-        verify(payments).insertWithdraw(requestCaptor.capture());
+        verify(payments).insertWithdraw(requestCaptor.capture(), eq("w-1"));
         ArgumentCaptor<WalletHold> holdCaptor = ArgumentCaptor.forClass(WalletHold.class);
         verify(payments).insertHold(holdCaptor.capture());
         assertEquals(WithdrawRequest.Status.PENDING, requestCaptor.getValue().status());
@@ -176,9 +184,9 @@ class PaymentServicesTest {
         when(wallets.casFreeze(eq(USER_ACCOUNT), any())).thenReturn(0);
 
         BizException ex = assertThrows(BizException.class,
-                () -> requestWithdraw.request(USER_ID, 300, null));
+                () -> requestWithdraw.request(USER_ID, 300, "insufficient"));
         assertEquals(ErrorCode.WITHDRAW_INSUFFICIENT, ex.code());
-        verify(payments, never()).insertWithdraw(any());
+        verify(payments).insertWithdraw(any(), eq("insufficient"));
         verify(payments, never()).insertHold(any());
         assertEquals(1, txManager.rollbacks);
     }
@@ -192,23 +200,30 @@ class PaymentServicesTest {
                 Money.ofCents(300), LedgerEntry.RefType.WITHDRAW, 300L, Instant.now());
         WalletAccount user = account(USER_ACCOUNT, USER_ID, AccountType.USER, 700, 300, 2);
         WalletAccount platform = account(PLATFORM_ACCOUNT, 0L, AccountType.PLATFORM, 1_000_000, 0, 5);
-        when(payments.findWithdrawById(300L)).thenReturn(Optional.of(pending));
+        WithdrawRequest paying = new WithdrawRequest(300L, "withdraw:300", USER_ID, Money.ofCents(300),
+                WithdrawRequest.Status.PAYING, 9002L, "ok", Instant.now(), Instant.now());
+        when(payments.findWithdrawById(300L)).thenReturn(Optional.of(pending), Optional.of(paying));
+        when(payments.claim(eq(PaymentRepository.Work.PAYOUT), eq(300L), anyString())).thenReturn(true);
+        when(payments.finishPayout(eq(300L), anyString(), eq(WithdrawRequest.Status.APPROVED),
+                eq("MOCK-OUT-300"))).thenReturn(true);
         when(payments.findHoldByRef(LedgerEntry.RefType.WITHDRAW, 300L)).thenReturn(Optional.of(hold));
         when(payout.payout(any())).thenReturn(PayoutGateway.PayoutResult.success("MOCK-OUT-300"));
         when(wallets.findByOwner(eq(USER_ID), eq(AccountType.USER))).thenReturn(Optional.of(user));
         when(wallets.findByOwner(eq(0L), eq(AccountType.PLATFORM))).thenReturn(Optional.of(platform));
         when(wallets.lockAccountsInOrder(any(long[].class)))
                 .thenReturn(Map.of(user.id(), user, platform.id(), platform));
-        when(payments.casWithdrawStatus(300L, WithdrawRequest.Status.PENDING,
-                WithdrawRequest.Status.APPROVED, 9002L, "ok")).thenReturn(true);
+        when(payments.beginPayout(300L, 9002L, "ok")).thenReturn(true);
         when(wallets.casSettleHold(eq(USER_ACCOUNT), any())).thenReturn(1);
         when(wallets.casCredit(eq(PLATFORM_ACCOUNT), any())).thenReturn(1);
         when(payments.casHoldStatus(400L, WalletHold.Status.HELD, WalletHold.Status.RELEASED)).thenReturn(true);
 
         ApproveWithdrawService.Result result = approve.approve(9002L, 300L, "ok");
 
-        assertEquals("APPROVED", result.status());
+        assertEquals("PAYING", result.status());
+        verifyNoInteractions(payout);
         assertEquals(1, txManager.commits);
+        approve.recover(300L);
+        assertEquals(2, txManager.commits);
         ArgumentCaptor<LedgerEntry> entries = ArgumentCaptor.forClass(LedgerEntry.class);
         verify(wallets, times(2)).insertLedger(entries.capture());
         LedgerEntry userLeg = entries.getAllValues().get(0);

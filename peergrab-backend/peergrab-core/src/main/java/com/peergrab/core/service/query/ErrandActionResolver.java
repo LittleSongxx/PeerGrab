@@ -1,5 +1,7 @@
 package com.peergrab.core.service.query;
 
+import java.time.Instant;
+
 import com.peergrab.core.model.errand.Errand;
 import com.peergrab.core.model.errand.ErrandStatus;
 import com.peergrab.core.model.identity.Role;
@@ -45,12 +47,18 @@ public class ErrandActionResolver {
     }
 
     public Resolved resolve(Errand errand, long viewerId, Set<Role> roles) {
-        return resolve(errand.status(), errand.publisherId(), errand.grabberId(), viewerId, roles);
+        return resolve(errand.status(), errand.publisherId(), errand.grabberId(), viewerId, roles,
+                errand.confirmDeadlineAt());
     }
 
     /** Cached detail carries these fields, so action resolution needs no extra DB read. */
     public Resolved resolve(ErrandStatus status, long publisherId, Long grabberId,
                             long viewerId, Set<Role> roles) {
+        return resolve(status, publisherId, grabberId, viewerId, roles, null);
+    }
+
+    public Resolved resolve(ErrandStatus status, long publisherId, Long grabberId,
+                            long viewerId, Set<Role> roles, Instant confirmDeadlineAt) {
         Set<Role> safeRoles = roles == null ? Set.of() : roles;
         List<String> actions = new ArrayList<>();
 
@@ -64,7 +72,8 @@ public class ErrandActionResolver {
         if (status.grabbable() && !isPublisher && tradable) {
             actions.add("GRAB");
         }
-        if (status == ErrandStatus.LOCKED && isCurrentRunner) {
+        if (status == ErrandStatus.LOCKED && isCurrentRunner
+                && (confirmDeadlineAt == null || confirmDeadlineAt.isAfter(Instant.now()))) {
             actions.add("CONFIRM");
         }
         if (status == ErrandStatus.ACCEPTED && isCurrentRunner) {

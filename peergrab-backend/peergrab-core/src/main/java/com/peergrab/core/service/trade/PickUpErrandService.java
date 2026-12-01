@@ -1,13 +1,11 @@
 package com.peergrab.core.service.trade;
 
 import com.peergrab.core.model.errand.Errand;
-import com.peergrab.core.integration.realtime.RealtimeNotifier;
 import com.peergrab.core.model.errand.ErrandStatus;
 import com.peergrab.core.repository.errand.ErrandRepository;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 取货用例：ACCEPTED -> PICKED_UP。
@@ -19,20 +17,18 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PickUpErrandService {
 
-    private final CacheEvictSupport cacheEvict;
+    private final ErrandStatusUpdates updates;
     private final ErrandRepository errandRepository;
-    private final RealtimeNotifier notifier;
-
-    public PickUpErrandService(ErrandRepository errandRepository,
-                               CacheEvictSupport cacheEvict,
-                               RealtimeNotifier notifier) {
+    public PickUpErrandService(ErrandRepository errandRepository, ErrandStatusUpdates updates) {
         this.errandRepository = errandRepository;
-        this.cacheEvict = cacheEvict;
-        this.notifier = notifier;
+        this.updates = updates;
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public void pickUp(long errandId, long runnerId) {
+        updates.apply(() -> pickUpInTransaction(errandId, runnerId));
+    }
+
+    private Errand pickUpInTransaction(long errandId, long runnerId) {
         Errand errand = errandRepository.findById(errandId)
                 .orElseThrow(() -> new BizException(ErrorCode.ERRAND_NOT_FOUND, "id=" + errandId));
         long versionBefore = errand.version();
@@ -46,10 +42,6 @@ public class PickUpErrandService {
         }
         errandRepository.appendStatusLog(errandId, ErrandStatus.ACCEPTED, ErrandStatus.PICKED_UP,
                 errand.round(), runnerId);
-        // 状态变了，详情缓存必须失效。挂在事务提交后执行（见 CacheEvictSupport 的注释）
-        cacheEvict.evictAfterCommit(errandId);
-        AfterCommitRealtime.send(() -> notifier.errandStatusChanged(
-                errand.id(), errand.publisherId(), errand.grabberId(),
-                ErrandStatus.PICKED_UP.name(), errand.round()));
+        return errand;
     }
 }

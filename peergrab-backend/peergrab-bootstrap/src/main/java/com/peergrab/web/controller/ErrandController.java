@@ -223,7 +223,8 @@ public class ErrandController {
             var resolved = actionResolver.resolve(
                     ErrandStatus.valueOf(String.valueOf(card.get("status"))),
                     publisherId, rawGrabberId == -1L ? null : rawGrabberId, viewer,
-                    CurrentUser.roles());
+                    CurrentUser.roles(), card.get("confirmDeadlineAt") instanceof String deadline
+                            ? java.time.Instant.parse(deadline) : null);
             card.put("role", resolved.role());
             card.put("availableActions", resolved.actions());
             views.decorateLocation(card);

@@ -50,6 +50,7 @@ public class AuthSessionService {
             data.put("token", pair.accessToken());
             data.put("accessToken", pair.accessToken());
             data.put("refreshToken", pair.refreshToken());
+            data.put("userId", pair.userId());
             return data;
         });
     }

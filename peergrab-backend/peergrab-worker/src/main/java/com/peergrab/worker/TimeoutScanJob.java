@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
  * 失败重试仍按单轮最多 50 条处理，不计入以下新到期扫描预算。
  */
 @Component
+@WorkerRole("critical")
 @ConditionalOnProperty(name = "peergrab.timeout.scan.enabled", havingValue = "true", matchIfMissing = true)
 public class TimeoutScanJob {
 
@@ -81,6 +82,7 @@ public class TimeoutScanJob {
     }
 
     @Scheduled(fixedDelayString = "${peergrab.timeout.scan-interval-ms:5000}", scheduler = "fastTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="TimeoutScanJob", lockAtMostFor="PT1M", lockAtLeastFor="PT1S")
     public void scan() {
         retryFailed();
         long startedAt = nanoTime.getAsLong();

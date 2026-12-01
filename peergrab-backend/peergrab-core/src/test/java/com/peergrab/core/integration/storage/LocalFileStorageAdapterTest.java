@@ -14,7 +14,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.*;
 
 /** 本地文件存储单测：写入/读取、sha256、类型与大小校验、路径穿越防护。 */
 class LocalFileStorageAdapterTest {
@@ -24,7 +25,7 @@ class LocalFileStorageAdapterTest {
 
     private LocalFileStorageAdapter adapter(long maxSize) {
         return new LocalFileStorageAdapter(mock(JdbcTemplate.class),
-                new SnowflakeIdGenerator(1), tempDir.toString(), maxSize, "image/png,image/jpeg");
+                new SnowflakeIdGenerator(1), tempDir.toString(), maxSize, "image/png,image/jpeg", 0);
     }
 
     @Test
@@ -65,6 +66,82 @@ class LocalFileStorageAdapterTest {
         assertEquals(ErrorCode.INVALID_ARGUMENT, assertThrows(BizException.class,
                 () -> adapter.store(1001L, StoredFile.Purpose.STUDENT_CARD,
                         "x.png", "image/png", new byte[0])).code());
+    }
+
+    @Test
+    void failedMetadataInsertRemovesTheNewFile() throws Exception {
+        var db = mock(JdbcTemplate.class);
+        when(db.update(anyString(), any(Object[].class))).thenThrow(
+                new org.springframework.dao.DataIntegrityViolationException("simulated metadata error"));
+        var adapter = new LocalFileStorageAdapter(db, new SnowflakeIdGenerator(1),
+                tempDir.toString(), 1024, "image/png", 0);
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> adapter.store(
+                1001L, StoredFile.Purpose.STUDENT_CARD, "card.png", "image/png", new byte[]{1}));
+        try (var files = Files.walk(tempDir)) {
+            assertEquals(0, files.filter(Files::isRegularFile).count());
+        }
+    }
+
+    @Test
+    void uncertainMetadataCommitWaitsForTheSweep() throws Exception {
+        var db = mock(JdbcTemplate.class);
+        when(db.update(anyString(), any(Object[].class))).thenThrow(
+                new org.springframework.dao.DataAccessResourceFailureException("metadata acknowledgement lost"));
+        var adapter = new LocalFileStorageAdapter(db, new SnowflakeIdGenerator(1),
+                tempDir.toString(), 1024, "image/png", 0);
+        assertThrows(org.springframework.dao.DataAccessResourceFailureException.class, () -> adapter.store(
+                1001L, StoredFile.Purpose.STUDENT_CARD, "card.png", "image/png", new byte[]{1}));
+        try (var files = Files.walk(tempDir)) {
+            assertEquals(1, files.filter(Files::isRegularFile).count());
+        }
+        assertEquals(1, adapter.sweepOrphans(java.time.Instant.now().plusSeconds(1), 100));
+    }
+
+    @Test
+    void rolledBackUploadRemovesItsFile() {
+        var db = mock(JdbcTemplate.class);
+        var adapter = new LocalFileStorageAdapter(db, new SnowflakeIdGenerator(1),
+                tempDir.toString(), 1024, "image/png", 0);
+        var dataSource = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:attachment_rollback", "sa", "");
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource));
+        StoredFile upload = transaction.execute(status -> {
+            StoredFile file = adapter.store(1001L, StoredFile.Purpose.DISPUTE_EVIDENCE, "evidence.png", "image/png", new byte[]{1});
+            assertTrue(Files.isRegularFile(tempDir.resolve(file.storageKey())));
+            status.setRollbackOnly();
+            return file;
+        });
+        assertNotNull(upload);
+        assertFalse(Files.exists(tempDir.resolve(upload.storageKey())));
+    }
+
+    @Test
+    void sweepPreservesRecentFilesAndDatabaseReferences() throws Exception {
+        var db = mock(JdbcTemplate.class);
+        when(db.queryForObject(anyString(), eq(Boolean.class), eq(102L), eq(102L), eq(102L))).thenReturn(true);
+        var adapter = new LocalFileStorageAdapter(db, new SnowflakeIdGenerator(1),
+                tempDir.toString(), 1024, "image/png", 0);
+        Path folder = Files.createDirectories(tempDir.resolve("student_card/2025-01-01"));
+        Path orphan = Files.write(folder.resolve("101.png"), new byte[]{1});
+        Path referenced = Files.write(folder.resolve("102.png"), new byte[]{2});
+        Path recent = Files.write(folder.resolve("103.png"), new byte[]{3});
+        var old = java.nio.file.attribute.FileTime.from(java.time.Instant.now().minusSeconds(120));
+        Files.setLastModifiedTime(orphan, old);
+        Files.setLastModifiedTime(referenced, old);
+        assertEquals(1, adapter.sweepOrphans(java.time.Instant.now().minusSeconds(60), 100));
+        assertFalse(Files.exists(orphan));
+        assertTrue(Files.isRegularFile(referenced));
+        assertTrue(Files.isRegularFile(recent));
+    }
+
+    @Test
+    void volumeReserveRejectsUploadBeforeFileCreation() {
+        var adapter = new LocalFileStorageAdapter(mock(JdbcTemplate.class), new SnowflakeIdGenerator(1),
+                tempDir.toString(), 1024, "image/png", Long.MAX_VALUE);
+        BizException error = assertThrows(BizException.class, () -> adapter.store(
+                1001L, StoredFile.Purpose.STUDENT_CARD, "card.png", "image/png", new byte[]{1}));
+        assertEquals(ErrorCode.FILE_STORAGE_FULL, error.code());
     }
 
     @Test

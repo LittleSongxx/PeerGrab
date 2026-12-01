@@ -28,7 +28,7 @@ public class WalletQueryService {
     }
 
     public List<WalletLedgerView> ledger(long userId, int page, int size) {
-        return queryRepository.ledger(userId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
+        return queryRepository.ledger(userId, PageBounds.page(page), PageBounds.size(size, 50));
     }
 
     public CursorPage<WalletLedgerView> ledgerByCursor(long userId, String cursor, int size) {

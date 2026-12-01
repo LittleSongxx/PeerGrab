@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
  * （locked_at/delivered_at + 配置时限）补回时间列，并持续暴露仍无法修复的行数。</p>
  */
 @Component
+@WorkerRole("critical")
 public class ErrandDeadlineRepairJob {
 
     private static final Logger log = LoggerFactory.getLogger(ErrandDeadlineRepairJob.class);
@@ -38,6 +39,7 @@ public class ErrandDeadlineRepairJob {
     @Scheduled(initialDelayString = "${peergrab.deadline-repair.initial-delay-ms:30000}",
             fixedDelayString = "${peergrab.deadline-repair.interval-ms:300000}",
             scheduler = "maintenanceTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="ErrandDeadlineRepairJob", lockAtMostFor="PT1M", lockAtLeastFor="PT1S")
     public void repair() {
         int confirmFixed;
         int settleFixed;

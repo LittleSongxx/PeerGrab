@@ -21,7 +21,7 @@ public class NotificationQueryService {
     }
 
     public List<NotificationView> list(long userId, int page, int size) {
-        return queryRepository.list(userId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
+        return queryRepository.list(userId, PageBounds.page(page), PageBounds.size(size, 50));
     }
 
     public int unread(long userId) {

@@ -2,6 +2,10 @@
 
 适用 Ubuntu 24.04、4 vCPU / 16 GiB 的 ECS。`docker-compose.prod.yaml` 是独立栈，不与本机的两个 Compose 文件叠加。MySQL、Redis、RocketMQ 和 API 只在 Docker 网络内；前端只绑定 ECS 的 `127.0.0.1:25173`，由宿主 Nginx 对外提供 80/443 和 HTTPS。
 
+## 2026-11-26 启动边界更新
+
+当前 Compose 由一次性 `migrate` 服务执行 Flyway V15，API/Worker 在迁移成功后各自启动；运行进程关闭 Flyway，Worker 不依赖 API 健康状态。部署前需构建同版本镜像；修改共同业务语义需协调停旧启新，不能让不同费率或协议的活跃进程混跑。角色开关、资源限额与验证依据见 [运行边界说明](../../docs/architecture/api-worker-boundaries.md)。此处为部署说明更新，不代表线上已执行升级。
+
 ## 1. 准备
 
 - 在阿里云 DNS 为 `peergrab.cn` 和 `www.peergrab.cn` 设置 A 记录，均指向 ECS 当前公网 IP；确认解析生效。根域将跳转到 `www`。

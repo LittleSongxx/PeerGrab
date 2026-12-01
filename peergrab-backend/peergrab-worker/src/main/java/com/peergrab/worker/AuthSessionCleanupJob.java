@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 
 /** Bounded, indexed cleanup independent of login traffic. */
 @Component
+@WorkerRole("maintenance")
 public class AuthSessionCleanupJob {
 
     private static final Logger log = LoggerFactory.getLogger(AuthSessionCleanupJob.class);
@@ -27,6 +28,7 @@ public class AuthSessionCleanupJob {
     @Scheduled(initialDelayString = "${peergrab.auth.cleanup-initial-delay-ms:60000}",
             fixedDelayString = "${peergrab.auth.cleanup-interval-ms:3600000}",
             scheduler = "maintenanceTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="auth-cleanup", lockAtMostFor="PT10M", lockAtLeastFor="PT30S")
     public void cleanup() {
         int refresh = deleteExpired("auth_refresh_token");
         int sessions = deleteExpired("auth_token_session");

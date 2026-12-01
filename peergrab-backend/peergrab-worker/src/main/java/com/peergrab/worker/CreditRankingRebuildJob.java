@@ -15,6 +15,7 @@ import java.util.List;
 
 /** MySQL 信用分是事实源；定时重建 Redis 榜单以修复校准、超时扣分及 Redis 丢失。 */
 @Component
+@WorkerRole("maintenance")
 public class CreditRankingRebuildJob {
 
     private static final Logger log = LoggerFactory.getLogger(CreditRankingRebuildJob.class);
@@ -31,6 +32,7 @@ public class CreditRankingRebuildJob {
     }
 
     @EventListener(ApplicationReadyEvent.class)
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="ranking-rebuild", lockAtMostFor="PT10M", lockAtLeastFor="PT50S")
     public void rebuildOnStartup() {
         rebuild();
     }
@@ -46,6 +48,7 @@ public class CreditRankingRebuildJob {
     }
 
     @Scheduled(fixedDelayString = "${peergrab.credit.ranking-rebuild-interval-ms:60000}", scheduler = "maintenanceTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="ranking-rebuild", lockAtMostFor="PT10M", lockAtLeastFor="PT50S")
     public void rebuild() {
         try {
             // 包含当前没有结算事件的校区，才能把历史残留榜单清空。

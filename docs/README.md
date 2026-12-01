@@ -16,6 +16,7 @@
 | 项目是什么、怎么跑、实测边界 | [根 README](../README.md) |
 | 当前架构与关键取舍（简明版） | [架构设计与技术选型](architecture/架构设计与技术选型.md) |
 | 传统分层架构、迁移映射与本轮验收记录 | [传统分层改造实施路线](architecture/传统分层改造实施路线.md) |
+| API/Worker 运行角色、调度隔离、迁移与配置契约 | [API/Worker 运行边界](architecture/api-worker-boundaries.md) |
 | 完整设计基准：四条链路、方案演进矩阵、指标口径、微服务演进 | [design-benchmark](architecture/design-benchmark.md) |
 | 组件分级与对外表述边界（Core/Enterprise-aligned/Demo stub/Lab/Retired） | [decision-register](architecture/decision-register.md) |
 | 数据库 schema 版本化与升级/回滚流程 | [database-migrations](architecture/database-migrations.md) |
@@ -28,6 +29,7 @@
 | 跑腿双桶限流与内部端点凭证 | [edge-hardening](architecture/edge-hardening.md) |
 | 工程分期、关键取舍与踩坑档案 | [design-evolution](engineering/design-evolution.md) |
 | 压测方法论、场景设计、报告口径 | [benchmark/methodology](benchmark/methodology.md) |
+| 2026-11-26 API/Worker 边界回归、故障注入与进程对照 | [API/Worker 边界验证](benchmark/api-worker-validation-20261126.md) |
 | 2026-11-04 历史评测与指标 | [2026-11-04 最终评测](../peergrab-backend/bench/reports/peergrab-current/report-20261104-final.md) |
 | 压测运行手册与当前报告 | [bench/README](../peergrab-backend/bench/README.md) |
 | 前端验收脚本与复跑命令 | [前端测试说明](../peergrab-frontend/tests/README.md) |

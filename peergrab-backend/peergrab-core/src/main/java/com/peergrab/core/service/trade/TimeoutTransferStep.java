@@ -135,7 +135,7 @@ public class TimeoutTransferStep {
     }
 
     /**
-     * 抢单成功后登记首轮超时消息，由 GrabErrandService 在抢单事务提交后调用。
+     * 首轮由 GrabTransactionalStep 在抢单事务中登记；恢复路径也可幂等补登记旧数据。
      * 返回 null 表示该 msgKey 已存在（重复请求），无需再发。
      */
     @Transactional(rollbackFor = Exception.class)
@@ -150,5 +150,15 @@ public class TimeoutTransferStep {
         boolean fresh = localMessageRepository.enqueue(
                 idGenerator.nextId(), msgKey, confirmTimeoutTopic, payload, deliverAt);
         return fresh ? new PendingSend(confirmTimeoutTopic, msgKey, payload, deliverAt) : null;
+    }
+
+    /** Immediate delivery is an optimization; the durable row is already committed. */
+    public PendingSend currentTimeout(long errandId, int round, long version) {
+        return errandRepository.findById(errandId)
+                .filter(e -> e.status() == ErrandStatus.LOCKED && e.round() == round)
+                .filter(e -> e.confirmDeadlineAt() != null)
+                .map(e -> new PendingSend(confirmTimeoutTopic, TimeoutPolicy.msgKey(errandId, round),
+                        TimeoutPolicy.payload(errandId, round, version), e.confirmDeadlineAt()))
+                .orElse(null);
     }
 }

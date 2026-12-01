@@ -1,5 +1,8 @@
 package com.peergrab.core.service.trade;
 
+import com.peergrab.core.model.dispute.DisputeCase;
+import com.peergrab.core.model.errand.ArbitrationFavor;
+
 import com.peergrab.core.model.wallet.*;
 
 import com.peergrab.core.model.wallet.AccountType;
@@ -26,7 +29,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.peergrab.core.service.security.ActorRolePolicy;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 
@@ -48,52 +50,35 @@ public class RefundErrandService {
     private final FundEventOutboxWriter fundEventOutbox;
     private final SnowflakeIdGenerator idGenerator;
     private final CacheEvictSupport cacheEvict;
-    private final TransactionTemplate transactionTemplate;
+    private final TradeTransactions transactions;
     private final RealtimeNotifier notifier;
     private final CreditRepository creditRepository;
     private final ActorRolePolicy rolePolicy;
+    private final ArbitrationRecordStep arbitrationRecords;
 
-    @org.springframework.beans.factory.annotation.Autowired
     public RefundErrandService(ErrandRepository errandRepository,
                                WalletRepository walletRepository,
                                FundAuditRepository auditRepository,
                                FundEventOutboxWriter fundEventOutbox,
                                SnowflakeIdGenerator idGenerator,
                                CacheEvictSupport cacheEvict,
-                               TransactionTemplate transactionTemplate,
+                               TradeTransactions transactions,
                                RealtimeNotifier notifier,
                                CreditRepository creditRepository,
-                               ActorRolePolicy rolePolicy) {
+                               ActorRolePolicy rolePolicy, ArbitrationRecordStep arbitrationRecords) {
         this.errandRepository = errandRepository;
         this.walletRepository = walletRepository;
         this.auditRepository = auditRepository;
         this.fundEventOutbox = fundEventOutbox;
         this.idGenerator = idGenerator;
         this.cacheEvict = cacheEvict;
-        this.transactionTemplate = transactionTemplate;
+        this.transactions = transactions;
         this.notifier = notifier;
         this.creditRepository = creditRepository;
         this.rolePolicy = rolePolicy;
+        this.arbitrationRecords = arbitrationRecords;
     }
 
-    /**
-     * @deprecated 旧单测兼容构造：固定仲裁员 id。生产请用 Spring 注入的 ActorRolePolicy。
-     */
-    @Deprecated
-    public RefundErrandService(ErrandRepository errandRepository,
-                               WalletRepository walletRepository,
-                               FundAuditRepository auditRepository,
-                               FundEventOutboxWriter fundEventOutbox,
-                               SnowflakeIdGenerator idGenerator,
-                               CacheEvictSupport cacheEvict,
-                               TransactionTemplate transactionTemplate,
-                               RealtimeNotifier notifier,
-                               CreditRepository creditRepository,
-                               long arbitratorId) {
-        this(errandRepository, walletRepository, auditRepository, fundEventOutbox, idGenerator,
-                cacheEvict, transactionTemplate, notifier, creditRepository,
-                new ActorRolePolicy(arbitratorId));
-    }
 
     public enum Result { REFUNDED, ALREADY_REFUNDED, CONFLICT }
 
@@ -108,14 +93,13 @@ public class RefundErrandService {
         ErrandStatus from = errand.status();
         long version = errand.version();
         errand.cancelByPublisher(publisherId, version);
-        return doRefund(errandId, errand, from, ErrandStatus.CANCELLED, version, publisherId);
+        return doRefund(errandId, errand, from, ErrandStatus.CANCELLED, version, publisherId, null, null);
     }
 
     /** 仲裁支持发单人 */
-    public Result arbitrateRefund(long errandId, long operatorId) {
-        rolePolicy.requireArbitrator(operatorId);
-        Errand errand = errandRepository.findById(errandId)
-                .orElseThrow(() -> new BizException(ErrorCode.ERRAND_NOT_FOUND, "id=" + errandId));
+    Result arbitrateRefund(DisputeCase dispute, Errand errand, long operatorId, String reason) {
+        rolePolicy.requireArbitratorOrAdmin(operatorId);
+        long errandId = dispute.errandId();
         if (errand.publisherId() == operatorId
                 || (errand.grabberId() != null && errand.grabberId() == operatorId)) {
             throw new BizException(ErrorCode.ROLE_NOT_ALLOWED, "仲裁员不能裁决自己是当事人的争议");
@@ -127,7 +111,7 @@ public class RefundErrandService {
         long version = errand.version();
         errand.arbitrateToPublisher(version);
         return doRefund(errandId, errand, ErrandStatus.DISPUTED,
-                ErrandStatus.REFUNDED, version, operatorId);
+                ErrandStatus.REFUNDED, version, operatorId, dispute, reason);
     }
 
     private Result existingRefundResult(Errand errand) {
@@ -139,7 +123,8 @@ public class RefundErrandService {
     }
 
     private Result doRefund(long errandId, Errand errand, ErrandStatus from,
-                            ErrandStatus to, long expectedVersion, long operatorId) {
+                            ErrandStatus to, long expectedVersion, long operatorId,
+                            DisputeCase dispute, String reason) {
         EscrowOrder escrow = walletRepository.findEscrowByErrandId(errand.campusId(), errandId)
                 .orElseThrow(() -> new BizException(ErrorCode.ESCROW_NOT_FOUND, "errandId=" + errandId));
         if (escrow.status() != EscrowOrder.EscrowStatus.HELD) {
@@ -155,7 +140,7 @@ public class RefundErrandService {
 
         // 一个用例事务涵盖状态、退款、信用和 outbox；CAS 冲突回滚整个事务。
         boolean committed = WalletDeadlockRetry.execute(() ->
-                Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+                Boolean.TRUE.equals(transactions.funds(status -> {
                     boolean applied = doRefundInTx(errand, escrow, bizNo, from, to,
                             expectedVersion, operatorId);
                     if (!applied) {
@@ -163,6 +148,10 @@ public class RefundErrandService {
                         return false;
                     }
                     fundEventOutbox.append(event);
+                    if (dispute != null) {
+                        arbitrationRecords.record(dispute, ArbitrationFavor.PUBLISHER, operatorId,
+                                reason, bizNo, 0, 0, escrow.amount().cents());
+                    }
                     auditRepository.record(bizNo, "REFUND", errandId, operatorId,
                             String.format("{\"amount\":%d}", escrow.amount().cents()), true, null);
                     return true;

@@ -86,12 +86,13 @@ public class JdbcFundEventOutboxRepository {
      * 资金事件不能静默丢弃；DEAD 表示“停止自动重试，需要人处理”，不是删除。
      */
     public boolean markClaimedRetry(String bizNo, String claimToken, int maxRetry, String lastError) {
+        // MySQL evaluates single-row UPDATE assignments left to right.
+        // Keep retry_count last so all decisions use the same increment.
         String error = truncate(lastError);
         int limit = Math.max(1, maxRetry);
         return jdbc.update("""
                 UPDATE fund_event_outbox
-                   SET retry_count = retry_count + 1,
-                       status = CASE WHEN retry_count + 1 >= ? THEN 'DEAD' ELSE 'PENDING' END,
+                   SET status = CASE WHEN retry_count + 1 >= ? THEN 'DEAD' ELSE 'PENDING' END,
                        last_error = ?,
                        dead_at = CASE WHEN retry_count + 1 >= ? THEN NOW(3) ELSE dead_at END,
                        next_retry_at = CASE WHEN retry_count + 1 >= ?
@@ -99,7 +100,7 @@ public class JdbcFundEventOutboxRepository {
                                              ELSE TIMESTAMPADD(SECOND,
                                                   LEAST(POWER(2, LEAST(retry_count + 1, 9)), 300), NOW(3))
                                         END,
-                       claim_token = NULL, claim_until = NULL
+                       claim_token = NULL, claim_until = NULL, retry_count = retry_count + 1
                  WHERE biz_no = ? AND status = 'PENDING' AND claim_token = ?
                 """, limit, error, limit, limit, bizNo, claimToken) == 1;
     }
@@ -110,19 +111,21 @@ public class JdbcFundEventOutboxRepository {
 
     /** 无 claim 的兼容重试入口（scan-only/fallback 老路径使用）。 */
     public void markRetry(String bizNo, int maxRetry, String lastError) {
+        // MySQL evaluates single-row UPDATE assignments left to right.
+        // Keep retry_count last so all decisions use the same increment.
         String error = truncate(lastError);
         int limit = Math.max(1, maxRetry);
         jdbc.update("""
                 UPDATE fund_event_outbox
-                   SET retry_count = retry_count + 1,
-                       status = CASE WHEN retry_count + 1 >= ? THEN 'DEAD' ELSE 'PENDING' END,
+                   SET status = CASE WHEN retry_count + 1 >= ? THEN 'DEAD' ELSE 'PENDING' END,
                        last_error = ?,
                        dead_at = CASE WHEN retry_count + 1 >= ? THEN NOW(3) ELSE dead_at END,
                        next_retry_at = CASE WHEN retry_count + 1 >= ?
                                              THEN NOW(3)
                                              ELSE TIMESTAMPADD(SECOND,
                                                   LEAST(POWER(2, LEAST(retry_count + 1, 9)), 300), NOW(3))
-                                        END
+                                        END,
+                       retry_count = retry_count + 1
                  WHERE biz_no = ? AND status = 'PENDING' AND claim_token IS NULL
                 """, limit, error, limit, limit, bizNo);
     }

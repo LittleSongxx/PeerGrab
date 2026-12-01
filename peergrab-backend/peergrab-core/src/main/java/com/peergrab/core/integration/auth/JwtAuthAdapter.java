@@ -75,7 +75,7 @@ public class JwtAuthAdapter implements RefreshTokenProvider {
     @Transactional(rollbackFor = Exception.class)
     public TokenPair loginWithRefresh(long userId) {
         String sessionId = createSession(userId, refreshTtlMinutes);
-        return new TokenPair(issueAccessToken(userId, sessionId), insertRefreshToken(sessionId));
+        return new TokenPair(issueAccessToken(userId, sessionId), insertRefreshToken(sessionId), userId);
     }
 
     @Override
@@ -102,7 +102,7 @@ public class JwtAuthAdapter implements RefreshTokenProvider {
                 """, seconds(refreshTtlMinutes), sessionId);
         clearResolveCache(sessionId);
         String replacement = insertRefreshToken(sessionId);
-        return Optional.of(new TokenPair(issueAccessToken(session.userId(), sessionId), replacement));
+        return Optional.of(new TokenPair(issueAccessToken(session.userId(), sessionId), replacement, session.userId()));
     }
 
     @Override

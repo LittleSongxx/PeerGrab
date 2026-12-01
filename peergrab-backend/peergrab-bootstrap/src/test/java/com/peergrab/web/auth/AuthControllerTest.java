@@ -35,7 +35,8 @@ class AuthControllerTest {
     private final FakeAuthPort authTokens = new FakeAuthPort();
     private final InMemoryIdentity identity = new InMemoryIdentity();
     private final LoginService loginService = new LoginService(identity, identity, identity);
-    private final RegisterService registerService = new RegisterService(identity, identity, identity);
+    private final RegisterService registerService = new RegisterService(identity, identity, identity,
+            org.springframework.transaction.support.TransactionOperations.withoutTransaction(), 4);
     private final AuthController controller = new AuthController(new AuthSessionService(authTokens), loginService,
             registerService, new LoginAttemptGuard(false, 5, 60, 300));
 
@@ -223,7 +224,7 @@ class AuthControllerTest {
 
         @Override
         public TokenPair loginWithRefresh(long userId) {
-            return new TokenPair(issueAccess(userId), issueRefresh(userId));
+            return new TokenPair(issueAccess(userId), issueRefresh(userId), userId);
         }
 
         @Override
@@ -232,7 +233,7 @@ class AuthControllerTest {
             if (userId == null) {
                 return Optional.empty();
             }
-            return Optional.of(new TokenPair(issueAccess(userId), issueRefresh(userId)));
+            return Optional.of(new TokenPair(issueAccess(userId), issueRefresh(userId), userId));
         }
 
         @Override

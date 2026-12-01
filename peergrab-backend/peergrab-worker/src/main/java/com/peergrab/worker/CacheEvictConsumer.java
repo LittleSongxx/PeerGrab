@@ -32,6 +32,7 @@ import java.util.Collections;
  * 幂等：删除本身幂等（删不存在的 key 无副作用），重复消费无影响。
  */
 @Component
+@WorkerRole("delivery")
 @ConditionalOnProperty(name = "peergrab.mq.enabled", havingValue = "true")
 public class CacheEvictConsumer {
 

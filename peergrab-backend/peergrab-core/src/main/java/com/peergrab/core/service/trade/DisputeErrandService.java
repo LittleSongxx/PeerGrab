@@ -3,7 +3,6 @@ package com.peergrab.core.service.trade;
 import com.peergrab.core.model.dispute.DisputeCase;
 import com.peergrab.core.repository.dispute.DisputeRepository;
 import com.peergrab.core.model.errand.Errand;
-import com.peergrab.core.integration.realtime.RealtimeNotifier;
 import com.peergrab.core.model.errand.ErrandStatus;
 import com.peergrab.core.repository.errand.ErrandRepository;
 import com.peergrab.shared.BizException;
@@ -11,9 +10,7 @@ import com.peergrab.shared.ErrorCode;
 import com.peergrab.shared.SnowflakeIdGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 
@@ -34,43 +31,31 @@ public class DisputeErrandService {
     private static final Logger log = LoggerFactory.getLogger(DisputeErrandService.class);
     private static final int MAX_REASON_CHARS = 255;
 
-    private final CacheEvictSupport cacheEvict;
+    private final ErrandStatusUpdates updates;
     private final ErrandRepository errandRepository;
-    private final RealtimeNotifier notifier;
     private final DisputeRepository disputeRepository;
     private final SnowflakeIdGenerator idGenerator;
 
-    @Autowired
     public DisputeErrandService(ErrandRepository errandRepository,
-                                CacheEvictSupport cacheEvict,
-                                RealtimeNotifier notifier,
+                                ErrandStatusUpdates updates,
                                 DisputeRepository disputeRepository,
                                 SnowflakeIdGenerator idGenerator) {
         this.errandRepository = errandRepository;
-        this.cacheEvict = cacheEvict;
-        this.notifier = notifier;
+        this.updates = updates;
         this.disputeRepository = disputeRepository;
         this.idGenerator = idGenerator;
     }
 
-    /**
-     * @deprecated 仅兼容不装配争议模块的旧单元测试；生产请用五参构造。
-     */
-    @Deprecated
-    public DisputeErrandService(ErrandRepository errandRepository,
-                                CacheEvictSupport cacheEvict,
-                                RealtimeNotifier notifier) {
-        this(errandRepository, cacheEvict, notifier, null, null);
-    }
-
     /** 兼容旧调用：原因留空，由服务端生成可读默认值。 */
-    @Transactional(rollbackFor = Exception.class)
     public void raise(long errandId, long operatorId) {
         raise(errandId, operatorId, null);
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public void raise(long errandId, long operatorId, String reason) {
+        updates.apply(() -> raiseInTransaction(errandId, operatorId, reason));
+    }
+
+    private Errand raiseInTransaction(long errandId, long operatorId, String reason) {
         Errand errand = errandRepository.findById(errandId)
                 .orElseThrow(() -> new BizException(ErrorCode.ERRAND_NOT_FOUND, "id=" + errandId));
         ErrandStatus from = errand.status();
@@ -85,17 +70,10 @@ public class DisputeErrandService {
         }
         errandRepository.appendStatusLog(errandId, from, ErrandStatus.DISPUTED, errand.round(), operatorId);
         createDisputeCase(errand, operatorId, reason);
-        // 状态变了，详情缓存必须失效。挂在事务提交后执行（见 CacheEvictSupport 的注释）
-        cacheEvict.evictAfterCommit(errandId);
-        AfterCommitRealtime.send(() -> notifier.errandStatusChanged(
-                errand.id(), errand.publisherId(), errand.grabberId(),
-                ErrandStatus.DISPUTED.name(), errand.round()));
+        return errand;
     }
 
     private void createDisputeCase(Errand errand, long operatorId, String reason) {
-        if (disputeRepository == null || idGenerator == null) {
-            return;
-        }
         String detail = normalizeReason(reason, operatorId);
         Instant now = Instant.now();
         boolean inserted = disputeRepository.insertCase(new DisputeCase(

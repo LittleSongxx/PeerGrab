@@ -119,8 +119,19 @@ let role: UserRole | null = normalizeRole(readStorage(ROLE_KEY));
 let roles: UserRole[] = normalizeRoles(readStorageJson<unknown>(ROLES_KEY, []), role);
 let username: string = readStorage(USERNAME_KEY) ?? "";
 let displayName: string = readStorage(DISPLAY_NAME_KEY) ?? "";
-let refreshInFlight: Promise<RefreshOutcome> | null = null;
+let refreshInFlight: { generation: number; promise: Promise<RefreshOutcome> } | null = null;
 let authGeneration = 0;
+let sessionRequests = new AbortController();
+
+function advanceSession(): void {
+  authGeneration += 1;
+  sessionRequests.abort();
+  sessionRequests = new AbortController();
+}
+
+function requireCurrentSession(generation: number): void {
+  if (generation !== authGeneration) throw new BizError("UNAUTHORIZED", "会话已切换，请重试");
+}
 
 /** 跨标签同步：只同步非敏感的展示状态；access token 不跨标签共享。 */
 function syncFromStorage(): boolean {
@@ -129,10 +140,13 @@ function syncFromStorage(): boolean {
   const nextRoles = normalizeRoles(readStorageJson<unknown>(ROLES_KEY, []), nextRole);
   const nextUsername = readStorage(USERNAME_KEY) ?? "";
   const nextDisplayName = readStorage(DISPLAY_NAME_KEY) ?? "";
+  const identityChanged = nextUser !== currentUserId;
+  const rolesChanged = nextRole !== role || nextRoles.join(",") !== roles.join(",");
   const changed =
-    nextUser !== currentUserId ||
-    nextRole !== role || nextRoles.join(",") !== roles.join(",") ||
+    identityChanged || rolesChanged ||
     nextUsername !== username || nextDisplayName !== displayName;
+  if (identityChanged) token = null;
+  if (identityChanged || rolesChanged) advanceSession();
   currentUserId = nextUser;
   role = nextRole;
   roles = nextRoles;
@@ -150,20 +164,28 @@ function broadcastAuthChanged(): void {
   authChannel?.postMessage({ type: "changed" });
 }
 
+function pullAuthFromStorage(): void {
+  try {
+    window.localStorage.getItem(USER_KEY);
+  } catch {
+    return;
+  }
+  if (syncFromStorage()) window.dispatchEvent(new Event("peergrab:auth-changed"));
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (!event.key || !event.key.startsWith("peergrab_") || event.key === AUTH_NOTICE_KEY) return;
-    if (syncFromStorage()) {
-      authGeneration += 1;
-      window.dispatchEvent(new Event("peergrab:auth-changed"));
-    }
+    pullAuthFromStorage();
   });
-  authChannel?.addEventListener("message", () => {
-    if (syncFromStorage()) {
-      authGeneration += 1;
-      window.dispatchEvent(new Event("peergrab:auth-changed"));
-    }
-  });
+  authChannel?.addEventListener("message", pullAuthFromStorage);
+}
+
+async function withSessionCookie<T>(run: () => Promise<T>): Promise<T> {
+  // Same-origin tabs share a single rotating refresh cookie.
+  return typeof navigator !== "undefined" && navigator.locks
+    ? await navigator.locks.request("peergrab-auth-cookie", run)
+    : run();
 }
 
 export interface DemoCredentials {
@@ -205,6 +227,9 @@ export function getUserName(): string {
 export function setSessionRoles(nextRoles: UserRole[], nextPrimary: UserRole): void {
   const normalized = normalizeRoles(nextRoles, nextPrimary);
   if (normalized.length === 0) return;
+  if (role !== nextPrimary || [...roles].sort().join() !== [...normalized].sort().join()) {
+    advanceSession();
+  }
   roles = normalized;
   role = nextPrimary;
   writeStorage(ROLES_KEY, JSON.stringify(roles));
@@ -221,7 +246,11 @@ function requestSignal(): AbortSignal | undefined {
 
 async function fetchWithTimeout(input: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(input, { ...init, signal: init.signal ?? requestSignal() });
+    const timeout = requestSignal();
+    const signal = init.signal && timeout && typeof AbortSignal.any === "function"
+      ? AbortSignal.any([init.signal, timeout])
+      : init.signal ?? timeout;
+    return await fetch(input, { ...init, signal });
   } catch (error) {
     // 组件卸载/超时/断网都归为可重试网络错误；保留 requestId 的业务侧会据此复用。
     if (error instanceof DOMException && error.name === "AbortError") {
@@ -250,6 +279,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
 export async function issueDemoCredentials(userId: number, password: string): Promise<DemoCredentials> {
   const response = await fetchWithTimeout("/api/auth/login", {
     method: "POST",
+    credentials: "omit",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ userId, password }),
   });
@@ -257,7 +287,7 @@ export async function issueDemoCredentials(userId: number, password: string): Pr
 }
 
 function applyCredentials(credentials: DemoCredentials, userId: number, fallbackName: string): string {
-  authGeneration++;
+  advanceSession();
   token = credentials.accessToken ?? credentials.token;
   currentUserId = userId;
   role = normalizeRole(credentials.role);
@@ -284,9 +314,8 @@ export async function login(identifier: number | string, password: string): Prom
     typeof identifier === "number"
       ? { userId: identifier, password }
       : { username: identifier, password };
-  const credentials = await request<DemoCredentials>("/api/auth/login", "POST", payload);
   const fallbackName = typeof identifier === "number" ? `用户 ${identifier}` : String(identifier);
-  return applyCredentials(credentials, credentials.userId, fallbackName);
+  return establishSession("/api/auth/login", payload, fallbackName);
 }
 
 /** 注册：成功后后端直接返回会话，等价于自动登录。 */
@@ -296,12 +325,24 @@ export async function registerUser(payload: {
   displayName: string;
   campusId: number;
 }): Promise<string> {
-  const credentials = await request<DemoCredentials>("/api/auth/register", "POST", payload);
-  return applyCredentials(credentials, credentials.userId, payload.displayName);
+  return establishSession("/api/auth/register", payload, payload.displayName);
+}
+
+function establishSession(path: string, payload: unknown, fallbackName: string): Promise<string> {
+  return withSessionCookie(async () => {
+    const response = await fetchWithTimeout(path, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const credentials = await parseResponse<DemoCredentials>(response);
+    return applyCredentials(credentials, credentials.userId, fallbackName);
+  });
 }
 
 function clearLocalAuth(notice?: string) {
-  authGeneration++;
+  advanceSession();
   token = null;
   currentUserId = null;
   role = null;
@@ -321,10 +362,11 @@ function clearLocalAuth(notice?: string) {
 }
 
 async function renewSession(): Promise<RefreshOutcome> {
-  if (refreshInFlight) return refreshInFlight;
-
   const generation = authGeneration;
-  refreshInFlight = (async (): Promise<RefreshOutcome> => {
+  if (refreshInFlight?.generation === generation) return refreshInFlight.promise;
+  const promise = withSessionCookie(async (): Promise<RefreshOutcome> => {
+    if (navigator.locks) pullAuthFromStorage();
+    if (generation !== authGeneration) return "transient";
     let response: Response;
     try {
       response = await fetchWithTimeout("/api/auth/refresh", {
@@ -332,6 +374,7 @@ async function renewSession(): Promise<RefreshOutcome> {
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: "{}",
+        signal: sessionRequests.signal,
       });
     } catch {
       return "transient";
@@ -339,9 +382,9 @@ async function renewSession(): Promise<RefreshOutcome> {
     if (response.status === 400 || response.status === 401 || response.status === 403) return "unauthorized";
     if (!response.ok) return "transient";
 
-    let body: ApiResult<{ accessToken?: string; token?: string }>;
+    let body: ApiResult<{ accessToken?: string; token?: string; userId?: string | number }>;
     try {
-      body = (await response.json()) as ApiResult<{ accessToken?: string; token?: string }>;
+      body = (await response.json()) as typeof body;
     } catch {
       return "transient";
     }
@@ -356,14 +399,17 @@ async function renewSession(): Promise<RefreshOutcome> {
     if (generation !== authGeneration) {
       return "transient";
     }
+    if (currentUserId === null || String(body.data.userId) !== String(currentUserId)) {
+      return "unauthorized";
+    }
     token = body.data.accessToken ?? body.data.token ?? null;
-      // WS 等长连接据此重连；TopBar 等订阅方也可据此恢复。
     window.dispatchEvent(new Event("peergrab:auth-refreshed"));
     return "refreshed";
-  })().finally(() => {
-    refreshInFlight = null;
+  }).finally(() => {
+    if (refreshInFlight?.promise === promise) refreshInFlight = null;
   });
-  return refreshInFlight;
+  refreshInFlight = { generation, promise };
+  return promise;
 }
 
 /** 供 WebSocket 等非 request 链路复用：仅在存在 refresh token 时尝试刷新 */
@@ -371,28 +417,37 @@ export async function refreshSession(): Promise<boolean> {
   return (await renewSession()) === "refreshed";
 }
 
-/** Invalidate both server credentials, then clear local state even when offline. */
-export async function revokeCredentials(credentials: Pick<DemoCredentials, "token" | "refreshToken">): Promise<void> {
+async function sendLogout(credentials: Pick<DemoCredentials, "token" | "refreshToken">, cookie: RequestCredentials) {
   try {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (credentials.token) headers.Authorization = `Bearer ${credentials.token}`;
-    await fetch("/api/auth/logout", {
+    await fetchWithTimeout("/api/auth/logout", {
       method: "POST",
-      credentials: "same-origin",
+      credentials: cookie,
       headers,
-      body: "{}",
+      body: JSON.stringify({ refreshToken: credentials.refreshToken }),
     });
   } catch {
-    // Local sign-out must still complete if the network is unavailable.
+    // The local session is already cleared.
   }
 }
 
-export async function logout() {
-  // 页面刷新后 access token 可能尚未恢复，但 HttpOnly refresh cookie 仍然有效；
-  // 即使本地没有 access token，也必须调用服务端 logout 撤销 session/清除 cookie。
-  const credentials = { token: token ?? "", refreshToken: undefined };
-  clearLocalAuth();
-  await revokeCredentials(credentials);
+export function revokeCredentials(credentials: Pick<DemoCredentials, "token" | "refreshToken">): Promise<void> {
+  return sendLogout(credentials, "omit");
+}
+
+export function logout(): Promise<void> {
+  const user = currentUserId;
+  const credentials = { token: token ?? "" };
+  return withSessionCookie(async () => {
+    if (navigator.locks) pullAuthFromStorage();
+    if (user !== currentUserId) {
+      await revokeCredentials(credentials);
+      return;
+    }
+    clearLocalAuth();
+    await sendLogout(credentials, "same-origin");
+  });
 }
 
 /**
@@ -405,9 +460,11 @@ async function sendAuthorized(
   body?: unknown,
   extraHeaders?: Record<string, string>,
 ): Promise<Response> {
+  const signal = sessionRequests.signal;
   const send = (activeToken: string | null) =>
     fetchWithTimeout(path, {
       method,
+      signal,
       credentials: "same-origin",
       headers: {
         ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
@@ -420,6 +477,7 @@ async function sendAuthorized(
   const requestGeneration = authGeneration;
   const requestToken = token;
   let resp = await send(requestToken);
+  requireCurrentSession(requestGeneration);
   let activeToken = requestToken;
 
   if (resp.status === 401) {
@@ -429,6 +487,7 @@ async function sendAuthorized(
       resp = await send(activeToken);
     } else {
       const outcome = await renewSession();
+      requireCurrentSession(requestGeneration);
       if (outcome === "refreshed") {
         activeToken = token;
         resp = await send(activeToken);
@@ -447,6 +506,7 @@ async function sendAuthorized(
     }
   }
 
+  requireCurrentSession(requestGeneration);
   if (resp.status === 401) {
     if (requestGeneration === authGeneration && activeToken === requestToken) {
       clearLocalAuth("登录状态已过期，请重新登录");
@@ -466,8 +526,11 @@ export async function request<T>(
   body?: unknown,
   extraHeaders?: Record<string, string>,
 ): Promise<T> {
+  const generation = authGeneration;
   const resp = await sendAuthorized(path, method, body, extraHeaders);
-  return parseResponse<T>(resp);
+  const data = await parseResponse<T>(resp);
+  requireCurrentSession(generation);
+  return data;
 }
 
 // ── 抢单 v2（持久幂等请求）─────────────────────────────
@@ -576,6 +639,7 @@ export interface ErrandCard {
   round: number;
   role: string;
   availableActions: string[];
+  confirmDeadlineAt?: string | null;
 }
 
 export interface ErrandCursorPage {

@@ -93,15 +93,18 @@ public class JdbcLocalMessageRepository implements LocalMessageRepository {
 
     @Override
     public boolean markClaimedRetry(String msgKey, String claimToken, int maxRetry) {
+        // MySQL evaluates single-row UPDATE assignments left to right.
+        // Keep retry_count last so all decisions use the same increment.
         return jdbc.update("""
                 UPDATE local_message
-                   SET retry_count = retry_count + 1,
-                       status = CASE WHEN retry_count + 1 >= ? THEN 'DEAD' ELSE 'PENDING' END,
-                       next_retry_at = TIMESTAMPADD(SECOND,
-                           LEAST(POWER(2, LEAST(retry_count + 1, 9)), 300), NOW(3)),
-                       claim_token = NULL, claim_until = NULL
+                   SET status = CASE WHEN retry_count + 1 >= ? THEN 'DEAD' ELSE 'PENDING' END,
+                       next_retry_at = CASE WHEN retry_count + 1 >= ? THEN NOW(3)
+                                            ELSE TIMESTAMPADD(SECOND,
+                                                LEAST(POWER(2, LEAST(retry_count + 1, 9)), 300), NOW(3))
+                                       END,
+                       claim_token = NULL, claim_until = NULL, retry_count = retry_count + 1
                  WHERE msg_key = ? AND status = 'PENDING' AND claim_token = ?
-                """, maxRetry, msgKey, claimToken) == 1;
+                """, maxRetry, maxRetry, msgKey, claimToken) == 1;
     }
 
     /**
@@ -110,13 +113,17 @@ public class JdbcLocalMessageRepository implements LocalMessageRepository {
      */
     @Override
     public void markRetry(String msgKey, int maxRetry) {
+        // MySQL evaluates single-row UPDATE assignments left to right.
+        // Keep retry_count last so all decisions use the same increment.
         jdbc.update("""
                 UPDATE local_message
-                   SET retry_count = retry_count + 1,
-                       status = CASE WHEN retry_count + 1 >= ? THEN 'DEAD' ELSE 'PENDING' END,
-                       next_retry_at = TIMESTAMPADD(SECOND,
-                           LEAST(POWER(2, LEAST(retry_count + 1, 9)), 300), NOW(3))
+                   SET status = CASE WHEN retry_count + 1 >= ? THEN 'DEAD' ELSE 'PENDING' END,
+                       next_retry_at = CASE WHEN retry_count + 1 >= ? THEN NOW(3)
+                                            ELSE TIMESTAMPADD(SECOND,
+                                                LEAST(POWER(2, LEAST(retry_count + 1, 9)), 300), NOW(3))
+                                       END,
+                       retry_count = retry_count + 1
                  WHERE msg_key = ? AND status = 'PENDING' AND claim_token IS NULL
-                """, maxRetry, msgKey);
+                """, maxRetry, maxRetry, msgKey);
     }
 }

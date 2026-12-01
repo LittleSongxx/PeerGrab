@@ -8,7 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * 抢单提交后的副作用集合：首轮超时消息、详情缓存失效、实时通知。
+ * 抢单提交后的副作用集合：超时消息即时投递（首轮记录已同事务落库）、缓存失效、实时通知。
  *
  * <p>正常请求由 {@link GrabErrandService} 在提交后调用；如果进程在"数据库已提交、
  * 响应未返回"之间崩溃，恢复线程会补跑这里，保证任务不会因为缺一条超时消息而永久卡住。

@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 幂等三道闸门保证"主通道和兜底同时到达也不会重复打钱"。
  */
 @Component
+@WorkerRole("critical")
 public class AutoSettleScanJob {
 
     private static final Logger log = LoggerFactory.getLogger(AutoSettleScanJob.class);
@@ -142,6 +143,7 @@ public class AutoSettleScanJob {
     }
 
     @Scheduled(fixedDelayString = "${peergrab.settle.scan-interval-ms:5000}", scheduler = "fastTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="AutoSettleScanJob", lockAtMostFor="PT1M", lockAtLeastFor="PT1S")
     public void scan() {
         long started = nanoTime.getAsLong();
         try {

@@ -55,7 +55,7 @@ public class AdminPaymentController {
     public Result<Map<String, Object>> list(@RequestParam(defaultValue = "PENDING") String status,
                                             @RequestParam(defaultValue = "50") int size) {
         rolePolicy.requireAdmin(CurrentUser.get());
-        WithdrawRequest.Status parsed = parseStatus(status);
+        WithdrawRequest.Status parsed = "ALL".equalsIgnoreCase(status.trim()) ? null : parseStatus(status);
         List<WithdrawRequest> rows = queryPaymentsService.withdrawalsByStatus(parsed, size);
         List<Map<String, Object>> views = new java.util.ArrayList<>();
         for (WithdrawRequest row : rows) {
@@ -68,7 +68,7 @@ public class AdminPaymentController {
         }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("items", views);
-        data.put("status", parsed.name());
+        data.put("status", parsed == null ? "ALL" : parsed.name());
         data.put("nextCursor", "");
         return Result.ok(data);
     }

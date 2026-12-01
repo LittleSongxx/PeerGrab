@@ -20,12 +20,13 @@ import LoadingSkeleton from '../components/LoadingSkeleton';
 import UiIcon from '../components/UiIcon';
 
 const STATUS_LABEL: Record<string, string> = {
-  PENDING: '待处理', APPROVED: '已批准', REJECTED: '已驳回', COMPLETED: '已完成', OPEN: '待仲裁', DECIDED: '已裁决',
+  PENDING: '待处理', APPROVED: '已批准', REJECTED: '已驳回', PAYING: '出款中',
+  FAILED: '出款失败', CANCELLED: '已取消', COMPLETED: '已完成', OPEN: '待仲裁', DECIDED: '已裁决',
 };
 
 function statusTag(status: string) {
   if (['APPROVED', 'COMPLETED', 'DECIDED'].includes(status)) return 'tag green';
-  if (['REJECTED'].includes(status)) return 'tag red';
+  if (['REJECTED', 'FAILED'].includes(status)) return 'tag red';
   return 'tag amber';
 }
 
@@ -52,15 +53,18 @@ export function AdminLayout() {
   );
 }
 
-function useStatusFilter(initial = 'PENDING') {
-  const [status, setStatus] = useState(initial);
-  const buttons = ['PENDING', 'APPROVED', 'REJECTED', 'ALL'].map((value) => (
+const VERIFICATION_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'ALL'];
+const WITHDRAWAL_STATUSES = ['PENDING', 'PAYING', 'APPROVED', 'FAILED', 'REJECTED', 'CANCELLED', 'ALL'];
+
+function useStatusFilter(options = VERIFICATION_STATUSES) {
+  const [status, setStatus] = useState('PENDING');
+  const buttons = options.map((value) => (
     <button key={value} type="button" className={status === value ? 'active' : ''}
       aria-pressed={status === value} onClick={() => setStatus(value)}>
       {value === 'ALL' ? '全部' : STATUS_LABEL[value] ?? value}
     </button>
   ));
-  return { status: status === 'ALL' ? '' : status, filterButtons: buttons };
+  return { status, filterButtons: buttons };
 }
 
 // ---------------------------------------------------------------------------
@@ -68,7 +72,7 @@ function useStatusFilter(initial = 'PENDING') {
 // ---------------------------------------------------------------------------
 export function AdminVerifications() {
   const { status, filterButtons } = useStatusFilter();
-  const query = useAdminVerificationsQuery(status);
+  const query = useAdminVerificationsQuery(status === 'ALL' ? '' : status);
   const mutation = useReviewVerificationMutation();
   const rows: AdminVerification[] = query.data?.items ?? [];
 
@@ -128,15 +132,17 @@ export function AdminVerifications() {
 // 提现审核
 // ---------------------------------------------------------------------------
 export function AdminWithdrawals() {
-  const { status, filterButtons } = useStatusFilter();
+  const { status, filterButtons } = useStatusFilter(WITHDRAWAL_STATUSES);
   const query = useAdminWithdrawalsQuery(status);
   const mutation = useReviewWithdrawalMutation();
   const rows: AdminWithdrawal[] = query.data?.items ?? [];
 
   const decide = async (row: AdminWithdrawal, decision: 'APPROVE' | 'REJECT') => {
     try {
-      await mutation.mutateAsync({ id: row.id, decision, reason: decision === 'APPROVE' ? '审核通过' : '账户信息不完整' });
-      showToast('success', decision === 'APPROVE' ? '提现已批准' : '提现已驳回');
+      const result = await mutation.mutateAsync({ id: row.id, decision, reason: decision === 'APPROVE' ? '审核通过' : '未通过审核' });
+      const status = result.status;
+      showToast(status === 'FAILED' ? 'error' : 'success',
+        status === 'PAYING' ? '审核通过，出款处理中' : STATUS_LABEL[status] ?? status);
     } catch (error) {
       showToast('error', error instanceof Error ? error.message : '操作失败');
     }
@@ -159,7 +165,7 @@ export function AdminWithdrawals() {
                 <tr key={row.id} data-testid="admin-withdrawal-row">
                   <td>{row.username}<br /><span className="muted">#{row.userId}</span></td>
                   <td>{formatCents(row.amountCents)}</td>
-                  <td>{row.account}</td>
+                  <td>模拟出款</td>
                   <td><span className={statusTag(row.status)}>{STATUS_LABEL[row.status] ?? row.status}</span></td>
                   <td>{new Date(row.createdAt).toLocaleString('zh-CN')}</td>
                   <td>

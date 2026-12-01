@@ -14,7 +14,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -36,14 +35,14 @@ public class ExpirePendingWithdrawService {
 
     private final PaymentRepository payments;
     private final WalletRepository wallets;
-    private final TransactionOperations transaction;
+    private final TradeTransactions transactions;
 
     @Autowired
     public ExpirePendingWithdrawService(PaymentRepository payments, WalletRepository wallets,
-                                        TransactionOperations transaction) {
+                                        TradeTransactions transactions) {
         this.payments = payments;
         this.wallets = wallets;
-        this.transaction = transaction;
+        this.transactions = transactions;
     }
 
     /** @return 本轮成功取消并解冻的数量 */
@@ -56,7 +55,7 @@ public class ExpirePendingWithdrawService {
         int expired = 0;
         for (WithdrawRequest request : stale) {
             try {
-                Boolean applied = transaction.execute(status -> {
+                Boolean applied = transactions.funds(status -> {
                     if (!payments.casWithdrawStatus(request.id(), WithdrawRequest.Status.PENDING,
                             WithdrawRequest.Status.CANCELLED, null, EXPIRE_COMMENT)) {
                         status.setRollbackOnly();
@@ -76,16 +75,10 @@ public class ExpirePendingWithdrawService {
                         throw new BizException(ErrorCode.HOLD_NOT_FOUND,
                                 "冻结余额不足 withdrawId=" + request.id());
                     }
-                    payments.findHoldByRef(com.peergrab.core.model.wallet.LedgerEntry.RefType.WITHDRAW,
-                                    request.id())
-                            .filter(hold -> hold.held() && hold.amount().equals(request.amount()))
-                            .ifPresent(hold -> {
-                                if (!payments.casHoldStatus(hold.id(), WalletHold.Status.HELD,
-                                        WalletHold.Status.REFUNDED)) {
-                                    throw new IllegalStateException(
-                                            "冻结记录状态已变化 withdrawId=" + request.id());
-                                }
-                            });
+                    WalletHold hold = ApproveWithdrawService.requireHold(payments, request);
+                    if (!payments.casHoldStatus(hold.id(), WalletHold.Status.HELD, WalletHold.Status.REFUNDED)) {
+                        throw new IllegalStateException("冻结记录状态已变化 withdrawId=" + request.id());
+                    }
                     return true;
                 });
                 if (Boolean.TRUE.equals(applied)) {

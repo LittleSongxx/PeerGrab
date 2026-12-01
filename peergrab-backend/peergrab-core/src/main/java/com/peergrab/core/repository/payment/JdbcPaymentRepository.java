@@ -1,7 +1,5 @@
 package com.peergrab.core.repository.payment;
 
-import com.peergrab.core.repository.payment.PaymentRepository;
-
 import com.peergrab.core.model.payment.RechargeOrder;
 import com.peergrab.core.model.payment.WalletHold;
 import com.peergrab.core.model.payment.WithdrawRequest;
@@ -56,12 +54,12 @@ public class JdbcPaymentRepository implements PaymentRepository {
     // ---------- 充值单 ----------
 
     @Override
-    public void insertRecharge(RechargeOrder order) {
+    public void insertRecharge(RechargeOrder order, String requestId) {
         jdbc.update("""
-                INSERT INTO recharge_order (id, biz_no, user_id, amount_cents, status, channel)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO recharge_order (id, biz_no, user_id, amount_cents, status, channel, request_id, next_attempt_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, NOW(3))
                 """, order.id(), order.bizNo(), order.userId(), order.amount().cents(),
-                order.status().name(), order.channel());
+                order.status().name(), order.channel(), requestId);
     }
 
     @Override
@@ -70,24 +68,19 @@ public class JdbcPaymentRepository implements PaymentRepository {
     }
 
     @Override
-    public Optional<RechargeOrder> findRechargeByBizNo(String bizNo) {
-        return first(jdbc.query("SELECT * FROM recharge_order WHERE biz_no = ?", RECHARGE_MAPPER, bizNo));
+    public Optional<RechargeOrder> findRechargeByRequest(long userId, String requestId) {
+        return first(jdbc.query("SELECT * FROM recharge_order WHERE user_id = ? AND request_id = ?",
+                RECHARGE_MAPPER, userId, requestId));
     }
 
     @Override
-    public boolean markRechargeSucceeded(long id, String channelTradeNo) {
+    public boolean finishRecharge(long id, String token, RechargeOrder.Status status, String channelTradeNo) {
         return jdbc.update("""
                 UPDATE recharge_order
-                   SET status = 'SUCCEEDED', channel_trade_no = ?, paid_at = NOW(3)
-                 WHERE id = ? AND status = 'PENDING'
-                """, channelTradeNo, id) == 1;
-    }
-
-    @Override
-    public boolean markRechargeFailed(long id) {
-        return jdbc.update("""
-                UPDATE recharge_order SET status = 'FAILED' WHERE id = ? AND status = 'PENDING'
-                """, id) == 1;
+                   SET status = ?, channel_trade_no = ?, paid_at = CASE WHEN ? = 'SUCCEEDED' THEN NOW(3) END,
+                       attempt_token = NULL, next_attempt_at = NULL
+                 WHERE id = ? AND status = 'PENDING' AND attempt_token = ?
+                """, status.name(), channelTradeNo, status.name(), id, token) == 1;
     }
 
     @Override
@@ -108,12 +101,12 @@ public class JdbcPaymentRepository implements PaymentRepository {
     // ---------- 提现申请 ----------
 
     @Override
-    public void insertWithdraw(WithdrawRequest request) {
+    public void insertWithdraw(WithdrawRequest request, String requestId) {
         jdbc.update("""
-                INSERT INTO withdraw_request (id, biz_no, user_id, amount_cents, status)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO withdraw_request (id, biz_no, user_id, amount_cents, status, request_id)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """, request.id(), request.bizNo(), request.userId(),
-                request.amount().cents(), request.status().name());
+                request.amount().cents(), request.status().name(), requestId);
     }
 
     @Override
@@ -122,8 +115,61 @@ public class JdbcPaymentRepository implements PaymentRepository {
     }
 
     @Override
-    public Optional<WithdrawRequest> findWithdrawByBizNo(String bizNo) {
-        return first(jdbc.query("SELECT * FROM withdraw_request WHERE biz_no = ?", WITHDRAW_MAPPER, bizNo));
+    public Optional<WithdrawRequest> findWithdrawByRequest(long userId, String requestId) {
+        return first(jdbc.query("SELECT * FROM withdraw_request WHERE user_id = ? AND request_id = ?",
+                WITHDRAW_MAPPER, userId, requestId));
+    }
+
+    @Override
+    public boolean beginPayout(long id, long reviewerId, String reviewComment) {
+        return jdbc.update("""
+                UPDATE withdraw_request
+                   SET status = 'PAYING', reviewer_id = ?, review_comment = ?, reviewed_at = NOW(3),
+                       next_attempt_at = NOW(3)
+                 WHERE id = ? AND status = 'PENDING'
+                """, reviewerId, reviewComment, id) == 1;
+    }
+
+    @Override
+    public boolean finishPayout(long id, String token, WithdrawRequest.Status status, String channelTradeNo) {
+        return jdbc.update("""
+                UPDATE withdraw_request
+                   SET status = ?, channel_trade_no = ?, attempt_token = NULL, next_attempt_at = NULL
+                 WHERE id = ? AND status = 'PAYING' AND attempt_token = ?
+                """, status.name(), channelTradeNo, id, token) == 1;
+    }
+
+    // An expired attempt can be recovered using the same channel order id.
+    @Override
+    public List<Long> findDue(Work work, int limit) {
+        return jdbc.queryForList("""
+                SELECT id FROM %s WHERE status = ? AND next_attempt_at <= NOW(3)
+                 ORDER BY next_attempt_at, id LIMIT ?
+                """.formatted(table(work)), Long.class, processingStatus(work), limit);
+    }
+
+    @Override
+    public boolean claim(Work work, long id, String token) {
+        return jdbc.update("""
+                UPDATE %s SET attempt_token = ?, next_attempt_at = TIMESTAMPADD(SECOND, 60, NOW(3))
+                 WHERE id = ? AND status = ? AND next_attempt_at <= NOW(3)
+                """.formatted(table(work)), token, id, processingStatus(work)) == 1;
+    }
+
+    @Override
+    public void retry(Work work, long id, String token) {
+        jdbc.update("""
+                UPDATE %s SET attempt_token = NULL, next_attempt_at = TIMESTAMPADD(SECOND, 30, NOW(3))
+                 WHERE id = ? AND status = ? AND attempt_token = ?
+                """.formatted(table(work)), id, processingStatus(work), token);
+    }
+
+    private static String table(Work work) {
+        return work == Work.RECHARGE ? "recharge_order" : "withdraw_request";
+    }
+
+    private static String processingStatus(Work work) {
+        return work == Work.RECHARGE ? "PENDING" : "PAYING";
     }
 
     @Override
@@ -170,6 +216,9 @@ public class JdbcPaymentRepository implements PaymentRepository {
 
     @Override
     public List<WithdrawRequest> listWithdrawsByStatus(WithdrawRequest.Status status, int limit) {
+        if (status == null) {
+            return jdbc.query("SELECT * FROM withdraw_request ORDER BY id DESC LIMIT ?", WITHDRAW_MAPPER, limit);
+        }
         return jdbc.query("""
                 SELECT * FROM withdraw_request WHERE status = ?
                  ORDER BY created_at, id LIMIT ?

@@ -84,6 +84,11 @@ public class JdbcStudentVerificationAdapter implements StudentVerificationReposi
         return approvedCache.get(userId, this::loadApproved);
     }
 
+    @Override
+    public boolean isCurrentlyApproved(long userId) {
+        return loadApproved(userId);
+    }
+
     private boolean loadApproved(long userId) {
         Integer count = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM student_verification

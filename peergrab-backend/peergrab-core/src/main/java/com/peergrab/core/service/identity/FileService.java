@@ -20,7 +20,7 @@ import java.util.Set;
  * <p>下载授权分三层：
  * <ol>
  *   <li>owner 本人；</li>
- *   <li>ADMIN / ARBITRATOR（仲裁员需要查看争议证据）；</li>
+ *   <li>ADMIN，或查看已关联争议证据的 ARBITRATOR；</li>
  *   <li>争议证据的“对方当事人”：文件 purpose=DISPUTE_EVIDENCE 且被 dispute_evidence
  *       引用时，该任务的发单人或当前跑腿均可读——否则双方无法看到对方提交的证据。</li>
  * </ol>
@@ -67,8 +67,7 @@ public class FileService {
         Set<Role> safeRoles = roles == null ? Set.of() : roles;
         boolean allowed = file.ownedBy(requesterId)
                 || safeRoles.contains(Role.ADMIN)
-                || safeRoles.contains(Role.ARBITRATOR)
-                || isDisputeEvidenceParty(file, requesterId);
+                || canReadDisputeEvidence(file, requesterId, safeRoles.contains(Role.ARBITRATOR));
         if (!allowed) {
             throw new BizException(ErrorCode.ROLE_NOT_ALLOWED, "无权访问该文件");
         }
@@ -76,7 +75,7 @@ public class FileService {
     }
 
     /** 争议证据的对方当事人授权：文件被证据引用，且 requester 是该任务双方之一。 */
-    private boolean isDisputeEvidenceParty(StoredFile file, long requesterId) {
+    private boolean canReadDisputeEvidence(StoredFile file, long requesterId, boolean arbitrator) {
         if (file.purpose() != StoredFile.Purpose.DISPUTE_EVIDENCE
                 || disputeRepository == null || errandRepository == null) {
             return false;
@@ -85,6 +84,7 @@ public class FileService {
         if (errandId.isEmpty()) {
             return false;
         }
+        if (arbitrator) return true;
         Optional<Errand> errand = errandRepository.findById(errandId.get());
         if (errand.isEmpty()) {
             return false;

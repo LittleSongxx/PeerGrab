@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
  * 状态日志等审计与账务事实不做删除。</p>
  */
 @Component
+@WorkerRole("maintenance")
 public class DataRetentionJob {
 
     private static final Logger log = LoggerFactory.getLogger(DataRetentionJob.class);
@@ -59,6 +60,7 @@ public class DataRetentionJob {
     }
 
     @Scheduled(cron = "${peergrab.retention.cron:0 30 4 * * ?}", scheduler = "maintenanceTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="data-retention", lockAtMostFor="PT10M", lockAtLeastFor="PT1M")
     public void run() {
         if (!enabled) return;
         int total = 0;

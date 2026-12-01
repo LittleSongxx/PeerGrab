@@ -20,6 +20,7 @@ import java.util.List;
  * 源行先被 {@code SELECT ... FOR UPDATE SKIP LOCKED} 锁住，并发入账不会归档到非零账户。</p>
  */
 @Component
+@WorkerRole("maintenance")
 public class AccountArchiveJob {
 
     private static final Logger log = LoggerFactory.getLogger(AccountArchiveJob.class);
@@ -49,6 +50,7 @@ public class AccountArchiveJob {
 
     @Scheduled(cron = "${peergrab.retention.account-archive-cron:0 0 5 * * ?}",
             scheduler = "maintenanceTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="account-archive", lockAtMostFor="PT10M", lockAtLeastFor="PT1M")
     public void run() {
         archive();
     }

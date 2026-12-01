@@ -23,7 +23,6 @@ import org.springframework.test.context.TestPropertySource;
 
 import java.util.UUID;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -82,7 +81,7 @@ class TimeoutTransferIT {
         run.track(errandId);
         var r = grabService.grab(new GrabErrandService.Command(
                 errandId, firstRunner, UUID.randomUUID().toString(), 60));
-        assertTrue(r.grabbed(), "首个跑腿应抢中");
+        assertTrue(r.grabbed(), () -> "首个跑腿应抢中，实际结果=" + r.code());
         return errandId;
     }
 
@@ -127,6 +126,51 @@ class TimeoutTransferIT {
                 SELECT COUNT(*) FROM notification
                  WHERE errand_id = ? AND user_id = 2002 AND type = 'TRANSFERRED'
                 """, Integer.class, errandId), "递补通知应与状态同事务落库");
+    }
+
+    @Test
+    void transferSkipsCandidateWhoseRolesChangedWhileWaiting() {
+        long errandId = publishAndGrab(2001L);
+        var offer = grabService.grab(new GrabErrandService.Command(
+                errandId, 2002L, UUID.randomUUID().toString(), 60));
+        assertEquals(ErrorCode.SLOT_FULL, offer.code());
+        assertEquals(1L, candidateQueue.size(errandId));
+        jdbc.update("INSERT INTO user_role (user_id, role) VALUES (2002, 'ARBITRATOR')");
+        try {
+            expireConfirm(errandId);
+            int round = errandRepository.findById(errandId).orElseThrow().round();
+            assertEquals(TimeoutTransferService.Outcome.REVERTED, timeoutService.handleTimeout(errandId, round));
+            var reopened = errandRepository.findById(errandId).orElseThrow();
+            assertEquals(ErrandStatus.PUBLISHED, reopened.status());
+            assertNull(reopened.grabberId());
+            assertEquals(0L, candidateQueue.size(errandId));
+        } finally {
+            jdbc.update("DELETE FROM user_role WHERE user_id = 2002 AND role = 'ARBITRATOR'");
+        }
+    }
+
+    @Test
+    void transferSkipsCandidateWhoseStudentApprovalWasWithdrawn() {
+        long errandId = publishAndGrab(2001L);
+        assertEquals(ErrorCode.SLOT_FULL, grabService.grab(new GrabErrandService.Command(
+                errandId, 2002L, UUID.randomUUID().toString(), 60)).code());
+        assertEquals(1L, candidateQueue.size(errandId));
+        long fallbackRunner = 2055L;
+        assertEquals(2L, candidateQueue.offer(errandId, fallbackRunner, System.currentTimeMillis() + 1_000));
+        jdbc.update("UPDATE student_verification SET status = 'PENDING' WHERE user_id = 2002");
+        try {
+            expireConfirm(errandId);
+            int round = errandRepository.findById(errandId).orElseThrow().round();
+            assertEquals(TimeoutTransferService.Outcome.TRANSFERRED, timeoutService.handleTimeout(errandId, round));
+            var next = errandRepository.findById(errandId).orElseThrow();
+            assertEquals(ErrandStatus.LOCKED, next.status());
+            assertEquals(fallbackRunner, next.grabberId());
+            assertEquals(round + 1, next.round());
+            assertEquals(1, next.slotTaken());
+            assertEquals(0L, candidateQueue.size(errandId));
+        } finally {
+            jdbc.update("UPDATE student_verification SET status = 'APPROVED' WHERE user_id = 2002");
+        }
     }
 
     @Test
@@ -224,74 +268,44 @@ class TimeoutTransferIT {
     }
 
     @Test
-    @DisplayName("确认与超时流转并发竞争：必有一方失败，最终状态自洽")
-    void confirm_and_transfer_race_ends_consistently() throws Exception {
+    @DisplayName("已到确认截止时间的任务只能流转，原抢中者在并发确认时必然失败")
+    void expired_confirmation_always_loses_to_transfer() throws Exception {
         int rounds = 30;
-        AtomicInteger confirmWin = new AtomicInteger();
-        AtomicInteger transferWin = new AtomicInteger();
-
         for (int i = 0; i < rounds; i++) {
             long runner = 2101L + i;
+            long nextRunner = 2201L + i;
             long errandId = publishAndGrab(runner);
-            grabService.grab(new GrabErrandService.Command(
-                    errandId, 2201L + i, UUID.randomUUID().toString(), 60));
+            var offer = grabService.grab(new GrabErrandService.Command(
+                    errandId, nextRunner, UUID.randomUUID().toString(), 60));
+            assertEquals(ErrorCode.SLOT_FULL, offer.code());
             int round = errandRepository.findById(errandId).orElseThrow().round();
             expireConfirm(errandId);
 
-            CountDownLatch fire = new CountDownLatch(1);
-            CountDownLatch done = new CountDownLatch(2);
-            AtomicInteger confirmOk = new AtomicInteger();
-            AtomicInteger transferOk = new AtomicInteger();
-
-            try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-                pool.submit(() -> {
-                    try {
-                        fire.await();
-                        confirmService.confirm(new ConfirmErrandService.Command(errandId, runner));
-                        confirmOk.incrementAndGet();
-                    } catch (BizException | InterruptedException ignored) {
-                        // 竞争失败是预期结果
-                    } finally {
-                        done.countDown();
-                    }
+            var fire = new CountDownLatch(1);
+            try (var pool = Executors.newFixedThreadPool(2)) {
+                var confirm = pool.submit(() -> {
+                    fire.await();
+                    return assertThrows(BizException.class,
+                            () -> confirmService.confirm(new ConfirmErrandService.Command(errandId, runner))).code();
                 });
-                pool.submit(() -> {
-                    try {
-                        fire.await();
-                        if (timeoutService.handleTimeout(errandId, round)
-                                == TimeoutTransferService.Outcome.TRANSFERRED) {
-                            transferOk.incrementAndGet();
-                        }
-                    } catch (Exception ignored) {
-                        // 同上
-                    } finally {
-                        done.countDown();
-                    }
+                var transfer = pool.submit(() -> {
+                    fire.await();
+                    return timeoutService.handleTimeout(errandId, round);
                 });
                 fire.countDown();
-                assertTrue(done.await(30, TimeUnit.SECONDS));
+                ErrorCode code = confirm.get(5, TimeUnit.SECONDS);
+                assertTrue(code == ErrorCode.CONFIRM_DEADLINE_EXPIRED
+                        || code == ErrorCode.NOT_CURRENT_GRABBER, () -> "非预期确认结果 " + code);
+                assertEquals(TimeoutTransferService.Outcome.TRANSFERRED, transfer.get(5, TimeUnit.SECONDS));
             }
-
-            // 核心断言：两者不能同时成功
-            assertTrue(confirmOk.get() + transferOk.get() <= 1,
-                    "确认与流转不能同时成功 errandId=" + errandId);
 
             var finalState = errandRepository.findById(errandId).orElseThrow();
-            if (confirmOk.get() == 1) {
-                confirmWin.incrementAndGet();
-                assertEquals(ErrandStatus.ACCEPTED, finalState.status());
-                assertEquals(runner, finalState.grabberId(), "确认赢了，抢中者不该变");
-            } else if (transferOk.get() == 1) {
-                transferWin.incrementAndGet();
-                assertEquals(ErrandStatus.LOCKED, finalState.status());
-                assertEquals(round + 1, finalState.round());
-            }
-            // 无论谁赢，名额都只能是 1
-            assertEquals(1, finalState.slotTaken(), "并发竞争不能造成名额错乱");
+            assertEquals(ErrandStatus.LOCKED, finalState.status());
+            assertEquals(round + 1, finalState.round());
+            assertEquals(nextRunner, finalState.grabberId());
+            assertEquals(1, finalState.slotTaken());
         }
-
-        System.out.printf("[并发竞争] %d 轮：确认胜出=%d 流转胜出=%d（两者从未同时成功）%n",
-                rounds, confirmWin.get(), transferWin.get());
+        System.out.printf("[确认截止时间] 并发=%d 超时后流转=%d%n", rounds, rounds);
     }
 
     @Test

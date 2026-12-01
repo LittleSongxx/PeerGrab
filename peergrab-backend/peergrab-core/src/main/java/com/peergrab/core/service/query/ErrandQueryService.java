@@ -38,7 +38,7 @@ public class ErrandQueryService {
                 ? ErrandStatus.PUBLISHED.name()
                 : ErrandStatus.valueOf(status.toUpperCase()).name();
         // 深 offset 会放大排序成本：与钱包游标一样限制到有界页深。
-        int boundedPage = Math.min(Math.max(page, 0), 1000);
+        int boundedPage = PageBounds.page(page);
         return queryRepository.list(campusId, normalized, boundedPage, Math.min(Math.max(size, 1), 50));
     }
 
@@ -61,11 +61,11 @@ public class ErrandQueryService {
     }
 
     public List<Errand> myPublished(long publisherId, int page, int size) {
-        return queryRepository.listByPublisher(publisherId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
+        return queryRepository.listByPublisher(publisherId, PageBounds.page(page), PageBounds.size(size, 50));
     }
 
     public List<Errand> myGrabbed(long runnerId, int page, int size) {
-        return queryRepository.listByRunner(runnerId, Math.max(page, 0), Math.min(Math.max(size, 1), 50));
+        return queryRepository.listByRunner(runnerId, PageBounds.page(page), PageBounds.size(size, 50));
     }
 
     public List<ErrandStatusChange> statusLog(long errandId) {

@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * 光写文档说"注意自调用会失效"没有约束力，写成测试才能在有人改坏时报警。
  */
 @SpringBootTest(properties = "peergrab.mq.enabled=false")
+@org.springframework.context.annotation.Import(PitfallService.class)
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class TransactionPitfallIT {
 

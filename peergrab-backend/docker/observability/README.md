@@ -5,7 +5,7 @@
 > 网络暴露范围、存储与保留策略。
 
 本目录提供一套**最小可用**的本机可观测性栈：Prometheus 抓取 app / worker 的
-`/actuator/prometheus`，加载 11 条告警规则，并用一个 9 面板的 Grafana dashboard
+`/actuator/prometheus`，加载 18 条告警规则，并用一个 14 面板的 Grafana dashboard
 覆盖 API 业务结果、抢单阶段延迟、资金 / 延迟消息 outbox 积压、对账差异、进程与 JVM 资源；
 叠加文件同时拉起 Zipkin，供 app → RocketMQ → worker 的跨进程链路追踪使用。
 
@@ -20,11 +20,11 @@ peergrab-backend/docker/
 ├── docker-compose.observability.yaml        # 叠加文件（必须与基础栈一起用）
 └── observability/
     ├── prometheus.yml                       # 抓取配置（app:8080 / worker:8082）
-    ├── alerts.yml                           # 11 条告警规则
+    ├── alerts.yml                           # 18 条告警规则
     ├── grafana/
     │   ├── provisioning/datasources/datasource.yml
     │   ├── provisioning/dashboards/dashboard.yml
-    │   └── dashboards/peergrab.json         # 9 面板 dashboard
+    │   └── dashboards/peergrab.json         # 14 面板 dashboard
     └── README.md
 ```
 
@@ -252,3 +252,7 @@ python3 -c 'import json; json.load(open("observability/grafana/dashboards/peergr
   ③Zipkin 默认采样 10%，多打几次请求或显式把 `management.tracing.sampling.probability` 设为 `1.0`；
   ④`docker compose logs zipkin` 看是否有接收错误。
 - 告警一直 `pending` 不触发：`for` 最短 1 分钟、最长 10 分钟，属正常现象。
+
+## 后台推进验证
+
+新增各调度池心跳、支付/到期积压、采样新鲜度、任务异常与持续运行时间面板。规则文件含 `worker-alerts.test.yml`，可执行 `promtool test rules worker-alerts.test.yml`；使用 `promtool check rules alerts.yml` 核对全部规则。初始阈值与能力边界见 [API/Worker 运行边界](../../../docs/architecture/api-worker-boundaries.md)。

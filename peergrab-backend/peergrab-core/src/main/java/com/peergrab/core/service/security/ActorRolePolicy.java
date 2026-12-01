@@ -60,7 +60,17 @@ public class ActorRolePolicy {
             // 历史/测试合成身份不在 app_user 中；真实认证请求一定存在目录记录。
             return true;
         }
-        Set<Role> roles = rolesOf(userId);
+        return canTrade(rolesOf(userId));
+    }
+
+    public boolean isCurrentlyTradable(long userId) {
+        if (directory == null) return isTradable(userId);
+        return directory.findCurrentProfile(userId)
+                .map(profile -> canTrade(directory.findCurrentRoles(userId)))
+                .orElse(true);
+    }
+
+    private static boolean canTrade(Set<Role> roles) {
         return roles.contains(Role.USER)
                 && !roles.contains(Role.ARBITRATOR)
                 && !roles.contains(Role.ADMIN);

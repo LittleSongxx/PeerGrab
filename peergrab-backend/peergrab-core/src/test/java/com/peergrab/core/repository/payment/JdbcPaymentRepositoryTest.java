@@ -34,7 +34,8 @@ class JdbcPaymentRepositoryTest {
                     user_id BIGINT NOT NULL, amount_cents BIGINT NOT NULL,
                     status VARCHAR(16) NOT NULL DEFAULT 'PENDING', channel VARCHAR(16) NOT NULL,
                     channel_trade_no VARCHAR(64), created_at TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP,
-                    paid_at TIMESTAMP(3), CONSTRAINT uk_recharge_biz UNIQUE (biz_no))
+                    paid_at TIMESTAMP(3), request_id VARCHAR(48), next_attempt_at TIMESTAMP(3), attempt_token VARCHAR(36),
+                    UNIQUE (user_id, request_id), CONSTRAINT uk_recharge_biz UNIQUE (biz_no))
                 """);
         jdbc.execute("""
                 CREATE TABLE withdraw_request (
@@ -42,7 +43,8 @@ class JdbcPaymentRepositoryTest {
                     user_id BIGINT NOT NULL, amount_cents BIGINT NOT NULL,
                     status VARCHAR(16) NOT NULL DEFAULT 'PENDING', reviewer_id BIGINT,
                     review_comment VARCHAR(255), created_at TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP,
-                    reviewed_at TIMESTAMP(3), CONSTRAINT uk_withdraw_biz UNIQUE (biz_no))
+                    reviewed_at TIMESTAMP(3), request_id VARCHAR(48), next_attempt_at TIMESTAMP(3), attempt_token VARCHAR(36),
+                    channel_trade_no VARCHAR(64), UNIQUE (user_id, request_id), CONSTRAINT uk_withdraw_biz UNIQUE (biz_no))
                 """);
         jdbc.execute("""
                 CREATE TABLE wallet_hold (
@@ -60,34 +62,37 @@ class JdbcPaymentRepositoryTest {
     void rechargeLifecycle() {
         RechargeOrder pending = RechargeOrder.pending(101L, "recharge-req:r1", 2001L,
                 Money.ofCents(500), "MOCK", Instant.now());
-        repository.insertRecharge(pending);
+        repository.insertRecharge(pending, "r1");
 
         RechargeOrder found = repository.findRechargeById(101L).orElseThrow();
         assertEquals(RechargeOrder.Status.PENDING, found.status());
         assertEquals(500, found.amount().cents());
         assertNull(found.paidAt());
-        assertTrue(repository.findRechargeByBizNo("recharge-req:r1").isPresent());
+        assertTrue(repository.findRechargeByRequest(2001L, "r1").isPresent());
 
-        assertTrue(repository.markRechargeSucceeded(101L, "MOCK-PAY-101"));
+        assertTrue(repository.claim(PaymentRepository.Work.RECHARGE, 101L, "attempt"));
+        assertFalse(repository.claim(PaymentRepository.Work.RECHARGE, 101L, "racer"));
+        assertFalse(repository.finishRecharge(101L, "racer", RechargeOrder.Status.SUCCEEDED, "wrong"));
+        assertTrue(repository.finishRecharge(101L, "attempt", RechargeOrder.Status.SUCCEEDED, "MOCK-PAY-101"));
         RechargeOrder paid = repository.findRechargeById(101L).orElseThrow();
         assertEquals(RechargeOrder.Status.SUCCEEDED, paid.status());
         assertEquals("MOCK-PAY-101", paid.channelTradeNo());
         assertNotNull(paid.paidAt());
 
-        assertFalse(repository.markRechargeSucceeded(101L, "again"), "非 PENDING 不能再次成功");
-        assertFalse(repository.markRechargeFailed(101L), "非 PENDING 不能标记失败");
+        assertFalse(repository.finishRecharge(101L, "attempt", RechargeOrder.Status.SUCCEEDED, "again"), "非 PENDING 不能再次成功");
+        assertFalse(repository.finishRecharge(101L, "attempt", RechargeOrder.Status.FAILED, null), "非 PENDING 不能标记失败");
 
         assertEquals(1, repository.countRecharges(2001L));
         assertEquals(1, repository.listRecharges(2001L, 10, 0).size());
         assertThrows(DuplicateKeyException.class, () -> repository.insertRecharge(
-                RechargeOrder.pending(102L, "recharge-req:r1", 2001L, Money.ofCents(1), "MOCK", Instant.now())));
+                RechargeOrder.pending(102L, "recharge:102", 2001L, Money.ofCents(1), "MOCK", Instant.now()), "r1"));
     }
 
     @Test
     @DisplayName("提现单状态 CAS：只有 PENDING 能推进一次，重复审核返回 false")
     void withdrawStatusCas() {
         repository.insertWithdraw(WithdrawRequest.pending(201L, "withdraw-req:w1", 2001L,
-                Money.ofCents(300), Instant.now()));
+                Money.ofCents(300), Instant.now()), "w1");
         assertTrue(repository.casWithdrawStatus(201L, WithdrawRequest.Status.PENDING,
                 WithdrawRequest.Status.APPROVED, 9002L, "ok"));
         assertFalse(repository.casWithdrawStatus(201L, WithdrawRequest.Status.PENDING,
@@ -102,7 +107,7 @@ class JdbcPaymentRepositoryTest {
         assertEquals(1, repository.listWithdrawsByStatus(WithdrawRequest.Status.APPROVED, 10).size());
 
         repository.insertWithdraw(WithdrawRequest.pending(202L, "withdraw-req:w2", 2001L,
-                Money.ofCents(100), Instant.now()));
+                Money.ofCents(100), Instant.now()), "w2");
         assertEquals(1, repository.listPendingCreatedBefore(
                 Instant.now().plusSeconds(60), 10).size());
         assertEquals(2, repository.listWithdrawsByUser(2001L, 10, 0).size());
@@ -112,7 +117,7 @@ class JdbcPaymentRepositoryTest {
     @DisplayName("冻结记录：按业务引用查找，HELD -> RELEASED 只能推进一次")
     void holdLifecycle() {
         repository.insertWithdraw(WithdrawRequest.pending(301L, "withdraw:301", 2001L,
-                Money.ofCents(300), Instant.now()));
+                Money.ofCents(300), Instant.now()), "w3");
         repository.insertHold(WalletHold.held(401L, "hold:withdraw:301", 2001L,
                 Money.ofCents(300), LedgerEntry.RefType.WITHDRAW, 301L, Instant.now()));
 

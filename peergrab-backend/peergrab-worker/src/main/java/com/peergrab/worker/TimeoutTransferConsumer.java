@@ -33,6 +33,7 @@ import java.util.Collections;
  * 前者会导致同一条消息永远在重试队列里打转。
  */
 @Component
+@WorkerRole("critical")
 @ConditionalOnProperty(name = "peergrab.mq.enabled", havingValue = "true")
 public class TimeoutTransferConsumer {
 

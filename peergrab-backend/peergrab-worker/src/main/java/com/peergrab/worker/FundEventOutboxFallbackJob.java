@@ -18,6 +18,7 @@ import java.util.List;
  * 通知表唯一键保证幂等。</p>
  */
 @Component
+@WorkerRole("delivery")
 @ConditionalOnProperty(name = "peergrab.mq.enabled", havingValue = "false")
 public class FundEventOutboxFallbackJob {
 

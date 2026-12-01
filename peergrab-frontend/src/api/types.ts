@@ -112,7 +112,7 @@ export interface WalletOrder {
   id: string;
   userId?: string;
   amountCents: Cents;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'COMPLETED';
+  status: 'PENDING' | 'PAYING' | 'SUCCEEDED' | 'APPROVED' | 'REJECTED' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
   channel: string;
   account: string;
   note: string | null;

@@ -6,7 +6,6 @@ import com.peergrab.core.model.payment.WalletHold;
 import com.peergrab.core.model.payment.WithdrawRequest;
 import com.peergrab.core.repository.payment.PaymentRepository;
 import com.peergrab.core.model.wallet.AccountType;
-import com.peergrab.core.model.wallet.LedgerEntry;
 import com.peergrab.core.model.wallet.WalletAccount;
 import com.peergrab.core.repository.wallet.WalletRepository;
 import com.peergrab.shared.BizException;
@@ -15,7 +14,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionOperations;
 
 import java.util.Map;
 
@@ -32,14 +30,14 @@ public class RejectWithdrawService {
 
     private final PaymentRepository payments;
     private final WalletRepository wallets;
-    private final TransactionOperations transaction;
+    private final TradeTransactions transactions;
 
     @Autowired
     public RejectWithdrawService(PaymentRepository payments, WalletRepository wallets,
-                                 TransactionOperations transaction) {
+                                 TradeTransactions transactions) {
         this.payments = payments;
         this.wallets = wallets;
-        this.transaction = transaction;
+        this.transactions = transactions;
     }
 
     public record Result(long withdrawId, String status) {}
@@ -53,17 +51,12 @@ public class RejectWithdrawService {
         if (!request.pending()) {
             throw new BizException(ErrorCode.WITHDRAW_NOT_PENDING, "status=" + request.status());
         }
-        WalletHold hold = payments.findHoldByRef(LedgerEntry.RefType.WITHDRAW, withdrawId)
-                .orElseThrow(() -> new BizException(ErrorCode.HOLD_NOT_FOUND, "withdrawId=" + withdrawId));
-        if (!hold.held() || !hold.amount().equals(request.amount())) {
-            throw new BizException(ErrorCode.HOLD_NOT_FOUND,
-                    "hold status=" + hold.status() + " holdAmount=" + hold.amount());
-        }
+        WalletHold hold = ApproveWithdrawService.requireHold(payments, request);
         WalletAccount user = wallets.findByOwner(request.userId(), AccountType.USER)
                 .orElseThrow(() -> new BizException(ErrorCode.ACCOUNT_NOT_FOUND,
                         "USER 账户缺失 userId=" + request.userId()));
 
-        boolean applied = Boolean.TRUE.equals(transaction.execute(status -> {
+        boolean applied = Boolean.TRUE.equals(transactions.funds(status -> {
             if (!payments.casWithdrawStatus(withdrawId, WithdrawRequest.Status.PENDING,
                     WithdrawRequest.Status.REJECTED, reviewerId, comment)) {
                 status.setRollbackOnly();

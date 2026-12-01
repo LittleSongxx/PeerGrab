@@ -37,11 +37,13 @@ class SettleErrandServiceTest {
                 Instant.now().minusSeconds(60), Instant.now().minusSeconds(30), null, deadline, 0);
         when(errands.findById(7L)).thenReturn(Optional.of(delivered));
 
+        var tx = mock(TransactionTemplate.class);
+        var transactions = new TradeTransactions(tx, tx, tx, new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
         SettleErrandService service = new SettleErrandService(
                 errands, wallets, mock(FundAuditRepository.class), mock(FundEventOutboxWriter.class),
                 new SnowflakeIdGenerator(1), mock(CacheEvictSupport.class),
                 mock(CreditRepository.class), mock(CreditRankingStore.class),
-                mock(TransactionTemplate.class), mock(RealtimeNotifier.class), 0.05);
+                transactions, mock(RealtimeNotifier.class), 0.05);
 
         assertEquals(SettleErrandService.Result.NOT_DUE,
                 service.settle(7L, Errand.SYSTEM_OPERATOR));

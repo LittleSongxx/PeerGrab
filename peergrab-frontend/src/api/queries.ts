@@ -11,6 +11,12 @@ import {
   walletApi,
 } from './client';
 import type { PageQuery, QuoteDraft } from './types';
+import { useAuth } from '../auth/AuthProvider';
+
+function useViewerKey(base: readonly unknown[]) {
+  const { userId, roles } = useAuth();
+  return [...base, { userId, roles: roles.slice().sort() }] as const;
+}
 
 export const queryKeys = {
   buildings: (campusId: number) => ['campus', campusId, 'buildings'] as const,
@@ -73,7 +79,7 @@ export function useQuoteQuery(draft: QuoteDraft | null) {
 
 export function useErrandListQuery(campusId = 1) {
   return useInfiniteQuery({
-    queryKey: queryKeys.errandList(campusId),
+    queryKey: useViewerKey(queryKeys.errandList(campusId)),
     queryFn: ({ pageParam }) => errandsApi.list({ campusId, cursor: pageParam }),
     initialPageParam: '',
     getNextPageParam: (last) => last.nextCursor || undefined,
@@ -86,7 +92,7 @@ export function useErrandListQuery(campusId = 1) {
 
 export function useErrandDetailQuery(id: string) {
   return useQuery({
-    queryKey: queryKeys.errandDetail(id),
+    queryKey: useViewerKey(queryKeys.errandDetail(id)),
     queryFn: () => errandsApi.detail(id),
     enabled: !!id,
     refetchInterval: LIVE_REFETCH_MS,
@@ -98,7 +104,7 @@ export function useErrandDetailQuery(id: string) {
 
 export function useTimelineQuery(id: string) {
   return useQuery({
-    queryKey: queryKeys.timeline(id),
+    queryKey: useViewerKey(queryKeys.timeline(id)),
     queryFn: () => errandsApi.timeline(id),
     enabled: !!id,
   });
@@ -106,7 +112,7 @@ export function useTimelineQuery(id: string) {
 
 export function useErrandReviewsQuery(id: string) {
   return useQuery({
-    queryKey: queryKeys.reviews(id),
+    queryKey: useViewerKey(queryKeys.reviews(id)),
     queryFn: () => errandsApi.reviews(id),
     enabled: !!id,
   });
@@ -114,7 +120,7 @@ export function useErrandReviewsQuery(id: string) {
 
 export function useDisputeQuery(id: string, enabled: boolean) {
   return useQuery({
-    queryKey: queryKeys.dispute(id),
+    queryKey: useViewerKey(queryKeys.dispute(id)),
     queryFn: () => errandsApi.dispute(id),
     enabled: !!id && enabled,
     retry: 0,
@@ -126,7 +132,7 @@ export function useDisputeQuery(id: string, enabled: boolean) {
 // ---------------------------------------------------------------------------
 export function useWalletSummaryQuery() {
   return useQuery({
-    queryKey: queryKeys.wallet,
+    queryKey: useViewerKey(queryKeys.wallet),
     queryFn: () => walletApi.summary(),
     refetchInterval: LIVE_REFETCH_MS,
     refetchIntervalInBackground: false,
@@ -135,7 +141,7 @@ export function useWalletSummaryQuery() {
 
 export function useLedgerQuery() {
   return useInfiniteQuery({
-    queryKey: queryKeys.ledger,
+    queryKey: useViewerKey(queryKeys.ledger),
     queryFn: ({ pageParam }) => walletApi.ledger(pageParam),
     initialPageParam: '',
     getNextPageParam: (last) => last.nextCursor || undefined,
@@ -143,16 +149,16 @@ export function useLedgerQuery() {
 }
 
 export function useRechargesQuery() {
-  return useQuery({ queryKey: queryKeys.recharges, queryFn: () => walletApi.recharges() });
+  return useQuery({ queryKey: useViewerKey(queryKeys.recharges), queryFn: () => walletApi.recharges(), refetchInterval: LIVE_REFETCH_MS });
 }
 
 export function useWithdrawalsQuery() {
-  return useQuery({ queryKey: queryKeys.withdrawals, queryFn: () => walletApi.withdrawals() });
+  return useQuery({ queryKey: useViewerKey(queryKeys.withdrawals), queryFn: () => walletApi.withdrawals(), refetchInterval: LIVE_REFETCH_MS });
 }
 
 export function useUnreadQuery() {
   return useQuery({
-    queryKey: queryKeys.unread,
+    queryKey: useViewerKey(queryKeys.unread),
     queryFn: () => notificationsApi.unread(),
     refetchInterval: LIVE_REFETCH_MS,
     refetchIntervalInBackground: false,
@@ -163,12 +169,12 @@ export function useUnreadQuery() {
 // verification / profile
 // ---------------------------------------------------------------------------
 export function useMyVerificationQuery() {
-  return useQuery({ queryKey: queryKeys.verification, queryFn: () => verificationApi.mine(), retry: 0 });
+  return useQuery({ queryKey: useViewerKey(queryKeys.verification), queryFn: () => verificationApi.mine(), retry: 0 });
 }
 
 export function useProfileQuery(userId: string) {
   return useQuery({
-    queryKey: queryKeys.profile(userId),
+    queryKey: useViewerKey(queryKeys.profile(userId)),
     queryFn: () => usersApi.get(userId),
     enabled: !!userId,
   });
@@ -176,7 +182,7 @@ export function useProfileQuery(userId: string) {
 
 export function useUserReviewsQuery(userId: string) {
   return useQuery({
-    queryKey: queryKeys.profileReviews(userId),
+    queryKey: useViewerKey(queryKeys.profileReviews(userId)),
     queryFn: () => usersApi.reviews(userId),
     enabled: !!userId,
   });
@@ -187,21 +193,22 @@ export function useUserReviewsQuery(userId: string) {
 // ---------------------------------------------------------------------------
 export function useAdminVerificationsQuery(status: string) {
   return useQuery({
-    queryKey: queryKeys.adminVerifications(status),
+    queryKey: useViewerKey(queryKeys.adminVerifications(status)),
     queryFn: () => adminApi.verifications({ status }),
   });
 }
 
 export function useAdminWithdrawalsQuery(status: string) {
   return useQuery({
-    queryKey: queryKeys.adminWithdrawals(status),
+    queryKey: useViewerKey(queryKeys.adminWithdrawals(status)),
     queryFn: () => adminApi.withdrawals({ status }),
+    refetchInterval: LIVE_REFETCH_MS,
   });
 }
 
 export function useAdminDisputesQuery(status: string) {
   return useQuery({
-    queryKey: queryKeys.adminDisputes(status),
+    queryKey: useViewerKey(queryKeys.adminDisputes(status)),
     queryFn: () => adminApi.disputes({ status }),
     refetchInterval: LIVE_REFETCH_MS,
   });
@@ -209,18 +216,18 @@ export function useAdminDisputesQuery(status: string) {
 
 export function useAdminReconQuery(status: string) {
   return useQuery({
-    queryKey: queryKeys.adminRecon(status),
+    queryKey: useViewerKey(queryKeys.adminRecon(status)),
     queryFn: () => adminApi.reconDiffs({ status }),
   });
 }
 
 export function useAdminOutboxQuery() {
-  return useQuery({ queryKey: queryKeys.adminOutbox, queryFn: () => adminApi.outbox() });
+  return useQuery({ queryKey: useViewerKey(queryKeys.adminOutbox), queryFn: () => adminApi.outbox() });
 }
 
 export function useArbitrationQueueQuery(status: string) {
   return useQuery({
-    queryKey: queryKeys.arbitrationQueue(status),
+    queryKey: useViewerKey(queryKeys.arbitrationQueue(status)),
     queryFn: () => arbitrationApi.queue(status),
   });
 }

@@ -11,7 +11,7 @@ import java.time.Instant;
  *
  * <p>生命周期只有 PENDING -> SUCCEEDED / FAILED，金额不可修改。
  * 账本幂等由 {@code wallet_ledger.biz_no = "recharge:" + id} 的唯一索引保证；
- * 客户端重试幂等由 {@code biz_no} 的唯一索引保证。</p>
+ * 客户端重试幂等由用户与请求键的唯一索引保证。</p>
  */
 public record RechargeOrder(long id, String bizNo, long userId, Money amount,
                             Status status, String channel, String channelTradeNo,

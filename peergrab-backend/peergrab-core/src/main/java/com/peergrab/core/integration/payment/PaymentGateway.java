@@ -22,5 +22,9 @@ public interface PaymentGateway {
         }
     }
 
+    /**
+     * Execute or retrieve the receipt by orderId. Retries after timeouts and across processes
+     * must use the same channel key. Return failure only for a definitive decline.
+     */
     ChargeResult charge(ChargeCommand command);
 }

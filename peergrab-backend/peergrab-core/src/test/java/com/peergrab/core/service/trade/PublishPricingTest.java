@@ -1,7 +1,5 @@
 package com.peergrab.core.service.trade;
 
-import com.peergrab.shared.Result;
-
 import com.peergrab.core.service.pricing.ErrandPricingService;
 import com.peergrab.core.service.security.ActorRolePolicy;
 import com.peergrab.core.model.errand.Errand;
@@ -27,7 +25,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,6 +34,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static com.peergrab.core.service.trade.PublishTestSupport.*;
 
 /**
  * 报价发布路径：金额必须取服务端报价，客户端 rewardCents 被忽略；
@@ -93,13 +91,13 @@ class PublishPricingTest {
         service = new PublishErrandService(errands, requests, wallets, slots,
                 new SnowflakeIdGenerator(7), cache,
                 new CacheEvictSupport(cache, mock(CacheEvictionScheduler.class), 500, false),
-                quoteService, mock(ActorRolePolicy.class));
+                quoteService, mock(ActorRolePolicy.class), transactions(), metrics(), 5);
     }
 
     private void stubWalletAndClaim() {
         when(requests.claimAndLock(eq(PUBLISHER), anyString(), anyString())).thenAnswer(
                 invocation -> new PublishRequestRepository.Claim(invocation.getArgument(2), null));
-        when(requests.complete(eq(PUBLISHER), anyString(), anyLong())).thenReturn(1);
+        when(requests.complete(eq(PUBLISHER), anyString(), anyLong(), nullable(String.class))).thenReturn(1);
         when(wallets.findByOwner(PUBLISHER, AccountType.USER))
                 .thenReturn(Optional.of(new WalletAccount(1, PUBLISHER, AccountType.USER,
                         Money.ofCents(100_000), Money.ZERO, 0)));
@@ -122,53 +120,38 @@ class PublishPricingTest {
         when(cache.registerExisting(anyLong())).thenReturn(true);
     }
 
-    private void inTransaction() {
-        TransactionSynchronizationManager.initSynchronization();
-        TransactionSynchronizationManager.setActualTransactionActive(true);
-    }
-
-    private void endTransaction() {
-        TransactionSynchronizationManager.clearSynchronization();
-        TransactionSynchronizationManager.setActualTransactionActive(false);
-    }
-
     @Test
     @DisplayName("带楼栋发布：托管金额=服务端报价，客户端 rewardCents 被忽略，位置快照落库")
     void quoted_publish_uses_server_quote_and_persists_snapshot() {
         stubWalletAndClaim();
-        inTransaction();
-        try {
-            ArgumentCaptor<Errand> errandCaptor = ArgumentCaptor.forClass(Errand.class);
-            ArgumentCaptor<EscrowOrder> escrowCaptor = ArgumentCaptor.forClass(EscrowOrder.class);
-            PublishErrandService.Result result = service.publish(new PublishErrandService.Command(
-                    CAMPUS, PUBLISHER, ErrandType.DELIVERY, "带楼栋的任务",
-                    9_999L, 1, "req-quote-1", 5101L, 5102L, 1, 2));
+        ArgumentCaptor<Errand> errandCaptor = ArgumentCaptor.forClass(Errand.class);
+        ArgumentCaptor<EscrowOrder> escrowCaptor = ArgumentCaptor.forClass(EscrowOrder.class);
+        PublishErrandService.Result result = service.publish(new PublishErrandService.Command(
+                CAMPUS, PUBLISHER, ErrandType.DELIVERY, "带楼栋的任务",
+                9_999L, 1, "req-quote-1", 5101L, 5102L, 1, 2));
 
-            // 200 起步 + 0 公里 + (2-1)*50 = 250；客户端 9999 被忽略
-            assertEquals(250, result.frozenCents());
-            assertNotNull(result.quote());
-            assertEquals(250, result.quote().quote().feeCents());
-            assertEquals(5101L, result.quote().pickupBuilding().id());
-            assertEquals(5102L, result.quote().deliveryBuilding().id());
+        // 200 起步 + 0 公里 + (2-1)*50 = 250；客户端 9999 被忽略
+        assertEquals(250, result.frozenCents());
+        assertNotNull(result.quote());
+        assertEquals(250, result.quote().quote().feeCents());
+        assertEquals(5101L, result.quote().pickupBuilding().id());
+        assertEquals(5102L, result.quote().deliveryBuilding().id());
 
-            verify(wallets).insertEscrow(escrowCaptor.capture());
-            assertEquals(250, escrowCaptor.getValue().amount().cents(),
-                    "托管单金额必须来自服务端报价");
+        verify(wallets).insertEscrow(escrowCaptor.capture());
+        assertEquals(250, escrowCaptor.getValue().amount().cents(),
+                "托管单金额必须来自服务端报价");
 
-            verify(errands).insert(errandCaptor.capture());
-            Errand inserted = errandCaptor.getValue();
-            assertEquals(250, inserted.reward().cents(), "任务悬赏=报价");
-            assertEquals(5101L, inserted.pickupBuildingId());
-            assertEquals(5102L, inserted.deliveryBuildingId());
-            assertEquals(1, inserted.pickupFloor());
-            assertEquals(2, inserted.deliveryFloor());
-            assertEquals(0, inserted.distanceMeters());
-            assertEquals(5201L, inserted.pricingRuleId());
-            assertEquals(250L, inserted.quotedFeeCents());
-            assertTrue(inserted.hasLocation());
-        } finally {
-            endTransaction();
-        }
+        verify(errands).insert(errandCaptor.capture());
+        Errand inserted = errandCaptor.getValue();
+        assertEquals(250, inserted.reward().cents(), "任务悬赏=报价");
+        assertEquals(5101L, inserted.pickupBuildingId());
+        assertEquals(5102L, inserted.deliveryBuildingId());
+        assertEquals(1, inserted.pickupFloor());
+        assertEquals(2, inserted.deliveryFloor());
+        assertEquals(0, inserted.distanceMeters());
+        assertEquals(5201L, inserted.pricingRuleId());
+        assertEquals(250L, inserted.quotedFeeCents());
+        assertTrue(inserted.hasLocation());
     }
 
     @Test
@@ -185,18 +168,13 @@ class PublishPricingTest {
     @DisplayName("legacy 发布（无楼栋）继续使用客户端 rewardCents")
     void legacy_publish_keeps_client_amount() {
         stubWalletAndClaim();
-        inTransaction();
-        try {
-            ArgumentCaptor<EscrowOrder> escrowCaptor = ArgumentCaptor.forClass(EscrowOrder.class);
-            PublishErrandService.Result result = service.publish(new PublishErrandService.Command(
-                    CAMPUS, PUBLISHER, ErrandType.DELIVERY, "legacy 任务", 300, 1, "req-legacy-1"));
+        ArgumentCaptor<EscrowOrder> escrowCaptor = ArgumentCaptor.forClass(EscrowOrder.class);
+        PublishErrandService.Result result = service.publish(new PublishErrandService.Command(
+                CAMPUS, PUBLISHER, ErrandType.DELIVERY, "legacy 任务", 300, 1, "req-legacy-1"));
 
-            assertEquals(300, result.frozenCents());
-            assertNull(result.quote());
-            verify(wallets).insertEscrow(escrowCaptor.capture());
-            assertEquals(300, escrowCaptor.getValue().amount().cents());
-        } finally {
-            endTransaction();
-        }
+        assertEquals(300, result.frozenCents());
+        assertNull(result.quote());
+        verify(wallets).insertEscrow(escrowCaptor.capture());
+        assertEquals(300, escrowCaptor.getValue().amount().cents());
     }
 }

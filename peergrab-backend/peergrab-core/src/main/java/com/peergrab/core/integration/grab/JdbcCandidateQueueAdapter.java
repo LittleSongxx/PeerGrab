@@ -50,21 +50,22 @@ public class JdbcCandidateQueueAdapter implements CandidateQueue {
 
     private record ErrandScope(long campusId, int round) {}
 
-    /** candidate_offer 需要 campus_id / round；候选队列只对已存在的任务工作。 */
-    private ErrandScope scope(long errandId) {
+    /** Take the task row before any candidate row. Confirmation uses the same order. */
+    private Optional<ErrandScope> lockedScope(long errandId) {
         List<ErrandScope> rows = jdbc.query(
-                "SELECT campus_id, round FROM errand WHERE id = ?",
+                "SELECT campus_id, round FROM errand WHERE id = ? AND status = 'LOCKED' FOR UPDATE",
                 (rs, n) -> new ErrandScope(rs.getLong("campus_id"), rs.getInt("round")), errandId);
-        if (rows.isEmpty()) {
-            throw new IllegalStateException("候选队列操作要求任务已存在 errandId=" + errandId);
-        }
-        return rows.get(0);
+        return rows.stream().findFirst();
     }
 
     @Override
     public long offer(long errandId, long runnerId, double score) {
-        ErrandScope scope = scope(errandId);
-        long priority = (long) score;
+        Long offered = transactionTemplate.execute(status -> lockedScope(errandId)
+                .map(scope -> offerLocked(errandId, runnerId, (long) score, scope)).orElse(0L));
+        return offered == null ? 0 : offered;
+    }
+
+    private long offerLocked(long errandId, long runnerId, long priority, ErrandScope scope) {
         Integer active = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM candidate_offer
                  WHERE errand_id = ? AND runner_id = ? AND status IN ('OFFERED', 'CLAIMED')
@@ -164,6 +165,16 @@ public class JdbcCandidateQueueAdapter implements CandidateQueue {
                 UPDATE candidate_offer SET status = 'CANCELLED', claim_id = NULL, lease_until = NULL
                  WHERE errand_id = ? AND status IN ('OFFERED', 'CLAIMED')
                 """, errandId);
+    }
+
+    @Override
+    public void clearInConfirmation(long errandId) {
+        clear(errandId);
+    }
+
+    @Override
+    public void clearAfterConfirm(long errandId) {
+        // The database queue was cleared in the same transaction as confirmation.
     }
 
     private static void requireClaim(Candidate candidate) {

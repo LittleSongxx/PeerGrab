@@ -21,6 +21,7 @@ import java.util.function.LongSupplier;
  * 消息状态是数据库里可查询的事实，不是靠祈祷。
  */
 @Component
+@WorkerRole("delivery")
 public class LocalMessageRetryJob {
 
     private static final Logger log = LoggerFactory.getLogger(LocalMessageRetryJob.class);

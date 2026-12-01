@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -45,6 +46,10 @@ function readName(): string {
   }
 }
 
+function sessionScope(): string {
+  return JSON.stringify([getUserId(), getRoles().slice().sort()]);
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [userId, setUserId] = useState<number | null>(() => getUserId());
@@ -52,10 +57,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [username, setUsername] = useState<string>(() => getUserName());
   const [displayName, setDisplayName] = useState<string>(() => readName());
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const scope = useRef(sessionScope());
 
   // 登录/刷新/登出/跨标签同步都会派发 auth-changed；这里统一重新读取本地事实。
   useEffect(() => {
     const sync = () => {
+      const nextScope = sessionScope();
+      if (scope.current !== nextScope) {
+        scope.current = nextScope;
+        queryClient.clear();
+        setProfile(null);
+      }
       setUserId(getUserId());
       setRoles(getRoles());
       setUsername(getUserName());
@@ -64,12 +76,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     sync();
     window.addEventListener('peergrab:auth-changed', sync);
     return () => window.removeEventListener('peergrab:auth-changed', sync);
-  }, []);
+  }, [queryClient]);
 
   const refreshProfile = useCallback(async () => {
     if (getUserId() === null) return;
+    const startedScope = sessionScope();
     try {
       const me = await authApi.me();
+      if (sessionScope() !== startedScope) return;
       setProfile(me);
       setRoles(me.roles);
       setDisplayName(me.displayName);
@@ -79,6 +93,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ? 'ARBITRATOR'
           : me.roles[0] ?? 'USER';
       setSessionRoles(me.roles, primaryRole);
+      const nextScope = sessionScope();
+      if (scope.current !== nextScope) {
+        scope.current = nextScope;
+        queryClient.clear();
+      }
       try {
         localStorage.setItem('peergrab_display_name', me.displayName);
       } catch {
@@ -87,7 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // 资料接口失败不影响主流程；角色仍以登录响应为准。
     }
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     if (userId !== null) void refreshProfile();
@@ -117,15 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
-  const logout = useCallback(async () => {
-    await apiLogout();
-    queryClient.clear();
-    setUserId(null);
-    setRoles([]);
-    setProfile(null);
-    setUsername('');
-    setDisplayName('');
-  }, [queryClient]);
+  const logout = useCallback(() => apiLogout(), []);
 
   const value = useMemo<AuthContextValue>(
     () => ({

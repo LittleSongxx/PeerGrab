@@ -25,6 +25,7 @@ import java.util.List;
  * 用 uk_date_type_subject 保证同一天重复跑不产生重复记录。
  */
 @Component
+@WorkerRole("maintenance")
 public class ReconciliationJob {
 
     private static final Logger log = LoggerFactory.getLogger(ReconciliationJob.class);
@@ -36,6 +37,7 @@ public class ReconciliationJob {
     }
 
     @Scheduled(cron = "${peergrab.recon.cron:0 0 2 * * ?}", scheduler = "maintenanceTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="reconciliation", lockAtMostFor="PT10M", lockAtLeastFor="PT1M")
     public void runDaily() {
         run(LocalDate.now());
     }

@@ -81,7 +81,7 @@ export const errandsApi = {
     return request<ErrandQuote>('/api/errands/quote', 'POST', draft);
   },
   publish(draft: PublishDraft, requestId: string) {
-    return request<{ errandId: string; status: string }>('/api/errands', 'POST', draft, {
+    return request<{ errandId: string; status: string; frozenCents: number | string }>('/api/errands', 'POST', draft, {
       'X-Request-Id': requestId,
     });
   },
@@ -129,13 +129,13 @@ export const walletApi = {
   recharges() {
     return request<WalletOrder[]>('/api/wallet/recharges');
   },
-  recharge(payload: { amountCents: number; channel: string }) {
+  recharge(payload: { amountCents: number; requestId: string }) {
     return request<WalletOrder>('/api/wallet/recharges', 'POST', payload);
   },
   withdrawals() {
     return request<WalletOrder[]>('/api/wallet/withdrawals');
   },
-  withdraw(payload: { amountCents: number; account: string }) {
+  withdraw(payload: { amountCents: number; requestId: string }) {
     return request<WalletOrder>('/api/wallet/withdrawals', 'POST', payload);
   },
 };

@@ -17,6 +17,11 @@ public interface ErrandRepository {
 
     Optional<Errand> findById(long errandId);
 
+    /** Lock the target row before checking the database confirmation clock. */
+    default Optional<Errand> findForConfirmation(long errandId) {
+        return findById(errandId);
+    }
+
     /**
      * 批量读取任务详情，供只读缓存预热使用。
      *

@@ -59,6 +59,12 @@ public class JdbcErrandRepository implements ErrandRepository {
         return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
     }
 
+    @Override
+    public Optional<Errand> findForConfirmation(long errandId) {
+        return jdbc.query("SELECT * FROM errand WHERE id = ? FOR UPDATE",
+                ErrandRowMapper.INSTANCE, errandId).stream().findFirst();
+    }
+
     /**
      * 详情缓存预热的批量读路径。ID 已由 application 层做正数校验和去重，
      * 占位符由本方法按数量生成，不拼接任何用户输入，因此不会改变 SQL 注入边界。
@@ -120,6 +126,7 @@ public class JdbcErrandRepository implements ErrandRepository {
                 UPDATE errand
                    SET status = 'ACCEPTED', version = version + 1
                  WHERE id = ? AND status = 'LOCKED' AND grabber_id = ? AND version = ?
+                   AND confirm_deadline_at > NOW(3)
                 """, errandId, runnerId, expectedVersion);
     }
 

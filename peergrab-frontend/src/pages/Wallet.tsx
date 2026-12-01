@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { formatCents, parseYuanToCents } from '../utils/money';
 import type { Cents } from '../utils/money';
 import { showToast } from '../utils/toast';
@@ -21,7 +20,8 @@ const ACCOUNT_TYPE_TEXT: Record<string, string> = {
   USER: '用户钱包', ESCROW: '平台托管户', COMMISSION: '平台佣金户',
 };
 const ORDER_STATUS_TEXT: Record<WalletOrder['status'], string> = {
-  PENDING: '待审核', APPROVED: '已批准', REJECTED: '已驳回', COMPLETED: '已完成',
+  PENDING: '待处理', PAYING: '出款中', APPROVED: '已出款', REJECTED: '已驳回',
+  SUCCEEDED: '已到账', COMPLETED: '已完成', FAILED: '失败', CANCELLED: '已取消',
 };
 
 function OrderList({ orders, empty }: { orders: WalletOrder[]; empty: string }) {
@@ -32,10 +32,11 @@ function OrderList({ orders, empty }: { orders: WalletOrder[]; empty: string }) 
         <li key={order.id} className="order-row">
           <span>{formatCents(order.amountCents as Cents)}</span>
           <span className="muted">{order.channel || order.account || '—'}</span>
-          <span className={order.status === 'REJECTED' ? 'tag red' : order.status === 'PENDING' ? 'tag amber' : 'tag green'}>
+          <span className={['REJECTED', 'FAILED', 'CANCELLED'].includes(order.status) ? 'tag red'
+            : ['PENDING', 'PAYING'].includes(order.status) ? 'tag amber' : 'tag green'}>
             {ORDER_STATUS_TEXT[order.status]}
           </span>
-          <time dateTime={order.createdAt}>{new Date(order.createdAt).toLocaleString('zh-CN')}</time>
+          {order.createdAt && <time dateTime={order.createdAt}>{new Date(order.createdAt).toLocaleString('zh-CN')}</time>}
         </li>
       ))}
     </ul>
@@ -47,7 +48,6 @@ function OrderList({ orders, empty }: { orders: WalletOrder[]; empty: string }) 
  * 所有服务端状态来自 TanStack Query；资金相关 WS 事件由全局同步层失效。
  */
 export default function Wallet() {
-  const queryClient = useQueryClient();
   const walletQuery = useWalletSummaryQuery();
   const ledgerQuery = useLedgerQuery();
   const rechargesQuery = useRechargesQuery();
@@ -57,7 +57,6 @@ export default function Wallet() {
 
   const [rechargeAmount, setRechargeAmount] = useState('50');
   const [withdrawAmount, setWithdrawAmount] = useState('20');
-  const [withdrawAccount, setWithdrawAccount] = useState('alipay');
 
   const balance = walletQuery.data ?? null;
   const ledger = (ledgerQuery.data?.pages ?? []).flatMap((page) => page.items);
@@ -75,9 +74,8 @@ export default function Wallet() {
       return;
     }
     try {
-      await rechargeMutation.mutateAsync({ amountCents: parsed.cents, channel: 'ALIPAY' });
-      showToast('success', '充值申请已提交，余额实时到账。');
-      await queryClient.invalidateQueries({ queryKey: ['wallet'] });
+      const result = await rechargeMutation.mutateAsync({ amountCents: parsed.cents });
+      showToast('success', result.status === 'PENDING' ? '充值处理中，可在订单记录查看进度。' : '充值已到账。');
     } catch (cause) {
       showToast('error', cause instanceof Error ? cause.message : '充值失败');
     }
@@ -89,14 +87,9 @@ export default function Wallet() {
       showToast('error', parsed.error || '请输入有效提现金额');
       return;
     }
-    if (balance && parsed.cents > Number(balance.availableCents)) {
-      showToast('error', '提现金额不能超过可用余额');
-      return;
-    }
     try {
-      await withdrawMutation.mutateAsync({ amountCents: parsed.cents, account: withdrawAccount });
+      await withdrawMutation.mutateAsync({ amountCents: parsed.cents });
       showToast('success', '提现申请已提交，等待平台审核。');
-      await queryClient.invalidateQueries({ queryKey: ['wallet'] });
     } catch (cause) {
       showToast('error', cause instanceof Error ? cause.message : '提现失败');
     }
@@ -169,12 +162,7 @@ export default function Wallet() {
               value={withdrawAmount} onChange={(event) => setWithdrawAmount(event.target.value)} />
             <span>元</span>
           </div>
-          <label htmlFor="withdraw-account">到账方式</label>
-          <select id="withdraw-account" data-testid="withdraw-account"
-            value={withdrawAccount} onChange={(event) => setWithdrawAccount(event.target.value)}>
-            <option value="alipay">支付宝</option>
-            <option value="bank">银行卡</option>
-          </select>
+          <p className="muted">出款渠道为模拟渠道。</p>
           <button type="button" className="btn btn-secondary" data-testid="withdraw-submit"
             disabled={withdrawMutation.isPending} onClick={() => void submitWithdraw()}>
             {withdrawMutation.isPending ? '提交中…' : '提交提现'}

@@ -146,6 +146,10 @@
             <include>**/*Tests.java</include>
             <include>**/*IT.java</include>
           </includes>
+          <systemPropertyVariables>
+            <!-- Bound cached Spring contexts: each owns JDBC/Redis pools. -->
+            <spring.test.context.cache.maxSize>4</spring.test.context.cache.maxSize>
+          </systemPropertyVariables>
         </configuration>
       </plugin>
     </plugins>

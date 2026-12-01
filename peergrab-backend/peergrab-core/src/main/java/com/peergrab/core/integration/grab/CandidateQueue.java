@@ -33,4 +33,12 @@ public interface CandidateQueue {
 
     /** 回退重新开放时清理上一轮的候选意向。 */
     void clear(long errandId);
+
+    /** Database queues cancel candidates atomically with confirmation. */
+    default void clearInConfirmation(long errandId) {}
+
+    /** External queues clear their hints after the transaction returns. */
+    default void clearAfterConfirm(long errandId) {
+        clear(errandId);
+    }
 }

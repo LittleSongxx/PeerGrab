@@ -28,7 +28,7 @@ groups:
           severity: warning
           service: peergrab-worker
         annotations:
-          summary: "worker 不可达或 readiness 失败"
+          summary: "worker 指标抓取不可达"
           description: "连续 2 分钟抓取 worker:8082/actuator/prometheus 失败。worker 停摆后资金 outbox、延迟消息重发与结算扫描全部停止推进，积压类告警会随后触发。"
 
       - alert: PeerGrabTargetMissing
@@ -59,7 +59,7 @@ groups:
           severity: critical
         annotations:
           summary: "资金 outbox 最老事件年龄超过 300s"
-          description: "最老 PENDING 资金事件的年龄连续 5 分钟大于 300 秒，已经超出可接受的投递窗口，可能出现账实不一致。先对比 fund_event_outbox 与 MQ 投递记录，再决定重放。"
+          description: "最老 PENDING 资金事件的年龄连续 5 分钟大于 300 秒，已经超出可接受的投递窗口，资金通知可能延迟（资金过账已在原事务完成）。先对比 fund_event_outbox 与 MQ 投递记录，再决定重放。"
 
       - alert: PeerGrabFundOutboxDead
         expr: peergrab_fund_outbox_dead > 0
@@ -89,7 +89,7 @@ groups:
           severity: critical
         annotations:
           summary: "延迟消息进入 DEAD 状态"
-          description: "local_message 出现 DEAD 记录且持续 5 分钟，说明延迟消息重试耗尽被放弃，超时确认/自动结算等动作不会执行，需要人工重放并确认业务状态。"
+          description: "local_message 出现 DEAD 记录且持续 5 分钟，说明延迟消息重试耗尽被放弃，MQ 主通道已停止重试；需核对数据库扫描是否继续推进，再决定人工重放。"
 
   # ---------------- 对账 ----------------
   - name: peergrab-reconciliation
@@ -139,3 +139,48 @@ groups:
         annotations:
           summary: "接口持续返回 INTERNAL_ERROR"
           description: "5 分钟内 INTERNAL_ERROR 结果码持续增加，说明存在未被业务码吸收的服务端异常，按接口与异常栈排查。"
+
+  - name: peergrab-worker-progress
+    rules:
+      - alert: PeerGrabWorkerSchedulerStalled
+        expr: peergrab_worker_scheduler_heartbeat_age_seconds{scheduler!="maintenanceTaskScheduler"} > 30
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Worker 调度通道停滞"
+      - alert: PeerGrabWorkerMaintenanceStalled
+        expr: peergrab_worker_scheduler_heartbeat_age_seconds{scheduler="maintenanceTaskScheduler"} > 300
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Worker 维护任务超过运行预算"
+      - alert: PeerGrabWorkerMetricsStale
+        expr: time() - peergrab_worker_metrics_last_success_timestamp > 60
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Worker 积压采样已过期，不能据旧值判断健康"
+      - alert: PeerGrabPaymentRecoveryLate
+        expr: peergrab_payment_recharge_pending_oldest_age_seconds > 120 or peergrab_payment_payout_pending_oldest_age_seconds > 120
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "支付恢复超过初始 120 秒预算"
+      - alert: PeerGrabDeadlineProcessingLate
+        expr: peergrab_errand_confirm_overdue_age_seconds > 30 or peergrab_errand_settlement_overdue_age_seconds > 60
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "到期业务未按预算推进"
+      - alert: PeerGrabWorkerTaskFailures
+        expr: sum by(task, instance) (increase(peergrab_worker_task_failures_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Worker 调度调用出现未处理异常"

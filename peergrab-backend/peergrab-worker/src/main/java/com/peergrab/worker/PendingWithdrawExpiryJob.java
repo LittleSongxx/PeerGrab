@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
  * <p>业务逻辑在应用层 {@link ExpirePendingWithdrawService}（可单测），worker 只做调度。</p>
  */
 @Component
+@WorkerRole("maintenance")
 public class PendingWithdrawExpiryJob {
 
     private static final Logger log = LoggerFactory.getLogger(PendingWithdrawExpiryJob.class);
@@ -37,6 +38,7 @@ public class PendingWithdrawExpiryJob {
 
     @Scheduled(cron = "${peergrab.retention.pending-withdraw-cron:0 30 6 * * ?}",
             scheduler = "maintenanceTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="withdraw-expiry", lockAtMostFor="PT10M", lockAtLeastFor="PT1M")
     public void run() {
         expire();
     }

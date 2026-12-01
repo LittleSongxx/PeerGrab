@@ -24,8 +24,8 @@ class JdbcCandidateQueueAdapterTest {
         var dataSource = new DriverManagerDataSource(
                 "jdbc:h2:mem:candidate_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
         jdbc = new JdbcTemplate(dataSource);
-        jdbc.execute("CREATE TABLE errand (id BIGINT PRIMARY KEY, campus_id BIGINT NOT NULL, round INT NOT NULL)");
-        jdbc.execute("INSERT INTO errand (id, campus_id, round) VALUES (1, 7, 0)");
+        jdbc.execute("CREATE TABLE errand (id BIGINT PRIMARY KEY, campus_id BIGINT NOT NULL, round INT NOT NULL, status VARCHAR(16) NOT NULL)");
+        jdbc.execute("INSERT INTO errand (id, campus_id, round, status) VALUES (1, 7, 0, 'LOCKED')");
         jdbc.execute("""
                 CREATE TABLE candidate_offer (
                     id BIGINT PRIMARY KEY, campus_id BIGINT NOT NULL, errand_id BIGINT NOT NULL,
@@ -122,6 +122,9 @@ class JdbcCandidateQueueAdapterTest {
     @Test
     @DisplayName("没有对应任务时拒绝 offer（持久队列依赖 errand 的 campus/round）")
     void offerRequiresExistingErrand() {
-        assertThrows(IllegalStateException.class, () -> adapter.offer(999L, 2001L, 1.0));
+        assertEquals(0L, adapter.offer(999L, 2001L, 1.0));
+        jdbc.update("UPDATE errand SET status = 'ACCEPTED' WHERE id = 1");
+        assertEquals(0L, adapter.offer(1L, 2001L, 1.0));
+        assertEquals(0L, adapter.size(1L));
     }
 }

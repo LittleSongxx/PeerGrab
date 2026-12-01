@@ -1,6 +1,7 @@
 package com.peergrab.core.service.trade;
 
 import com.peergrab.core.service.security.ActorRolePolicy;
+import com.peergrab.core.service.security.StudentVerificationPolicy;
 import com.peergrab.core.repository.credit.CreditRepository;
 import com.peergrab.core.model.errand.Errand;
 import com.peergrab.core.model.errand.ErrandStatus;
@@ -55,6 +56,8 @@ public class TimeoutTransferService {
     private final int maxTransferRounds;
     private final RealtimeNotifier notifier;
     private final ActorRolePolicy rolePolicy;
+    private final StudentVerificationPolicy verification;
+    private static final int MAX_CANDIDATES_PER_ATTEMPT = 32;
 
     @org.springframework.beans.factory.annotation.Autowired
     public TimeoutTransferService(ErrandRepository errandRepository,
@@ -69,7 +72,7 @@ public class TimeoutTransferService {
                                   @Value("${peergrab.credit.max-ongoing:5}") int maxOngoing,
                                   @Value("${peergrab.timeout.max-transfer-rounds:5}") int maxTransferRounds,
                                   RealtimeNotifier notifier,
-                                  ActorRolePolicy rolePolicy) {
+                                  ActorRolePolicy rolePolicy, StudentVerificationPolicy verification) {
         this.errandRepository = errandRepository;
         this.candidateQueue = candidateQueue;
         this.grabSlotStore = grabSlotStore;
@@ -83,6 +86,7 @@ public class TimeoutTransferService {
         this.maxTransferRounds = maxTransferRounds;
         this.notifier = notifier;
         this.rolePolicy = rolePolicy;
+        this.verification = verification;
     }
 
     /** 单测便捷构造：默认使用空实时通知实现。 */
@@ -106,7 +110,7 @@ public class TimeoutTransferService {
                                                               String content) { }
                     @Override public void creditChanged(long userId, int newScore, int delta, String reason) { }
                 },
-                new ActorRolePolicy(9001L));
+                new ActorRolePolicy(9001L), StudentVerificationPolicy.allowAll());
     }
 
     public enum Outcome {
@@ -149,8 +153,9 @@ public class TimeoutTransferService {
             return revertAndReturnSlot(errand);
         }
 
-        Optional<CandidateQueue.Candidate> next;
-        while ((next = candidateQueue.pollBest(errandId)).isPresent()) {
+        for (int inspected = 0; inspected < MAX_CANDIDATES_PER_ATTEMPT; inspected++) {
+            Optional<CandidateQueue.Candidate> next = candidateQueue.pollBest(errandId);
+            if (next.isEmpty()) break;
             var candidate = next.get();
             long nextRunner = candidate.runnerId();
             // 入队时的资格只是快照；轮到候选人时须再次验证。
@@ -158,7 +163,8 @@ public class TimeoutTransferService {
             try {
                 eligible = nextRunner != errand.publisherId()
                         && (errand.grabberId() == null || nextRunner != errand.grabberId())
-                        && rolePolicy.isTradable(nextRunner)
+                        && rolePolicy.isCurrentlyTradable(nextRunner)
+                        && verification.isCurrentlyEligible(nextRunner)
                         && creditRepository.scoreOf(nextRunner) >= minCreditScore
                         && errandQueryRepository.countOngoingByRunner(nextRunner) < maxOngoing;
             } catch (RuntimeException e) {
@@ -276,10 +282,12 @@ public class TimeoutTransferService {
         }
     }
 
-    /** 抢单成功后登记首轮超时消息，供 GrabErrandService 在事务提交后调用 */
+    /** Commit has already saved the first timeout; also repairs records from older releases. */
     public void scheduleFirstTimeout(long errandId, int round, long version) {
         // enqueueTimeout commits PENDING first; MQ I/O stays off the request thread.
-        messageDispatcher.dispatch(step.enqueueTimeout(errandId, round, version));
+        var newlyRegistered = step.enqueueTimeout(errandId, round, version);
+        messageDispatcher.dispatch(newlyRegistered != null ? newlyRegistered
+                : step.currentTimeout(errandId, round, version));
     }
 
 }

@@ -1,138 +1,142 @@
 package com.peergrab.core.service.trade;
 
-import com.peergrab.shared.Result;
-
+import com.peergrab.core.integration.payment.PayoutGateway;
 import com.peergrab.core.model.payment.WalletHold;
 import com.peergrab.core.model.payment.WithdrawRequest;
-import com.peergrab.core.repository.payment.PaymentRepository;
-import com.peergrab.core.integration.payment.PayoutGateway;
+import com.peergrab.core.model.payment.WithdrawRequest.Status;
 import com.peergrab.core.model.wallet.AccountType;
 import com.peergrab.core.model.wallet.LedgerEntry;
 import com.peergrab.core.model.wallet.WalletAccount;
+import com.peergrab.core.repository.payment.PaymentRepository;
 import com.peergrab.core.repository.wallet.WalletRepository;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import com.peergrab.shared.Money;
 import com.peergrab.shared.SnowflakeIdGenerator;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionOperations;
 
 import java.util.Map;
+import java.util.UUID;
 
-/**
- * 管理员审核通过提现：冻结余额转出到 PLATFORM 运营户。
- *
- * <p>一个本地事务完成：提现单 PENDING -> APPROVED（CAS，幂等防止重复审核）、
- * 用户 frozen -= amount（version+1）、PLATFORM available += amount、
- * 一借一贷两腿流水（biz_no {@code withdraw:{withdrawId}}，唯一索引兜底），
- * 最后 HELD -> RELEASED。重复审批只会看到 APPROVED 并幂等返回，不会再动钱。</p>
- *
- * <p>Mock 出款调用在数据库事务之外同步返回成功；真实渠道应改为异步回调，
- * 并把失败补偿交给 outbox/对账，而不是在事务内等待外部 IO。</p>
- */
+/** Reserve the payout before calling the channel, then apply its receipt and wallet entries together. */
 @Service
 public class ApproveWithdrawService {
-
-    private static final Logger log = LoggerFactory.getLogger(ApproveWithdrawService.class);
 
     private final PaymentRepository payments;
     private final WalletRepository wallets;
     private final PayoutGateway payoutGateway;
-    private final SnowflakeIdGenerator idGenerator;
-    private final TransactionOperations transaction;
+    private final SnowflakeIdGenerator ids;
+    private final TradeTransactions transactions;
 
-    @Autowired
     public ApproveWithdrawService(PaymentRepository payments, WalletRepository wallets,
-                                  PayoutGateway payoutGateway, SnowflakeIdGenerator idGenerator,
-                                  TransactionOperations transaction) {
+                                  PayoutGateway payoutGateway, SnowflakeIdGenerator ids,
+                                  TradeTransactions transactions) {
         this.payments = payments;
         this.wallets = wallets;
         this.payoutGateway = payoutGateway;
-        this.idGenerator = idGenerator;
-        this.transaction = transaction;
+        this.ids = ids;
+        this.transactions = transactions;
     }
 
     public record Result(long withdrawId, String status) {}
 
     public Result approve(long reviewerId, long withdrawId, String comment) {
-        WithdrawRequest request = payments.findWithdrawById(withdrawId)
-                .orElseThrow(() -> new BizException(ErrorCode.WITHDRAW_NOT_FOUND, "id=" + withdrawId));
-        if (request.status() == WithdrawRequest.Status.APPROVED) {
-            return new Result(withdrawId, WithdrawRequest.Status.APPROVED.name());
+        PaymentWallets.requireOutsideTransaction();
+        if (comment != null && comment.length() > 255) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "审核意见最长 255 字符");
         }
-        if (!request.pending()) {
+        WithdrawRequest request = read(withdrawId);
+        if (request.pending()) {
+            // Reject/expiry compete for the same PENDING row. Only the winner may start payout.
+            WithdrawRequest pending = request;
+            WalletDeadlockRetry.execute(() -> transactions.funds(status -> {
+                if (payments.beginPayout(withdrawId, reviewerId, comment)) {
+                    requireHold(payments, pending);
+                }
+                return null;
+            }));
+            request = read(withdrawId);
+        }
+        if (request.status() == Status.REJECTED || request.status() == Status.CANCELLED) {
             throw new BizException(ErrorCode.WITHDRAW_NOT_PENDING, "status=" + request.status());
         }
-        WalletHold hold = payments.findHoldByRef(LedgerEntry.RefType.WITHDRAW, withdrawId)
-                .orElseThrow(() -> new BizException(ErrorCode.HOLD_NOT_FOUND, "withdrawId=" + withdrawId));
-        if (!hold.held() || !hold.amount().equals(request.amount())) {
-            throw new BizException(ErrorCode.HOLD_NOT_FOUND,
-                    "hold status=" + hold.status() + " holdAmount=" + hold.amount());
-        }
-        WalletAccount user = wallets.findByOwner(request.userId(), AccountType.USER)
-                .orElseThrow(() -> new BizException(ErrorCode.ACCOUNT_NOT_FOUND,
-                        "USER 账户缺失 userId=" + request.userId()));
-        WalletAccount platform = PaymentWallets.requirePlatform(wallets);
+        return new Result(withdrawId, request.status().name());
+    }
 
-        // Mock 出款：同步成功。真实渠道改为异步回调 + outbox 补偿。
-        PayoutGateway.PayoutResult payout = payoutGateway.payout(
-                new PayoutGateway.PayoutCommand(withdrawId, request.userId(), request.amount()));
-        if (!payout.success()) {
-            throw new BizException(ErrorCode.PAYMENT_FAILED, payout.failureReason());
-        }
+    public void recover(long withdrawId) {
+        PaymentWallets.requireOutsideTransaction();
+        process(read(withdrawId));
+    }
 
-        boolean applied = Boolean.TRUE.equals(transaction.execute(status -> {
-            if (!payments.casWithdrawStatus(withdrawId, WithdrawRequest.Status.PENDING,
-                    WithdrawRequest.Status.APPROVED, reviewerId, comment)) {
-                // 并发的另一次审核已经推进了状态；回滚本事务并按幂等回读处理。
-                status.setRollbackOnly();
-                return false;
+    private WithdrawRequest read(long id) {
+        return payments.findWithdrawById(id)
+                .orElseThrow(() -> new BizException(ErrorCode.WITHDRAW_NOT_FOUND, "id=" + id));
+    }
+
+    private void process(WithdrawRequest request) {
+        String token = UUID.randomUUID().toString();
+        var work = PaymentRepository.Work.PAYOUT;
+        if (request.status() != Status.PAYING || !payments.claim(work, request.id(), token)) return;
+        try {
+            WalletHold hold = requireHold(payments, request);
+            WalletAccount user = wallets.findByOwner(request.userId(), AccountType.USER)
+                    .orElseThrow(() -> new BizException(ErrorCode.ACCOUNT_NOT_FOUND, "user=" + request.userId()));
+            WalletAccount platform = PaymentWallets.requirePlatform(wallets);
+            if (user.frozen().compareTo(request.amount()) < 0) {
+                throw new BizException(ErrorCode.HOLD_NOT_FOUND, "冻结余额不足 withdrawId=" + request.id());
             }
-            Map<Long, WalletAccount> locked = wallets.lockAccountsInOrder(user.id(), platform.id());
-            WalletAccount lockedUser = locked.get(user.id());
-            WalletAccount lockedPlatform = locked.get(platform.id());
-            if (lockedUser == null || lockedPlatform == null) {
-                throw new BizException(ErrorCode.ACCOUNT_NOT_FOUND, "支付账户缺失");
-            }
-            Money amount = request.amount();
-            if (lockedUser.frozen().compareTo(amount) < 0
-                    || wallets.casSettleHold(user.id(), amount) != 1) {
-                throw new BizException(ErrorCode.WITHDRAW_NOT_PENDING,
-                        "冻结余额不足 frozen=" + lockedUser.frozen() + " required=" + amount);
-            }
-            if (wallets.casCredit(platform.id(), amount) != 1) {
-                throw new BizException(ErrorCode.ACCOUNT_NOT_FOUND, "PLATFORM 账户缺失");
-            }
-            long userTotalAfter = lockedUser.total().cents() - amount.cents();
-            long platformTotalAfter = lockedPlatform.total().cents() + amount.cents();
-            String bizNo = "withdraw:" + withdrawId;
-            wallets.insertLedger(new LedgerEntry(idGenerator.nextId(), bizNo, user.id(),
-                    request.userId(), LedgerEntry.Direction.DEBIT, amount,
-                    Money.ofCents(userTotalAfter), lockedUser.version() + 1,
-                    LedgerEntry.RefType.WITHDRAW, withdrawId));
-            wallets.insertLedger(new LedgerEntry(idGenerator.nextId(), bizNo, platform.id(),
-                    request.userId(), LedgerEntry.Direction.CREDIT, amount,
-                    Money.ofCents(platformTotalAfter), lockedPlatform.version() + 1,
-                    LedgerEntry.RefType.WITHDRAW, withdrawId));
-            if (!payments.casHoldStatus(hold.id(), WalletHold.Status.HELD, WalletHold.Status.RELEASED)) {
-                throw new IllegalStateException("提现冻结记录状态已变化 withdrawId=" + withdrawId);
-            }
-            return true;
-        }));
-        if (!applied) {
-            WithdrawRequest latest = payments.findWithdrawById(withdrawId)
-                    .orElseThrow(() -> new BizException(ErrorCode.WITHDRAW_NOT_FOUND, "id=" + withdrawId));
-            if (latest.status() == WithdrawRequest.Status.APPROVED) {
-                log.info("提现审核并发收敛为已通过 withdrawId={} reviewerId={}", withdrawId, reviewerId);
-                return new Result(withdrawId, WithdrawRequest.Status.APPROVED.name());
-            }
-            throw new BizException(ErrorCode.WITHDRAW_NOT_PENDING, "status=" + latest.status());
+            PayoutGateway.PayoutResult payout = payoutGateway.payout(
+                    new PayoutGateway.PayoutCommand(request.id(), request.userId(), request.amount()));
+            WalletDeadlockRetry.execute(() -> transactions.funds(status -> {
+                applyReceipt(request, hold, user, platform, token, payout);
+                return null;
+            }));
+        } catch (RuntimeException failure) {
+            PaymentWallets.defer(payments, work, request.id(), token, failure);
         }
-        log.info("提现审核通过 withdrawId={} userId={} amountCents={} reviewerId={}",
-                withdrawId, request.userId(), request.amount().cents(), reviewerId);
-        return new Result(withdrawId, WithdrawRequest.Status.APPROVED.name());
+    }
+
+    private void applyReceipt(WithdrawRequest request, WalletHold hold, WalletAccount user,
+                              WalletAccount platform, String token, PayoutGateway.PayoutResult payout) {
+        Status terminal = payout.success() ? Status.APPROVED : Status.FAILED;
+        if (!payments.finishPayout(request.id(), token, terminal, payout.channelTradeNo())) return;
+        if (payout.success()) {
+            post(request, user, platform);
+        } else if (wallets.casUnfreeze(user.id(), request.amount()) != 1) {
+            throw new BizException(ErrorCode.HOLD_NOT_FOUND, "冻结余额不足 withdrawId=" + request.id());
+        }
+        WalletHold.Status result = payout.success() ? WalletHold.Status.RELEASED : WalletHold.Status.REFUNDED;
+        if (!payments.casHoldStatus(hold.id(), WalletHold.Status.HELD, result)) {
+            throw new IllegalStateException("提现冻结记录状态已变化 withdrawId=" + request.id());
+        }
+    }
+
+    private void post(WithdrawRequest request, WalletAccount user, WalletAccount platform) {
+        Map<Long, WalletAccount> locked = wallets.lockAccountsInOrder(user.id(), platform.id());
+        WalletAccount lockedUser = locked.get(user.id());
+        WalletAccount lockedPlatform = locked.get(platform.id());
+        if (lockedUser == null || lockedPlatform == null) {
+            throw new BizException(ErrorCode.ACCOUNT_NOT_FOUND, "支付账户缺失");
+        }
+        Money amount = request.amount();
+        if (wallets.casSettleHold(user.id(), amount) != 1 || wallets.casCredit(platform.id(), amount) != 1) {
+            throw new IllegalStateException("提现出账失败 withdrawId=" + request.id());
+        }
+        String bizNo = "withdraw:" + request.id();
+        wallets.insertLedger(new LedgerEntry(ids.nextId(), bizNo, user.id(),
+                request.userId(), LedgerEntry.Direction.DEBIT, amount,
+                Money.ofCents(lockedUser.total().cents() - amount.cents()), lockedUser.version() + 1,
+                LedgerEntry.RefType.WITHDRAW, request.id()));
+        wallets.insertLedger(new LedgerEntry(ids.nextId(), bizNo, platform.id(),
+                request.userId(), LedgerEntry.Direction.CREDIT, amount,
+                Money.ofCents(lockedPlatform.total().cents() + amount.cents()), lockedPlatform.version() + 1,
+                LedgerEntry.RefType.WITHDRAW, request.id()));
+    }
+
+    static WalletHold requireHold(PaymentRepository payments, WithdrawRequest request) {
+        return payments.findHoldByRef(LedgerEntry.RefType.WITHDRAW, request.id())
+                .filter(hold -> hold.held() && hold.userId() == request.userId()
+                        && hold.amount().equals(request.amount()))
+                .orElseThrow(() -> new BizException(ErrorCode.HOLD_NOT_FOUND, "withdrawId=" + request.id()));
     }
 }

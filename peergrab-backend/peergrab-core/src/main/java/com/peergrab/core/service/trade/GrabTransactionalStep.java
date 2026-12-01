@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 同类内部方法自调用会绕过 Spring 代理，事务注解根本不生效。
  *
  * GrabErrandService 里的 Redis 补偿必须在事务之外，
- * 所以事务边界只能包住"CAS 更新 + 写抢单记录 + 写状态日志"这三步。
+ * 事务内同时登记首轮超时 Outbox；MQ 投递仍在提交后执行。
  */
 @Service
 public class GrabTransactionalStep {
@@ -24,17 +24,20 @@ public class GrabTransactionalStep {
     private final GrabRecordRepository grabRecordRepository;
     private final RunnerQuotaRepository runnerQuotaRepository;
     private final WalletRepository walletRepository;
+    private final TimeoutTransferStep timeoutStep;
     private final int maxOngoing;
 
     public GrabTransactionalStep(ErrandRepository errandRepository,
                                  GrabRecordRepository grabRecordRepository,
                                  RunnerQuotaRepository runnerQuotaRepository,
                                  WalletRepository walletRepository,
+                                 TimeoutTransferStep timeoutStep,
                                  @org.springframework.beans.factory.annotation.Value("${peergrab.credit.max-ongoing:5}") int maxOngoing) {
         this.errandRepository = errandRepository;
         this.grabRecordRepository = grabRecordRepository;
         this.runnerQuotaRepository = runnerQuotaRepository;
         this.walletRepository = walletRepository;
+        this.timeoutStep = timeoutStep;
         this.maxOngoing = maxOngoing;
     }
 
@@ -65,6 +68,9 @@ public class GrabTransactionalStep {
                     "抢单记录唯一索引冲突 errandId=" + errandId + " runnerId=" + runnerId + " seq=" + seq, e);
         }
         errandRepository.appendStatusLog(errandId, fromStatus, ErrandStatus.LOCKED, round, runnerId);
+        // Join this transaction: a committed grab always has a durable timeout record.
+        // If registration fails, roll back the task CAS and grab record together.
+        timeoutStep.enqueueTimeout(errandId, round, expectedVersion + 1);
         return LockResult.GRABBED;
     }
 }

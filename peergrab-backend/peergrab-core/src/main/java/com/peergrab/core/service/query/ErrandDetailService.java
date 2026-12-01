@@ -260,6 +260,7 @@ public class ErrandDetailService {
                 e.status().name(), e.type().name(), e.reward().cents(), e.slotTotal(),
                 e.slotTaken(), String.valueOf(e.publisherId()),
                 String.valueOf(e.grabberId() == null ? -1L : e.grabberId()), e.round(), e.version(),
+                e.confirmDeadlineAt() == null ? null : e.confirmDeadlineAt().toString(),
                 e.pickupBuildingId(), e.deliveryBuildingId(), e.pickupFloor(), e.deliveryFloor(),
                 e.distanceMeters(), e.quotedFeeCents(), e.pricingRuleId());
         try {
@@ -271,7 +272,7 @@ public class ErrandDetailService {
 
     private record Detail(String id, String title, String status, String type,
                           long rewardCents, int slotTotal, int slotTaken, String publisherId,
-                          String grabberId, int round, long version,
+                          String grabberId, int round, long version, String confirmDeadlineAt,
                           Long pickupBuildingId, Long deliveryBuildingId,
                           Integer pickupFloor, Integer deliveryFloor,
                           Integer distanceMeters, Long quotedFeeCents, Long pricingRuleId) {}

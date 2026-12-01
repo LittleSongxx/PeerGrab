@@ -4,7 +4,10 @@ package com.peergrab.core.repository.dispute;
 import com.peergrab.core.model.dispute.ArbitrationRecord;
 import com.peergrab.core.model.dispute.DisputeCase;
 import com.peergrab.core.model.dispute.DisputeEvidence;
+import com.peergrab.core.model.errand.ArbitrationFavor;
+import com.peergrab.core.model.errand.Errand;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,6 +18,11 @@ import java.util.Optional;
  * arbitration_record(biz_no)；写入冲突返回 false 而不是先查后插。</p>
  */
 public interface DisputeRepository {
+
+    record HistoricalDecision(long operatorId, Instant decidedAt, ArbitrationFavor favor, String bizNo,
+                              long runnerNet, long commission, long refund) {}
+
+    Optional<HistoricalDecision> findHistoricalDecision(Errand task);
 
     /** @return false 表示该任务已有争议单（唯一键冲突），调用方按幂等处理。 */
     boolean insertCase(DisputeCase disputeCase);

@@ -23,6 +23,7 @@ import java.util.function.LongSupplier;
 
 /** MQ 不可用时只积压 outbox；恢复后继续投递，资金操作本身不等待 MQ。 */
 @Component
+@WorkerRole("delivery")
 @ConditionalOnProperty(name = "peergrab.mq.enabled", havingValue = "true")
 public class FundEventOutboxJob {
 

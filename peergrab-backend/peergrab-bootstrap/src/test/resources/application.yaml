@@ -47,6 +47,8 @@ spring:
     clean-disabled: true
 
 peergrab:
+  runtime-contract:
+    enabled: false
   worker-id: 1
   auth:
     allow-header-identity: true

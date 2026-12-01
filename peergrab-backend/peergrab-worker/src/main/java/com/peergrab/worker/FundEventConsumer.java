@@ -30,6 +30,7 @@ import java.util.Collections;
  * 重复消费时 insertIfAbsent 返回 false，照常 ACK。
  */
 @Component
+@WorkerRole("delivery")
 @ConditionalOnProperty(name = "peergrab.mq.enabled", havingValue = "true")
 public class FundEventConsumer {
 

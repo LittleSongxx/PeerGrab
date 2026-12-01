@@ -1,6 +1,9 @@
 # Maintenance-only overlay: benchmark the newly built candidate images in a
 # disposable project. Never point app/worker at peergrab-prod-*:latest.
 services:
+  migrate:
+    image: peergrab-codex-app:20260929
+    build: !reset null
   app:
     image: peergrab-codex-app:20260929
     build: !reset null

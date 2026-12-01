@@ -584,14 +584,14 @@ class MockState:
         if path == "/api/auth/refresh" and method == "POST":
             refresh = (body or {}).get("refreshToken")
             # 浏览器前端用 HttpOnly cookie 传 refresh；mock 没有 Cookie jar，
-            # 单会话 UI 测试可用当前唯一 refresh 记录代替。
+            # 取最后一次登录或续期的会话，模拟两个标签页共享同一 Cookie。
             if not refresh and self.refresh_tokens:
-                refresh = next(iter(self.refresh_tokens))
+                refresh = next(reversed(self.refresh_tokens))
             user = self.refresh_tokens.pop(refresh, None)
             if not user:
                 return fail("UNAUTHORIZED", "refresh token 已失效")
             token, new_refresh = self.issue_login(user)
-            return ok({"token": token, "accessToken": token, "refreshToken": new_refresh})
+            return ok({"token": token, "accessToken": token, "refreshToken": new_refresh, "userId": user})
         if path == "/api/auth/logout" and method == "POST":
             auth = headers.get("authorization") or headers.get("Authorization") or ""
             if auth.startswith("Bearer "):
@@ -637,7 +637,7 @@ class MockState:
             }
             self.add_ledger(viewer, "DEBIT", reward, "ESCROW", errand_id)
             self.last_publish = {"title": title, "rewardCents": reward}
-            data = {"errandId": errand_id, "status": "PUBLISHED"}
+            data = {"errandId": errand_id, "status": "PUBLISHED", "frozenCents": reward}
             if request_id:
                 self.publish_requests[request_id] = data
             return ok(data)
@@ -1240,12 +1240,20 @@ def _p9_route(self, method, path, query, headers, body):
                 amount = 0
             if amount <= 0:
                 return fail("INVALID_ARGUMENT", "金额必须大于 0")
+            request_id = payload.get("requestId")
+            if not request_id:
+                return fail("INVALID_ARGUMENT", "requestId 必填")
+            previous = next((row for row in orders.get(viewer, [])
+                             if row.get("requestId") == request_id), None)
+            if previous:
+                return ok(previous) if previous["amountCents"] == amount else fail("REQUEST_CONFLICT", "金额不同")
             self.seq += 1
             order = {
+                "requestId": request_id,
                 "id": f"{'rc' if is_recharge else 'wd'}-{self.seq}", "userId": str(viewer),
                 "amountCents": amount, "channel": payload.get("channel") or "ALIPAY",
                 "account": payload.get("account") or "alipay",
-                "status": "COMPLETED" if is_recharge else "PENDING",
+                "status": "SUCCEEDED" if is_recharge else "PENDING",
                 "note": None, "createdAt": BASE_TIME, "reviewedAt": None,
                 "username": self.p9_users.get(viewer, {}).get("username", f"user{viewer}"),
             }
@@ -1289,7 +1297,7 @@ def _p9_route(self, method, path, query, headers, body):
                 items = []
                 for uid, orders in self.p9_withdrawals.items():
                     for order in orders:
-                        if not status or order["status"] == status:
+                        if not status or status == "ALL" or order["status"] == status:
                             items.append(dict(order, userId=str(uid),
                                               username=self.p9_users.get(uid, {}).get("username", f"user{uid}")))
                 return ok({"items": items, "nextCursor": ""})
@@ -1304,7 +1312,7 @@ def _p9_route(self, method, path, query, headers, body):
                 if target["status"] != "PENDING":
                     return fail("ALREADY_REVIEWED", "该提现申请已处理")
                 approved = parts[4] == "approve"
-                target["status"] = "COMPLETED" if approved else "REJECTED"
+                target["status"] = "PAYING" if approved else "REJECTED"
                 target["note"] = payload.get("comment") or ""
                 target["reviewedAt"] = BASE_TIME
                 if not approved:

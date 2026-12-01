@@ -13,6 +13,13 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 @Configuration
 public class WebSchedulerConfig {
 
+    @Bean("fileMaintenanceScheduler")
+    public ThreadPoolTaskScheduler fileMaintenanceScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setThreadNamePrefix("peergrab-files-");
+        return scheduler;
+    }
+
     @Bean("realtimeTaskScheduler")
     public ThreadPoolTaskScheduler realtimeTaskScheduler() {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();

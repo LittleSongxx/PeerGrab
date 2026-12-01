@@ -110,15 +110,18 @@ public class JdbcUserDirectoryAdapter implements UserRepository {
                 VALUES (?, ?, ?, ?, 'ACTIVE', 0.00, 0)
                 """, userId, username, nickname, campusId);
         jdbc.update("INSERT INTO user_role (user_id, role) VALUES (?, 'USER')", userId);
-        UserProfile profile = new UserProfile(userId, username, nickname, campusId,
+        return new UserProfile(userId, username, nickname, campusId,
                 UserProfile.Status.ACTIVE, BigDecimal.ZERO, 0, java.time.Instant.now());
-        if (profileCache != null) {
-            profileCache.put(userId, Optional.of(profile));
-        }
-        if (roleCache != null) {
-            roleCache.put(userId, Set.of(Role.USER));
-        }
-        return profile;
+    }
+
+    @Override
+    public Optional<UserProfile> findCurrentProfile(long userId) {
+        return loadProfile(userId);
+    }
+
+    @Override
+    public Set<Role> findCurrentRoles(long userId) {
+        return loadRoles(userId);
     }
 
     private Optional<UserProfile> loadProfile(long userId) {

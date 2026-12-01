@@ -16,6 +16,10 @@ public interface UserRepository {
 
     Optional<UserProfile> findById(long userId);
 
+    default Optional<UserProfile> findCurrentProfile(long userId) {
+        return findById(userId);
+    }
+
     Optional<UserProfile> findByUsername(String username);
 
     boolean exists(long userId);
@@ -26,6 +30,10 @@ public interface UserRepository {
     }
 
     Set<Role> rolesOf(long userId);
+
+    default Set<Role> findCurrentRoles(long userId) {
+        return rolesOf(userId);
+    }
 
     /** 注册新用户并授予 USER 角色，返回新建档案。用户名重复由实现方抛 DuplicateKeyException。 */
     UserProfile register(String username, String nickname, long campusId);

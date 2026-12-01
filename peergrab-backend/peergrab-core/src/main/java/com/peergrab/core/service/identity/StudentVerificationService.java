@@ -5,6 +5,7 @@ import com.peergrab.core.model.identity.StudentVerification;
 import com.peergrab.core.model.identity.UserProfile;
 import com.peergrab.core.repository.identity.StudentVerificationRepository;
 import com.peergrab.core.repository.identity.UserRepository;
+import com.peergrab.core.service.query.PageBounds;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import com.peergrab.shared.SnowflakeIdGenerator;
@@ -80,9 +81,8 @@ public class StudentVerificationService {
     /** 管理员审核列表。status 缺省 PENDING；page/size 有界，避免拖库。 */
     public List<StudentVerification> listByStatus(String statusWire, int page, int size) {
         StudentVerification.Status status = parseStatus(statusWire);
-        int safePage = Math.max(0, page);
-        int safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
-        return verifications.listByStatus(status, safePage * safeSize, safeSize);
+        int safeSize = PageBounds.size(size, MAX_PAGE_SIZE);
+        return verifications.listByStatus(status, PageBounds.offset(page, safeSize), safeSize);
     }
 
     /** 管理员审核：decision 支持 APPROVE/REJECT 或 APPROVED/REJECTED。 */

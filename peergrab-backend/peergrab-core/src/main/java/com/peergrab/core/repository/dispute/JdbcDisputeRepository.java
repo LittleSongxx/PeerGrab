@@ -1,5 +1,10 @@
 package com.peergrab.core.repository.dispute;
 
+import com.peergrab.core.model.errand.ArbitrationFavor;
+import com.peergrab.core.model.errand.Errand;
+import com.peergrab.core.model.errand.ErrandStatus;
+import com.peergrab.core.model.wallet.LedgerEntry;
+
 import com.peergrab.core.repository.dispute.DisputeRepository;
 
 import com.peergrab.core.model.dispute.ArbitrationRecord;
@@ -23,6 +28,40 @@ import java.util.Optional;
  */
 @Repository
 public class JdbcDisputeRepository implements DisputeRepository {
+
+    @Override
+    public Optional<HistoricalDecision> findHistoricalDecision(Errand task) {
+        boolean settled = task.status() == ErrandStatus.SETTLED;
+        if (!settled && task.status() != ErrandStatus.REFUNDED) return Optional.empty();
+        if (settled && task.grabberId() == null) return Optional.empty();
+        String bizNo = settled ? LedgerEntry.settleBizNo(task.id()) : LedgerEntry.refundBizNo(task.id());
+        long recipient = settled ? task.grabberId() : task.publisherId();
+        var totals = jdbc.queryForMap("""
+                SELECT COUNT(*) AS legs,
+                       COALESCE(SUM(CASE WHEN direction = 'DEBIT' AND user_id = ? THEN amount ELSE 0 END), 0) AS debit,
+                       COALESCE(SUM(CASE WHEN direction = 'CREDIT' AND user_id = ? THEN amount ELSE 0 END), 0) AS receipt,
+                       COALESCE(SUM(CASE WHEN direction = 'CREDIT' AND user_id = -2 THEN amount ELSE 0 END), 0) AS commission
+                  FROM wallet_ledger
+                 WHERE biz_no = ? AND ref_id = ? AND ref_type = ?
+                """, task.publisherId(), recipient, bizNo, task.id(), settled ? "SETTLE" : "REFUND");
+        long debit = ((Number) totals.get("debit")).longValue();
+        long receipt = ((Number) totals.get("receipt")).longValue();
+        long commission = ((Number) totals.get("commission")).longValue();
+        int legs = ((Number) totals.get("legs")).intValue();
+        if (debit != task.reward().cents() || receipt <= 0 || debit - receipt != commission
+                || (!settled && commission != 0) || legs != (commission > 0 ? 3 : 2)) {
+            return Optional.empty();
+        }
+        List<HistoricalDecision> logged = jdbc.query("""
+                SELECT operator_id, created_at FROM errand_status_log
+                 WHERE campus_id = ? AND errand_id = ? AND from_status = 'DISPUTED' AND to_status = ? LIMIT 2
+                """, (rs, row) -> new HistoricalDecision(rs.getLong("operator_id"),
+                rs.getTimestamp("created_at").toInstant(),
+                settled ? ArbitrationFavor.RUNNER : ArbitrationFavor.PUBLISHER, bizNo,
+                settled ? receipt : 0, commission, settled ? 0 : receipt), task.campusId(), task.id(), task.status().name());
+        return logged.size() == 1 && logged.getFirst().operatorId() > 0
+                ? Optional.of(logged.getFirst()) : Optional.empty();
+    }
 
     private static final RowMapper<DisputeCase> CASE_MAPPER = (rs, rowNum) -> new DisputeCase(
             rs.getLong("id"),
@@ -153,13 +192,13 @@ public class JdbcDisputeRepository implements DisputeRepository {
                     INSERT INTO arbitration_record
                         (id, dispute_id, errand_id, arbitrator_id, favor,
                          runner_gross_cents, runner_net_cents, commission_cents,
-                         publisher_refund_cents, reason, biz_no)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         publisher_refund_cents, reason, biz_no, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     record.id(), record.disputeId(), record.errandId(), record.arbitratorId(),
                     record.favor().name(), record.runnerGrossCents(), record.runnerNetCents(),
                     record.commissionCents(), record.publisherRefundCents(),
-                    record.reason(), record.bizNo());
+                    record.reason(), record.bizNo(), Timestamp.from(record.createdAt()));
             return true;
         } catch (DuplicateKeyException duplicate) {
             return false;

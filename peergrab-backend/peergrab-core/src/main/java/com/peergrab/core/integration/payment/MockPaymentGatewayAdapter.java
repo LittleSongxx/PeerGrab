@@ -1,14 +1,9 @@
 package com.peergrab.core.integration.payment;
 
-import com.peergrab.core.integration.payment.PaymentGateway;
-import com.peergrab.core.integration.payment.PayoutGateway;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
-
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Mock 支付/出款渠道：同步返回成功。
@@ -24,11 +19,9 @@ public class MockPaymentGatewayAdapter implements PaymentGateway, PayoutGateway 
 
     private static final Logger log = LoggerFactory.getLogger(MockPaymentGatewayAdapter.class);
 
-    private final AtomicLong sequence = new AtomicLong();
-
     @Override
     public ChargeResult charge(ChargeCommand command) {
-        String tradeNo = "MOCK-PAY-" + command.orderId() + "-" + sequence.incrementAndGet();
+        String tradeNo = "MOCK-PAY-" + command.orderId();
         log.info("Mock 充值支付成功 orderId={} userId={} amountCents={} tradeNo={}",
                 command.orderId(), command.userId(), command.amount().cents(), tradeNo);
         return ChargeResult.success(tradeNo);
@@ -36,7 +29,7 @@ public class MockPaymentGatewayAdapter implements PaymentGateway, PayoutGateway 
 
     @Override
     public PayoutResult payout(PayoutCommand command) {
-        String tradeNo = "MOCK-OUT-" + command.withdrawId() + "-" + sequence.incrementAndGet();
+        String tradeNo = "MOCK-OUT-" + command.withdrawId();
         log.info("Mock 提现出款成功 withdrawId={} userId={} amountCents={} tradeNo={}",
                 command.withdrawId(), command.userId(), command.amount().cents(), tradeNo);
         return PayoutResult.success(tradeNo);

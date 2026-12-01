@@ -62,8 +62,7 @@ class SharedConfigConsistencyTest {
             // 连接串参数不同：bootstrap 显式开启 rewriteBatchedStatements=true 支撑批量写入，
             // worker 沿用默认；这是部署参数差异，不改变分账/结算口径，故放行。
             "spring.datasource.url",
-            // 迁移 owner 只允许 API：worker 禁用 Flyway，避免两者在空库上并发建
-            // schema history / 交错执行 V1-V9；compose 让 worker 等 app healthy。
+            // 本地 API 可自动迁移；部署编排显式关闭二者 Flyway，由 migrate 进程负责。
             "spring.flyway.enabled"
     );
 
@@ -74,6 +73,7 @@ class SharedConfigConsistencyTest {
      * 默认值漂移后只能靠事故发现，所以用“键必须存在”提前拦住。
      */
     private static final List<String> MUST_SHARE_KEYS = List.of(
+            "peergrab.publish.transaction-timeout-seconds",
             "peergrab.settle.commission-rate",
             "peergrab.settle.auto-settle-seconds",
             "peergrab.mq.enabled",
@@ -175,7 +175,19 @@ class SharedConfigConsistencyTest {
             }
             Map<String, String> flattened = new LinkedHashMap<>();
             flattenInto("", root, flattened);
-            return flattened;
+            assertTrue("classpath:peergrab-business.properties".equals(flattened.get("spring.config.import")));
+            java.util.Properties common = new java.util.Properties();
+            try (Reader reader2 = Files.newBufferedReader(resolveBackendRoot().resolve(
+                    "peergrab-core/src/main/resources/peergrab-business.properties"), StandardCharsets.UTF_8)) {
+                common.load(reader2);
+            }
+            Map<String, String> effective = new LinkedHashMap<>();
+            for (String key : common.stringPropertyNames()) {
+                assertFalse(flattened.containsKey(key), "Shared key duplicated in process config: " + key);
+                effective.put(key, common.getProperty(key));
+            }
+            effective.putAll(flattened);
+            return effective;
         }
     }
 

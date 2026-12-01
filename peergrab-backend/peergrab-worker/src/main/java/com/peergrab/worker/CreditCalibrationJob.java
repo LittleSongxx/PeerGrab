@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
  * 业务写入和每日校准使用同一事件回放规则；校准移除 30 天窗口外事件影响。
  */
 @Component
+@WorkerRole("maintenance")
 public class CreditCalibrationJob {
 
     private static final Logger log = LoggerFactory.getLogger(CreditCalibrationJob.class);
@@ -28,6 +29,7 @@ public class CreditCalibrationJob {
     }
 
     @Scheduled(cron = "${peergrab.credit.calibration-cron:0 0 3 * * ?}", scheduler = "maintenanceTaskScheduler")
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name="credit-calibration", lockAtMostFor="PT10M", lockAtLeastFor="PT1M")
     public void calibrate() {
         int total = 0;
         int changed;

@@ -40,6 +40,22 @@ class GrabConcurrencyIT {
     @Autowired JdbcTemplate jdbc;
 
     private static BenchRun run;
+    private static String spikeSummary = "{}";
+    private static boolean failed;
+
+    @org.junit.jupiter.api.extension.RegisterExtension
+    static final org.junit.jupiter.api.extension.TestWatcher RECORD_VERDICT =
+            new org.junit.jupiter.api.extension.TestWatcher() {
+                @Override
+                public void testFailed(org.junit.jupiter.api.extension.ExtensionContext context, Throwable cause) {
+                    failed = true;
+                }
+
+                @Override
+                public void testAborted(org.junit.jupiter.api.extension.ExtensionContext context, Throwable cause) {
+                    failed = true;
+                }
+            };
 
     @BeforeAll
     static void requireMiddleware() {
@@ -50,7 +66,7 @@ class GrabConcurrencyIT {
     @AfterAll
     static void finishRun() {
         if (run != null) {
-            run.finish("PASS", "{\"scenario\":\"IT-GRAB\",\"concurrency\":2000,\"oversold\":0}");
+            run.finish(failed || spikeSummary.equals("{}") ? "FAIL" : "PASS", spikeSummary);
             run.close();
         }
     }
@@ -80,6 +96,10 @@ class GrabConcurrencyIT {
         AtomicInteger success = new AtomicInteger();
         AtomicInteger slotFull = new AtomicInteger();
         AtomicInteger conflict = new AtomicInteger();
+        AtomicInteger rateLimited = new AtomicInteger();
+        var unexpected = new ConcurrentHashMap<String, Integer>();
+        AtomicInteger systemErrors = new AtomicInteger();
+        var firstException = new java.util.concurrent.atomic.AtomicReference<Exception>();
         CountDownLatch ready = new CountDownLatch(concurrency);
         CountDownLatch fire = new CountDownLatch(1);
         CountDownLatch done = new CountDownLatch(concurrency);
@@ -102,9 +122,14 @@ class GrabConcurrencyIT {
                             slotFull.incrementAndGet();
                         } else if (r.code() == ErrorCode.GRAB_CONFLICT) {
                             conflict.incrementAndGet();
+                        } else if (r.code() == ErrorCode.GRAB_RATE_LIMITED) {
+                            rateLimited.incrementAndGet();
+                        } else {
+                            unexpected.merge(r.code().name(), 1, Integer::sum);
                         }
                     } catch (Exception e) {
-                        // 异常也算失败，不能算成功
+                        systemErrors.incrementAndGet();
+                        firstException.compareAndSet(null, e);
                     } finally {
                         done.countDown();
                     }
@@ -112,8 +137,17 @@ class GrabConcurrencyIT {
             }
             assertTrue(ready.await(30, TimeUnit.SECONDS), "线程未在 30s 内就绪");
             fire.countDown();
-            assertTrue(done.await(120, TimeUnit.SECONDS), "抢单未在 120s 内完成");
+            assertTrue(done.await(30, TimeUnit.SECONDS), "抢单未在 30s 内完成");
         }
+
+        int counted = success.get() + slotFull.get() + conflict.get() + rateLimited.get()
+                + systemErrors.get() + unexpected.values().stream().mapToInt(Integer::intValue).sum();
+        spikeSummary = String.format(java.util.Locale.ROOT, """
+                {"concurrency":%d,"success":%d,"slotFull":%d,"conflict":%d,"rateLimited":%d,"systemErrors":%d,"counted":%d}
+                """, concurrency, success.get(), slotFull.get(), conflict.get(), rateLimited.get(), systemErrors.get(), counted);
+        assertEquals(concurrency, counted);
+        assertEquals(0, systemErrors.get(), () -> "首个系统异常 " + firstException.get());
+        assertTrue(unexpected.isEmpty(), () -> "非预期响应 " + unexpected);
 
         // 校验一：应用层视角只有 1 人成功
         assertEquals(1, success.get(), "应用层成功数必须为 1，实际=" + success.get());
@@ -147,8 +181,8 @@ class GrabConcurrencyIT {
                 "Redis 名额与 DB 不一致，可能发生名额泄漏：expected="
                         + expectedRemaining + " actual=" + remaining);
 
-        System.out.printf("[S1] 并发=%d 成功=%d 名额满=%d 冲突=%d Redis剩余=%d%n",
-                concurrency, success.get(), slotFull.get(), conflict.get(), remaining);
+        System.out.printf("[S1] 并发=%d 成功=%d 名额满=%d 冲突=%d 限流=%d 系统异常=%d 非预期=%s Redis剩余=%d%n",
+                concurrency, success.get(), slotFull.get(), conflict.get(), rateLimited.get(), systemErrors.get(), unexpected, remaining);
     }
 
     @Test

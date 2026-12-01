@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Flyway 迁移契约：V1 基线 + V2–V11 增量必须可重复启动，且关键 seed 存在。
+ * Flyway 迁移契约：V1 基线 + V2–V15 增量必须可重复启动，且关键 seed 存在。
  *
  * <p>这个测试不验证业务行为，只守住“schema 版本化”这条工程基线：
  * 新环境/旧卷升级后，身份、计价、支付、候选、归档等表必须已就位。</p>
@@ -28,12 +28,12 @@ class FlywayMigrationIT {
                 SELECT COUNT(*) FROM flyway_schema_history
                  WHERE success = 1 AND version IS NOT NULL
                 """, Integer.class);
-        assertTrue(applied != null && applied >= 11, "expected at least V1..V11, got " + applied);
+        assertTrue(applied != null && applied >= 15, "expected at least V1..V15, got " + applied);
 
         Integer latest = jdbc.queryForObject("""
                 SELECT MAX(CAST(version AS UNSIGNED)) FROM flyway_schema_history WHERE success = 1
                 """, Integer.class);
-        assertEquals(11, latest, "latest applied migration must be V11");
+        assertEquals(15, latest, "latest applied migration must be V15");
 
         Integer tables = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.tables
@@ -65,5 +65,10 @@ class FlywayMigrationIT {
                  WHERE table_schema = DATABASE() AND table_name = 'fund_event_outbox'
                    AND column_name IN ('last_error', 'dead_at')
                 """, Integer.class), "V11 outbox dead-letter columns");
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.columns
+                 WHERE table_schema = DATABASE() AND table_name = 'publish_request'
+                   AND column_name = 'quote_snapshot' AND data_type = 'json' AND is_nullable = 'YES'
+                """, Integer.class), "V12 stores full quotes while retaining compatibility with old requests");
     }
 }

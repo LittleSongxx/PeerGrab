@@ -34,7 +34,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * <p>共享 DB 约束：只清理本用例创建的任务相关行（errand/escrow/每单账户/状态日志/幂等登记/Redis slot），
  * 不 truncate；发单人钱包与资金流水保留（与扣款一致，避免制造对账差异）。</p>
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "peergrab.pricing.cache-ttl-seconds=0")
 @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "peergrab.it", matches = "true")
 class PricingPublishIT {
 
@@ -244,6 +245,43 @@ class PricingPublishIT {
         assertEquals(walletBefore, walletAvailable(PUBLISHER), "失败发布不应扣款");
     }
 
+    @Test
+    @DisplayName("发布重试保留完整报价，规则/楼栋停用不影响；取消后返回当前状态且不重复扣款")
+    void retriesKeepTheOriginalHttpQuoteAndCanImmediatelyReadThePublishedTask() {
+        String key = UUID.randomUUID().toString();
+        Map<String, Object> body = Map.of("campusId", CAMPUS, "type", "DELIVERY",
+                "title", "pricing_it_replay_" + key.substring(0, 8), "rewardCents", 9999,
+                "slotTotal", 1, "pickupBuildingId", PICKUP, "deliveryBuildingId", DELIVERY,
+                "pickupFloor", 1, "deliveryFloor", 2);
+        long before = walletAvailable(PUBLISHER);
+        long originalBase = jdbc.queryForObject("SELECT base_fee_cents FROM pricing_rule WHERE id=5201", Long.class);
+        Map<String, Object> first = publish(body, key);
+        long id = Long.parseLong(String.valueOf(first.get("errandId")));
+        createdErrands.add(id);
+        try {
+            jdbc.update("UPDATE pricing_rule SET base_fee_cents=base_fee_cents+500,active=0 WHERE id=5201");
+            jdbc.update("UPDATE campus_building SET active=0 WHERE id=?", PICKUP);
+            Map<String, Object> replay = publish(body, key);
+            assertEquals(first, replay, "历史报价与楼栋信息必须完整重放");
+            assertEquals(before - 350, walletAvailable(PUBLISHER));
+
+            var detail = rest.exchange("/api/errands/" + id, HttpMethod.GET,
+                    new HttpEntity<>(bearerHeaders()), Map.class);
+            assertEquals(350, number(data(detail), "quotedFeeCents"), "返回发布成功后必须立即可查");
+
+            var cancelled = rest.exchange("/api/errands/" + id + "/cancel", HttpMethod.POST,
+                    new HttpEntity<>(Map.of(), jsonHeaders()), Map.class);
+            assertEquals("OK", cancelled.getBody().get("code"));
+            Map<String, Object> afterCancel = publish(body, key);
+            assertEquals("CANCELLED", afterCancel.get("status"));
+            assertEquals(first.get("quote"), afterCancel.get("quote"));
+            assertEquals(before, walletAvailable(PUBLISHER), "重试不得再次托管已取消任务");
+        } finally {
+            jdbc.update("UPDATE pricing_rule SET base_fee_cents=?,active=1 WHERE id=5201", originalBase);
+            jdbc.update("UPDATE campus_building SET active=1 WHERE id=?", PICKUP);
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     @SuppressWarnings("unchecked")
@@ -268,8 +306,12 @@ class PricingPublishIT {
     }
 
     private Map<String, Object> publish(Map<String, Object> body) {
+        return publish(body, UUID.randomUUID().toString());
+    }
+
+    private Map<String, Object> publish(Map<String, Object> body, String requestId) {
         HttpHeaders headers = jsonHeaders();
-        headers.set("X-Request-Id", UUID.randomUUID().toString());
+        headers.set("X-Request-Id", requestId);
         var response = rest.exchange("/api/errands", HttpMethod.POST,
                 new HttpEntity<>(body, headers), Map.class);
         assertEquals(200, response.getStatusCode().value());

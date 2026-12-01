@@ -68,7 +68,7 @@ function AppShell() {
 }
 
 function Root() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, userId, roles } = useAuth();
   if (!isAuthenticated) {
     return (
       <>
@@ -77,7 +77,7 @@ function Root() {
       </>
     );
   }
-  return <AppShell />;
+  return <AppShell key={JSON.stringify([userId, roles.slice().sort()])} />;
 }
 
 export default function App() {

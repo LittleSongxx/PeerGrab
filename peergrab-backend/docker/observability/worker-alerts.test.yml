@@ -1,0 +1,33 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'peergrab_worker_scheduler_heartbeat_age_seconds{instance="worker-1",scheduler="paymentScheduler"}'
+        values: '0 31 36 41 46'
+      - series: 'peergrab_worker_scheduler_heartbeat_age_seconds{instance="worker-1",scheduler="fastTaskScheduler"}'
+        values: '0 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PeerGrabWorkerSchedulerStalled
+        exp_alerts:
+          - exp_labels:
+              instance: worker-1
+              scheduler: paymentScheduler
+              severity: critical
+            exp_annotations:
+              summary: "Worker 调度通道停滞"
+  - interval: 30s
+    input_series:
+      - series: 'peergrab_payment_payout_pending_oldest_age_seconds{instance="worker-1"}'
+        values: '0 130 160 190 220'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PeerGrabPaymentRecoveryLate
+        exp_alerts:
+          - exp_labels:
+              instance: worker-1
+              severity: critical
+            exp_annotations:
+              summary: "支付恢复超过初始 120 秒预算"

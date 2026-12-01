@@ -27,6 +27,10 @@ import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -66,7 +70,7 @@ class DisputeArbitrationIT {
     @Autowired DisputeErrandService disputeService;
     @Autowired SubmitDisputeEvidenceService evidenceService;
     @Autowired ArbitrateErrandService arbitrateService;
-    @Autowired DisputeRepository disputeRepository;
+    @MockitoSpyBean DisputeRepository disputeRepository;
     @Autowired ErrandRepository errandRepository;
     @Autowired FileStorage fileStorage;
     @Autowired FileService fileService;
@@ -169,6 +173,64 @@ class DisputeArbitrationIT {
     }
 
     @Test
+    void fullRefundRollsBackWhenArbitrationRecordCannotBeInserted() {
+        long errandId = publishAndDeliver("arbitration_rollback");
+        long disputeId = openDispute(errandId);
+        doThrow(new IllegalStateException("arbitration record write failed"))
+                .doCallRealMethod().when(disputeRepository).insertArbitrationRecord(any());
+
+        assertThrows(IllegalStateException.class, () -> arbitrateService.decideByDisputeId(
+                disputeId, ArbitrationFavor.PUBLISHER, null, "原始退款裁决", ARBITRATOR));
+        assertEquals(ErrandStatus.DISPUTED, errandRepository.findById(errandId).orElseThrow().status());
+        assertEquals("HELD", jdbc.queryForObject("SELECT status FROM escrow_order WHERE errand_id = ?", String.class, errandId));
+        assertEquals(99000L, balanceOf(PUBLISHER));
+        assertEquals(0, countLedger("refund:" + errandId));
+        assertTrue(disputeRepository.findArbitrationByDispute(disputeId).isEmpty());
+        assertFalse(disputeRepository.findById(disputeId).orElseThrow().status().resolved());
+
+        assertEquals(ArbitrateErrandService.Result.REFUNDED_TO_PUBLISHER,
+                arbitrateService.decideByDisputeId(disputeId, ArbitrationFavor.PUBLISHER, null, "原始退款裁决", ARBITRATOR));
+        var record = disputeRepository.findArbitrationByDispute(disputeId).orElseThrow();
+        assertEquals(ARBITRATOR, record.arbitratorId());
+        assertEquals("原始退款裁决", record.reason());
+        assertEquals(1000, record.publisherRefundCents());
+        assertEquals(0, record.runnerNetCents());
+        assertEquals(100000L, balanceOf(PUBLISHER));
+        assertEquals(2, countLedger(record.bizNo()));
+    }
+
+    @Test
+    void historicalDecisionRepairKeepsOriginalActorAndLedgerAmounts() {
+        long errandId = publishAndDeliver("restore_legacy_arbitration");
+        long disputeId = openDispute(errandId);
+        assertEquals(ArbitrateErrandService.Result.SETTLED_TO_RUNNER,
+                arbitrateService.arbitrate(errandId, ArbitrationFavor.RUNNER, ARBITRATOR));
+        var original = disputeRepository.findArbitrationByDispute(disputeId).orElseThrow();
+        assertEquals(950, original.runnerNetCents());
+        assertEquals(50, original.commissionCents());
+        long runnerBalance = balanceOf(RUNNER);
+        var decidedAt = jdbc.queryForObject("""
+                SELECT created_at FROM errand_status_log
+                 WHERE campus_id = 1 AND errand_id = ? AND from_status = 'DISPUTED' AND to_status = 'SETTLED'
+                """, java.sql.Timestamp.class, errandId).toInstant();
+        jdbc.update("DELETE FROM arbitration_record WHERE dispute_id = ?", disputeId);
+        jdbc.update("UPDATE dispute_case SET status = 'OPEN' WHERE id = ?", disputeId);
+
+        assertEquals(ArbitrateErrandService.Result.ALREADY_DONE, arbitrateService.decideByDisputeId(
+                disputeId, ArbitrationFavor.PUBLISHER, null, "无法作为历史裁决理由", 9002));
+        var repaired = disputeRepository.findArbitrationByDispute(disputeId).orElseThrow();
+        assertEquals(ARBITRATOR, repaired.arbitratorId());
+        assertEquals(ArbitrationFavor.RUNNER, repaired.favor());
+        assertEquals(original.runnerNetCents(), repaired.runnerNetCents());
+        assertEquals(original.commissionCents(), repaired.commissionCents());
+        assertEquals(decidedAt, repaired.createdAt());
+        assertNull(repaired.reason());
+        assertEquals("RESOLVED", jdbc.queryForObject("SELECT status FROM dispute_case WHERE id = ?", String.class, disputeId));
+        assertEquals(runnerBalance, balanceOf(RUNNER));
+        assertEquals(3, countLedger(repaired.bizNo()));
+    }
+
+    @Test
     @DisplayName("争议证据文件：交易双方与仲裁员可读，与该争议无关的跑腿被拒绝")
     void disputeEvidenceFileIsReadableByBothPartiesOnly() throws Exception {
         long errandId = publishAndDeliver("evidence_file_auth");
@@ -176,6 +238,9 @@ class DisputeArbitrationIT {
         StoredFile file = fileStorage.store(PUBLISHER, StoredFile.Purpose.DISPUTE_EVIDENCE,
                 "proof.png", "image/png", "dispute-proof".getBytes(StandardCharsets.UTF_8));
         try {
+            BizException unlinked = assertThrows(BizException.class,
+                    () -> fileService.load(ARBITRATOR, Set.of(Role.ARBITRATOR), file.id()));
+            assertEquals(ErrorCode.ROLE_NOT_ALLOWED, unlinked.code());
             evidenceService.submit(errandId, PUBLISHER, file.id(), "photo proof");
 
             assertDoesNotThrow(() -> fileService.load(RUNNER, Set.of(Role.USER), file.id()),
@@ -191,6 +256,22 @@ class DisputeArbitrationIT {
                     "SELECT storage_key FROM stored_file WHERE id = ?", String.class, file.id());
             jdbc.update("DELETE FROM stored_file WHERE id = ?", file.id());
             deleteStorageFile(storageKey);
+        }
+    }
+
+    @Test
+    void arbitratorCannotReadAnotherUsersStudentCard() throws Exception {
+        var card = fileStorage.store(PUBLISHER, StoredFile.Purpose.STUDENT_CARD,
+                "card.png", "image/png", new byte[]{1, 2});
+        try {
+            BizException denied = assertThrows(BizException.class,
+                    () -> fileService.load(ARBITRATOR, Set.of(Role.ARBITRATOR), card.id()));
+            assertEquals(ErrorCode.ROLE_NOT_ALLOWED, denied.code());
+            assertArrayEquals(new byte[]{1, 2}, fileService.load(PUBLISHER, Set.of(Role.USER), card.id()).bytes());
+            assertDoesNotThrow(() -> fileService.load(9002L, Set.of(Role.ADMIN), card.id()));
+        } finally {
+            jdbc.update("DELETE FROM stored_file WHERE id = ?", card.id());
+            deleteStorageFile(card.storageKey());
         }
     }
 

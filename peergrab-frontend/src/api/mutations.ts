@@ -3,6 +3,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { adminApi, arbitrationApi, errandsApi, filesApi, verificationApi, walletApi } from './client';
 import type { UploadedFile } from './types';
 import { queryKeys } from './queries';
+import { useAuth } from '../auth/AuthProvider';
+import { submitPayment } from './paymentRequests';
 
 function useInvalidate() {
   const client = useQueryClient();
@@ -71,8 +73,13 @@ export function useEvidenceMutation(errandId: string) {
 
 export function useRechargeMutation() {
   const invalidate = useInvalidate();
+  const { userId } = useAuth();
   return useMutation({
-    mutationFn: (payload: { amountCents: number; channel: string }) => walletApi.recharge(payload),
+    mutationFn: ({ amountCents }: { amountCents: number }) => {
+      if (userId === null) throw new Error('请先登录');
+      return submitPayment(userId, 'recharge', amountCents,
+        (requestId) => walletApi.recharge({ amountCents, requestId }));
+    },
     onSuccess: async () => {
       window.dispatchEvent(new Event('peergrab:wallet-changed'));
       await invalidate([queryKeys.wallet, queryKeys.ledger, queryKeys.recharges]);
@@ -82,8 +89,13 @@ export function useRechargeMutation() {
 
 export function useWithdrawMutation() {
   const invalidate = useInvalidate();
+  const { userId } = useAuth();
   return useMutation({
-    mutationFn: (payload: { amountCents: number; account: string }) => walletApi.withdraw(payload),
+    mutationFn: ({ amountCents }: { amountCents: number }) => {
+      if (userId === null) throw new Error('请先登录');
+      return submitPayment(userId, 'withdraw', amountCents,
+        (requestId) => walletApi.withdraw({ amountCents, requestId }));
+    },
     onSuccess: async () => {
       window.dispatchEvent(new Event('peergrab:wallet-changed'));
       await invalidate([queryKeys.wallet, queryKeys.ledger, queryKeys.withdrawals]);

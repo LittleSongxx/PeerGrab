@@ -32,16 +32,16 @@ class ConfirmDeliverServiceTest {
         ErrandRepository errands = mock(ErrandRepository.class);
         Errand accepted = Errand.rehydrate(7L, 1L, 1001L, ErrandType.DELIVERY, "任务",
                 Money.ofCents(100), 1, OWNER, ErrandStatus.ACCEPTED, 1, 0, 2L, Instant.now());
-        when(errands.findById(7L)).thenReturn(Optional.of(accepted));
+        when(errands.findForConfirmation(7L)).thenReturn(Optional.of(accepted));
         ConfirmErrandService service = new ConfirmErrandService(errands,
-                mock(CacheEvictSupport.class), mock(RealtimeNotifier.class), mock(CandidateQueue.class));
+                updates(), mock(CandidateQueue.class));
 
         assertDoesNotThrow(() -> service.confirm(new ConfirmErrandService.Command(7L, OWNER)));
 
         BizException ex = assertThrows(BizException.class,
                 () -> service.confirm(new ConfirmErrandService.Command(7L, OTHER)));
         assertEquals(ErrorCode.NOT_CURRENT_GRABBER, ex.code());
-        verify(errands, times(2)).findById(7L);
+        verify(errands, times(2)).findForConfirmation(7L);
     }
 
     @Test
@@ -55,11 +55,16 @@ class ConfirmDeliverServiceTest {
                 Instant.now(), Instant.now(), null, Instant.now().plusSeconds(3600), 0);
         when(errands.findById(8L)).thenReturn(Optional.of(delivered));
         DeliverErrandService service = new DeliverErrandService(errands, messages,
-                new SnowflakeIdGenerator(1), mock(CacheEvictSupport.class),
-                mock(RealtimeNotifier.class), "errand-auto-settle");
+                new SnowflakeIdGenerator(1), updates(), "errand-auto-settle");
 
         assertDoesNotThrow(() -> service.deliver(8L, OWNER));
 
         verifyNoInteractions(messages);
+    }
+    private static ErrandStatusUpdates updates() {
+        var tx = org.springframework.transaction.support.TransactionOperations.withoutTransaction();
+        var transactions = new TradeTransactions(tx, tx, tx, new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        return new ErrandStatusUpdates(transactions,
+                mock(CacheEvictSupport.class), mock(RealtimeNotifier.class));
     }
 }

@@ -30,7 +30,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -66,7 +65,7 @@ public class SettleErrandService {
     private final CacheEvictSupport cacheEvict;
     private final CreditRepository creditRepository;
     private final CreditRankingStore creditRankingStore;
-    private final TransactionTemplate transactionTemplate;
+    private final TradeTransactions transactions;
     private final RealtimeNotifier notifier;
     /** 资金已提交但后置动作（缓存/榜单/推送）失败次数。 */
     private final Counter sideEffectFailures;
@@ -80,7 +79,7 @@ public class SettleErrandService {
                                CacheEvictSupport cacheEvict,
                                CreditRepository creditRepository,
                                CreditRankingStore creditRankingStore,
-                               TransactionTemplate transactionTemplate,
+                               TradeTransactions transactions,
                                RealtimeNotifier notifier,
                                MeterRegistry meterRegistry,
                                @Value("${peergrab.settle.commission-rate:0.05}") double commissionRate) {
@@ -92,7 +91,7 @@ public class SettleErrandService {
         this.cacheEvict = cacheEvict;
         this.creditRepository = creditRepository;
         this.creditRankingStore = creditRankingStore;
-        this.transactionTemplate = transactionTemplate;
+        this.transactions = transactions;
         this.notifier = notifier;
         this.commissionRate = CommissionCalculator.requireValidRate(commissionRate);
         this.sideEffectFailures = Counter.builder("peergrab.settle.side_effect.failures")
@@ -109,11 +108,11 @@ public class SettleErrandService {
                         CacheEvictSupport cacheEvict,
                         CreditRepository creditRepository,
                         CreditRankingStore creditRankingStore,
-                        TransactionTemplate transactionTemplate,
+                        TradeTransactions transactions,
                         RealtimeNotifier notifier,
                         double commissionRate) {
         this(errandRepository, walletRepository, auditRepository, fundEventOutbox, idGenerator, cacheEvict,
-                creditRepository, creditRankingStore, transactionTemplate, notifier,
+                creditRepository, creditRankingStore, transactions, notifier,
                 new io.micrometer.core.instrument.simple.SimpleMeterRegistry(), commissionRate);
     }
 
@@ -179,7 +178,7 @@ public class SettleErrandService {
 
         // 一个用例事务涵盖状态、资金、信用和 outbox；CAS 冲突回滚整个事务。
         boolean committed = WalletDeadlockRetry.execute(() ->
-                Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+                Boolean.TRUE.equals(transactions.funds(status -> {
                     boolean applied = doSettle(errandId, errand, escrow,
                             runnerAmount, commissionAmount, bizNo, operatorId);
                     if (!applied) {
@@ -266,7 +265,7 @@ public class SettleErrandService {
         List<AutoSettlement> committed = new ArrayList<>(candidates.size());
         final int initialSkipped = skipped;
         BatchResult transactionResult = WalletDeadlockRetry.execute(() ->
-                transactionTemplate.execute(status -> {
+                transactions.batchSettle(status -> {
                     committed.clear();
                     List<AutoSettlement> applied = new ArrayList<>(candidates.size());
                     int transactionSkipped = initialSkipped;

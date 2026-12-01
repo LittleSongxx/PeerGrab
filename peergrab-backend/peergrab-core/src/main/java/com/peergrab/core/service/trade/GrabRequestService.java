@@ -79,6 +79,21 @@ public class GrabRequestService {
         if (!valid(errandId, runnerId, requestId, expectedRound)) {
             return response(ErrorCode.INVALID_ARGUMENT, requestId, 400);
         }
+        // Claim capacity before any task or idempotency lookup hits the connection pool.
+        if (!grabCapacity.tryAcquire()) {
+            return response(ErrorCode.DEPENDENCY_UNAVAILABLE, requestId, 503);
+        }
+        try {
+            return grabAdmitted(errandId, runnerId, requestId, expectedRound);
+        } catch (org.springframework.dao.DataAccessException failure) {
+            log.warn("抢单请求暂不可读 errandId={} requestId={}", errandId, requestId, failure);
+            return response(ErrorCode.DEPENDENCY_UNAVAILABLE, requestId, 503);
+        } finally {
+            grabCapacity.release();
+        }
+    }
+
+    private Result grabAdmitted(long errandId, long runnerId, String requestId, int expectedRound) {
         Errand errand = errands.findById(errandId).orElse(null);
         if (errand == null) {
             return response(ErrorCode.ERRAND_NOT_FOUND, requestId, 404);
@@ -103,11 +118,6 @@ public class GrabRequestService {
             return response(ErrorCode.GRAB_RATE_LIMITED, requestId, 429, limit.retryAfterMillis());
         }
         if (limit.status() == RunnerRateLimiter.Status.UNAVAILABLE) {
-            return response(ErrorCode.DEPENDENCY_UNAVAILABLE, requestId, 503);
-        }
-        // 登记发生在 Redis 占位前，必须先限制整条 DB 编排并发量，避免把连接池打满后
-        // 连恢复查询都拿不到连接。满载返回 503，客户端保留原 ID 重试。
-        if (!grabCapacity.tryAcquire()) {
             return response(ErrorCode.DEPENDENCY_UNAVAILABLE, requestId, 503);
         }
         try {
@@ -146,7 +156,7 @@ public class GrabRequestService {
                 // 任务已流转（典型是并发竞争者抢中）时，GRAB_CONFLICT 是确定失败，
                 // 可以立即终结；只有任务仍 PUBLISHED 且无 grab_record 才是真正的“提交结果未知”。
                 Errand latest = errands.findById(errandId).orElse(null);
-                if (latest != null && latest.status() != ErrandStatus.PUBLISHED) {
+                if (grabbed.code() == ErrorCode.GRAB_CONFLICT && latest != null && latest.status() != ErrandStatus.PUBLISHED) {
                     GrabRequest done = step.finish(registered, grabbed.code(),
                             httpStatus(grabbed.code()), false);
                     return toResult(done, false);
@@ -179,8 +189,6 @@ public class GrabRequestService {
                 return response(ErrorCode.REQUEST_PROCESSING, requestId, 202, retryAfter);
             }
             return response(ErrorCode.DEPENDENCY_UNAVAILABLE, requestId, 503);
-        } finally {
-            grabCapacity.release();
         }
     }
 

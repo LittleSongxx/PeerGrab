@@ -4,8 +4,6 @@ import com.peergrab.core.model.dispute.ArbitrationRecord;
 import com.peergrab.core.model.dispute.DisputeCase;
 import com.peergrab.core.repository.dispute.DisputeRepository;
 import com.peergrab.core.model.errand.ArbitrationFavor;
-import com.peergrab.shared.BizException;
-import com.peergrab.shared.ErrorCode;
 import com.peergrab.shared.SnowflakeIdGenerator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -32,7 +30,7 @@ class ArbitrationRecordStepTest {
         when(ids.nextId()).thenReturn(99L);
         when(disputes.insertArbitrationRecord(any())).thenReturn(true);
         when(disputes.resolve(5L)).thenReturn(true);
-        step = new ArbitrationRecordStep(disputes, ids, 0.05);
+        step = new ArbitrationRecordStep(disputes, ids);
         dispute = new DisputeCase(5L, 7L, 1L, 1001L, "reason",
                 DisputeCase.Status.ARBITRATING, Instant.now(), Instant.now());
     }
@@ -40,7 +38,7 @@ class ArbitrationRecordStepTest {
     @Test
     @DisplayName("RUNNER 全额：业务号 settle:{id}，佣金向下取整")
     void recordsRunnerFull() {
-        assertTrue(step.complete(dispute, ArbitrationFavor.RUNNER, 1000L, "ok", 9001L));
+        step.record(dispute, ArbitrationFavor.RUNNER, 9001L, "ok", "settle:7", 950, 50, 0);
 
         ArbitrationRecord record = captureRecord();
         assertEquals(ArbitrationFavor.RUNNER, record.favor());
@@ -55,7 +53,7 @@ class ArbitrationRecordStepTest {
     @Test
     @DisplayName("PUBLISHER 全额：业务号 refund:{id}，全部退款无佣金")
     void recordsPublisherFull() {
-        assertTrue(step.complete(dispute, ArbitrationFavor.PUBLISHER, 1000L, null, 9001L));
+        step.record(dispute, ArbitrationFavor.PUBLISHER, 9001L, null, "refund:7", 0, 0, 1000);
 
         ArbitrationRecord record = captureRecord();
         assertEquals(ArbitrationFavor.PUBLISHER, record.favor());
@@ -65,21 +63,23 @@ class ArbitrationRecordStepTest {
     }
 
     @Test
-    @DisplayName("同一争议重放：唯一键冲突返回 false，但争议仍收敛为 RESOLVED")
-    void duplicateRecordReturnsFalseAndStillResolves() {
+    @DisplayName("裁决记录冲突时回滚资金事务")
+    void duplicateRecordAbortsDecision() {
         when(disputes.insertArbitrationRecord(any())).thenReturn(false);
 
-        assertFalse(step.complete(dispute, ArbitrationFavor.RUNNER, 1000L, null, 9001L));
-        verify(disputes).resolve(5L);
+        assertThrows(RuntimeException.class,
+                () -> step.record(dispute, ArbitrationFavor.RUNNER, 9001L, null, "settle:7", 950, 50, 0));
+        verify(disputes, never()).resolve(5L);
     }
 
     @Test
-    @DisplayName("SPLIT 不允许走本步骤，必须走原子资金步骤")
-    void splitMustUseAtomicFundStep() {
-        BizException error = assertThrows(BizException.class,
-                () -> step.complete(dispute, ArbitrationFavor.SPLIT, 1000L, null, 9001L));
-        assertEquals(ErrorCode.ARBITRATION_SPLIT_INVALID, error.code());
-        verify(disputes, never()).insertArbitrationRecord(any());
+    @DisplayName("拆分裁决保留资金步骤传入的实际金额与原因")
+    void recordsActualSplit() {
+        step.record(dispute, ArbitrationFavor.SPLIT, 9001L, "split", "arbitrate-split:7", 501, 26, 473);
+        var decision = captureRecord();
+        assertEquals(527, decision.runnerGrossCents());
+        assertEquals(473, decision.publisherRefundCents());
+        assertEquals("split", decision.reason());
     }
 
     private ArbitrationRecord captureRecord() {

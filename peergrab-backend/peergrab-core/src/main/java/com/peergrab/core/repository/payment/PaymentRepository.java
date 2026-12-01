@@ -18,17 +18,25 @@ import java.util.Optional;
  */
 public interface PaymentRepository {
 
+    enum Work { RECHARGE, PAYOUT }
+
+    List<Long> findDue(Work work, int limit);
+
+    /** Claim a durable order before calling the channel. */
+    boolean claim(Work work, long id, String token);
+
+    /** Schedule another attempt against the same order after a transient failure. */
+    void retry(Work work, long id, String token);
+
     // ---------- 充值单 ----------
 
-    void insertRecharge(RechargeOrder order);
+    void insertRecharge(RechargeOrder order, String requestId);
 
     Optional<RechargeOrder> findRechargeById(long id);
 
-    Optional<RechargeOrder> findRechargeByBizNo(String bizNo);
+    Optional<RechargeOrder> findRechargeByRequest(long userId, String requestId);
 
-    boolean markRechargeSucceeded(long id, String channelTradeNo);
-
-    boolean markRechargeFailed(long id);
+    boolean finishRecharge(long id, String token, RechargeOrder.Status status, String channelTradeNo);
 
     List<RechargeOrder> listRecharges(long userId, int limit, int offset);
 
@@ -36,13 +44,17 @@ public interface PaymentRepository {
 
     // ---------- 提现申请 ----------
 
-    void insertWithdraw(WithdrawRequest request);
+    void insertWithdraw(WithdrawRequest request, String requestId);
 
     Optional<WithdrawRequest> findWithdrawById(long id);
 
-    Optional<WithdrawRequest> findWithdrawByBizNo(String bizNo);
+    Optional<WithdrawRequest> findWithdrawByRequest(long userId, String requestId);
 
-    /** PENDING -> APPROVED / REJECTED / CANCELLED；只有 PENDING 行能被更新。 */
+    boolean beginPayout(long id, long reviewerId, String reviewComment);
+
+    boolean finishPayout(long id, String token, WithdrawRequest.Status status, String channelTradeNo);
+
+    /** Reject or expire an application before its payout is reserved. */
     boolean casWithdrawStatus(long id, WithdrawRequest.Status from, WithdrawRequest.Status to,
                               Long reviewerId, String reviewComment);
 

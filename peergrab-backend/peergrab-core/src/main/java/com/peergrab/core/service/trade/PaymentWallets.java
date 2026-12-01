@@ -2,13 +2,18 @@ package com.peergrab.core.service.trade;
 
 import com.peergrab.core.model.wallet.AccountType;
 import com.peergrab.core.model.wallet.WalletAccount;
+import com.peergrab.core.repository.payment.PaymentRepository;
 import com.peergrab.core.repository.wallet.WalletRepository;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 支付/提现用例共用的账户解析与请求键工具。 */
 final class PaymentWallets {
 
+    private static final Logger log = LoggerFactory.getLogger(PaymentWallets.class);
     private PaymentWallets() {
     }
 
@@ -19,34 +24,39 @@ final class PaymentWallets {
                         "PLATFORM 账户缺失：确认 V6__payments.sql 已执行（owner_id=0）"));
     }
 
-    /** 用户账户按需幂等开通并回读；开通放事务外，避免 ODKU 的 X 锁破坏账户加锁顺序。 */
+    /** Only provision a missing account. Existing wallets do not need an extra write lock. */
     static WalletAccount requireUser(WalletRepository wallets, long userId) {
-        wallets.ensureUserAccount(userId);
         return wallets.findByOwner(userId, AccountType.USER)
-                .orElseThrow(() -> new BizException(ErrorCode.ACCOUNT_NOT_FOUND,
-                        "USER 账户缺失 userId=" + userId));
+                .orElseGet(() -> wallets.ensureAccount(userId, AccountType.USER));
     }
 
-    /** 客户端幂等键归一化：空串视为未提供；长度上限与表列一致。 */
-    static String normalizeRequestId(String requestId) {
-        if (requestId == null) {
-            return null;
-        }
-        String trimmed = requestId.trim();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
-        if (trimmed.length() > 48) {
-            throw new BizException(ErrorCode.INVALID_ARGUMENT, "requestId 长度不能超过 48");
+    static String requireRequestId(long userId, long amountCents, String requestId) {
+        String trimmed = requestId == null ? "" : requestId.trim();
+        if (userId <= 0 || amountCents <= 0 || trimmed.isEmpty() || trimmed.length() > 48) {
+            throw new BizException(ErrorCode.INVALID_ARGUMENT, "支付需要有效金额及 1 至 48 字符的 requestId");
         }
         return trimmed;
     }
 
-    static int clampPage(int page) {
-        return Math.max(0, page);
+    static void requireSameRequest(long storedUser, long storedAmount, long userId, long amountCents) {
+        if (storedUser != userId || storedAmount != amountCents) {
+            throw new BizException(ErrorCode.REQUEST_CONFLICT, "请求键与原订单参数不匹配");
+        }
     }
 
-    static int clampSize(int size, int max) {
-        return Math.min(Math.max(size, 1), max);
+    static void requireOutsideTransaction() {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("payment channel work requires a committed order");
+        }
+    }
+
+    static void defer(PaymentRepository payments, PaymentRepository.Work work, long id, String token,
+                      RuntimeException failure) {
+        try {
+            payments.retry(work, id, token);
+        } catch (RuntimeException retryFailure) {
+            failure.addSuppressed(retryFailure);
+        }
+        log.warn("支付待恢复 kind={} id={}", work, id, failure);
     }
 }

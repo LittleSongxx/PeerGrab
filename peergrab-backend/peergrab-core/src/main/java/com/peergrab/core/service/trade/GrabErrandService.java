@@ -65,6 +65,7 @@ public class GrabErrandService {
     private static final int MAX_CANDIDATE_OFFERS_PER_SECOND = 100;
     private final ConcurrentHashMap<Long, CandidateOfferWindow> candidateOfferWindows = new ConcurrentHashMap<>();
     private final StudentVerificationPolicy verificationPolicy;
+    private final java.util.concurrent.Semaphore capacity;
 
     @org.springframework.beans.factory.annotation.Autowired
     public GrabErrandService(GrabSlotStore grabSlotStore,
@@ -83,7 +84,8 @@ public class GrabErrandService {
                               GrabRateLimiter rateLimiter,
                               GrabPhaseMetrics metrics,
                               ActorRolePolicy rolePolicy,
-                              StudentVerificationPolicy verificationPolicy) {
+                              StudentVerificationPolicy verificationPolicy,
+                              @org.springframework.beans.factory.annotation.Value("${peergrab.grab.max-in-flight:12}") int maxInFlight) {
         this.grabSlotStore = grabSlotStore;
         this.grabRecordRepository = grabRecordRepository;
         this.candidateQueue = candidateQueue;
@@ -101,6 +103,7 @@ public class GrabErrandService {
         this.metrics = metrics;
         this.rolePolicy = rolePolicy;
         this.verificationPolicy = verificationPolicy;
+        this.capacity = new java.util.concurrent.Semaphore(Math.max(1, maxInFlight));
     }
 
     /** 单测便捷构造：默认仲裁员 ID 与演示环境一致。 */
@@ -121,7 +124,8 @@ public class GrabErrandService {
                       GrabPhaseMetrics metrics) {
         this(grabSlotStore, grabRecordRepository, candidateQueue, errandRepository, transactionalStep,
                 idGenerator, timeoutTransferService, cacheEvict, creditRepository, errandQueryRepository,
-                minCreditScore, maxOngoing, notifier, rateLimiter, metrics, new ActorRolePolicy(9001L), StudentVerificationPolicy.allowAll());
+                minCreditScore, maxOngoing, notifier, rateLimiter, metrics, new ActorRolePolicy(9001L),
+                StudentVerificationPolicy.allowAll(), 12);
     }
 
     /**
@@ -149,6 +153,17 @@ public class GrabErrandService {
         if (cmd.requestId() == null || cmd.requestId().isBlank() || cmd.requestId().length() > 128) {
             return Result.failed(ErrorCode.INVALID_ARGUMENT, null);
         }
+        if (!capacity.tryAcquire()) {
+            return Result.failed(ErrorCode.GRAB_RATE_LIMITED, null);
+        }
+        try {
+            return grabAdmitted(cmd);
+        } finally {
+            capacity.release();
+        }
+    }
+
+    private Result grabAdmitted(Command cmd) {
         // 管理员/仲裁员不能参与交易，否则可能成为自己案件的当事人。
         if (!rolePolicy.isTradable(cmd.runnerId())) {
             return Result.failed(ErrorCode.ROLE_NOT_ALLOWED, null);
@@ -300,7 +315,7 @@ public class GrabErrandService {
                 log.warn("抢单结果暂无法确认，保留 Redis 预占位待重试 errandId={}", cmd.errandId(), readFailure);
             }
             log.warn("抢单落库异常 errandId={} runnerId={}", cmd.errandId(), cmd.runnerId(), e);
-            return Result.failed(ErrorCode.GRAB_CONFLICT, null);
+            return Result.failed(ErrorCode.INTERNAL_ERROR, null);
         }
     }
 

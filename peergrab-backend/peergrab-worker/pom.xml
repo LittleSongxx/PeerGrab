@@ -10,6 +10,10 @@
   </parent>
   <artifactId>peergrab-worker</artifactId>
   <dependencies>
+    <dependency><groupId>net.javacrumbs.shedlock</groupId><artifactId>shedlock-spring</artifactId><version>6.10.0</version></dependency>
+    <dependency><groupId>net.javacrumbs.shedlock</groupId><artifactId>shedlock-provider-jdbc-template</artifactId><version>6.10.0</version></dependency>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
+    <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><scope>test</scope></dependency>
     <!-- 复用应用层与基础设施层，业务逻辑不重复写，只是启动入口与装配不同 -->
     <dependency><groupId>com.peergrab</groupId><artifactId>peergrab-core</artifactId></dependency>
     

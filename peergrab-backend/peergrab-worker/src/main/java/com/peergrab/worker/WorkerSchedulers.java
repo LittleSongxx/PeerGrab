@@ -5,7 +5,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
-/** 到期处理与维护重建分池，长时间对账不会阻塞消息重发和超时兜底。 */
+/** 调度分池减少队列串扰；共享 MySQL 的连接、锁和 I/O 仍需联合预算。 */
 @Configuration
 public class WorkerSchedulers {
 
@@ -17,13 +17,18 @@ public class WorkerSchedulers {
 
     @Bean("maintenanceTaskScheduler")
     public ThreadPoolTaskScheduler maintenanceTaskScheduler(
-            @Value("${peergrab.scheduler.maintenance-pool-size:3}") int poolSize) {
+            @Value("${peergrab.scheduler.maintenance-pool-size:1}") int poolSize) {
         return scheduler("peergrab-maintenance-", poolSize);
     }
 
     @Bean("mqConsumerScheduler")
     public ThreadPoolTaskScheduler mqConsumerScheduler() {
         return scheduler("peergrab-mq-connect-", 2);
+    }
+
+    @Bean("paymentScheduler")
+    public ThreadPoolTaskScheduler paymentScheduler() {
+        return scheduler("peergrab-payment-", 1);
     }
 
     /**
@@ -36,11 +41,18 @@ public class WorkerSchedulers {
         return scheduler("peergrab-mq-send-", poolSize);
     }
 
+    @Bean("observabilityScheduler")
+    public ThreadPoolTaskScheduler observabilityScheduler() {
+        return scheduler("peergrab-observe-", 1);
+    }
+
     private ThreadPoolTaskScheduler scheduler(String prefix, int poolSize) {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(Math.max(1, poolSize));
         scheduler.setThreadNamePrefix(prefix);
         scheduler.setRemoveOnCancelPolicy(true);
+        scheduler.setWaitForTasksToCompleteOnShutdown(true);
+        scheduler.setAwaitTerminationSeconds(30);
         return scheduler;
     }
 }

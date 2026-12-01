@@ -7,10 +7,13 @@ import com.peergrab.core.repository.identity.UserRepository;
 import com.peergrab.shared.BizException;
 import com.peergrab.shared.ErrorCode;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Semaphore;
 import java.util.regex.Pattern;
 
 /**
@@ -30,20 +33,27 @@ public class RegisterService {
     private final UserRepository directory;
     private final CredentialRepository credentials;
     private final PasswordHasher hasher;
+    private final TransactionOperations transaction;
+    private final Semaphore hashBudget;
 
     public RegisterService(UserRepository directory,
                            CredentialRepository credentials,
-                           PasswordHasher hasher) {
+                           PasswordHasher hasher, TransactionOperations transaction,
+                           @Value("${peergrab.auth.registration-hash-concurrency:4}") int maxConcurrentHashes) {
         this.directory = directory;
         this.credentials = credentials;
         this.hasher = hasher;
+        this.transaction = transaction;
+        this.hashBudget = new Semaphore(Math.max(1, maxConcurrentHashes));
     }
 
     public record Command(String username, String password, String nickname, Long campusId) {
     }
 
-    @Transactional(rollbackFor = Exception.class)
     public UserProfile register(Command cmd) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("注册密码计算必须在事务外执行");
+        }
         if (cmd == null) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "请求体为空");
         }
@@ -67,17 +77,28 @@ public class RegisterService {
         if (nickname.isEmpty()) {
             nickname = "同学" + username;
         }
-        if (directory.findByUsername(username).isPresent()) {
-            throw new BizException(ErrorCode.USERNAME_TAKEN, "username=" + username);
+        if (!hashBudget.tryAcquire()) {
+            throw new BizException(ErrorCode.TOO_MANY_ATTEMPTS, "注册繁忙，请稍后再试");
         }
-        UserProfile profile;
+        String hash;
         try {
-            profile = directory.register(username, nickname, campusId);
+            if (directory.findByUsername(username).isPresent()) {
+                throw new BizException(ErrorCode.USERNAME_TAKEN, "username=" + username);
+            }
+            hash = hasher.hash(password);
+        } finally {
+            hashBudget.release();
+        }
+        String displayName = nickname;
+        try {
+            return transaction.execute(status -> {
+                UserProfile profile = directory.register(username, displayName, campusId);
+                credentials.upsert(profile.id(), hash);
+                return profile;
+            });
         } catch (DuplicateKeyException e) {
             // 并发注册同名：唯一索引兜底，语义仍是“用户名已被占用”。
             throw new BizException(ErrorCode.USERNAME_TAKEN, "username=" + username);
         }
-        credentials.upsert(profile.id(), hasher.hash(password));
-        return profile;
     }
 }

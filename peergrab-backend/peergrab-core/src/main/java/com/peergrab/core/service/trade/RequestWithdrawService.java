@@ -1,7 +1,5 @@
 package com.peergrab.core.service.trade;
 
-import com.peergrab.shared.Result;
-
 import com.peergrab.core.model.payment.WalletHold;
 import com.peergrab.core.model.payment.WithdrawRequest;
 import com.peergrab.core.repository.payment.PaymentRepository;
@@ -16,7 +14,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.Instant;
 import java.util.Map;
@@ -35,14 +32,14 @@ public class RequestWithdrawService {
     private final PaymentRepository payments;
     private final WalletRepository wallets;
     private final SnowflakeIdGenerator idGenerator;
-    private final TransactionOperations transaction;
+    private final TradeTransactions transactions;
     private final int minCents;
 
     @Autowired
     public RequestWithdrawService(PaymentRepository payments,
                                   WalletRepository wallets,
                                   SnowflakeIdGenerator idGenerator,
-                                  TransactionOperations transaction,
+                                  TradeTransactions transactions,
                                   @Value("${peergrab.payment.withdraw-min-cents:100}") int minCents) {
         if (minCents < 1) {
             throw new IllegalArgumentException("提现最小金额配置非法");
@@ -50,32 +47,24 @@ public class RequestWithdrawService {
         this.payments = payments;
         this.wallets = wallets;
         this.idGenerator = idGenerator;
-        this.transaction = transaction;
+        this.transactions = transactions;
         this.minCents = minCents;
     }
 
     public record Result(long withdrawId, String bizNo, long amountCents, String status) {}
 
     public Result request(long userId, long amountCents, String requestId) {
+        PaymentWallets.requireOutsideTransaction();
+        String key = PaymentWallets.requireRequestId(userId, amountCents, requestId);
+        Optional<WithdrawRequest> existing = payments.findWithdrawByRequest(userId, key);
+        if (existing.isPresent()) return replay(existing.get(), userId, amountCents);
         if (amountCents < minCents) {
             throw new BizException(ErrorCode.INVALID_ARGUMENT, "提现金额不能小于 " + minCents + " 分");
-        }
-        if (userId <= 0) {
-            throw new BizException(ErrorCode.INVALID_ARGUMENT, "userId 非法");
-        }
-        String normalizedRequestId = PaymentWallets.normalizeRequestId(requestId);
-        String requestBizNo = normalizedRequestId == null
-                ? null : "withdraw-req:" + normalizedRequestId;
-        if (requestBizNo != null) {
-            Optional<WithdrawRequest> existing = payments.findWithdrawByBizNo(requestBizNo);
-            if (existing.isPresent()) {
-                return toResult(existing.get());
-            }
         }
         long withdrawId = idGenerator.nextId();
         Money amount = Money.ofCents(amountCents);
         WithdrawRequest request = WithdrawRequest.pending(withdrawId,
-                requestBizNo == null ? "withdraw:" + withdrawId : requestBizNo,
+                "withdraw:" + withdrawId,
                 userId, amount, Instant.now());
         WalletHold hold = WalletHold.held(idGenerator.nextId(),
                 "hold:withdraw:" + withdrawId, userId, amount,
@@ -83,7 +72,10 @@ public class RequestWithdrawService {
         // 账户幂等开通放在事务外，避免 ODKU 的 X 锁破坏后续 lockAccountsInOrder 顺序。
         WalletAccount user = PaymentWallets.requireUser(wallets, userId);
         try {
-            transaction.executeWithoutResult(status -> {
+            WalletDeadlockRetry.execute(() -> transactions.funds(status -> {
+                // Claim this user's key before the wallet lock and balance check.
+                // A racing retry must resolve the original order even after it froze the balance.
+                payments.insertWithdraw(request, key);
                 Map<Long, WalletAccount> locked = wallets.lockAccountsInOrder(user.id());
                 WalletAccount lockedUser = locked.get(user.id());
                 if (lockedUser == null) {
@@ -94,14 +86,18 @@ public class RequestWithdrawService {
                     throw new BizException(ErrorCode.WITHDRAW_INSUFFICIENT,
                             "available=" + lockedUser.available() + " required=" + amount);
                 }
-                payments.insertWithdraw(request);
                 payments.insertHold(hold);
-            });
+                return null;
+            }));
         } catch (DuplicateKeyException raced) {
-            return payments.findWithdrawByBizNo(request.bizNo())
-                    .map(RequestWithdrawService::toResult)
-                    .orElseThrow(() -> new BizException(ErrorCode.PAYMENT_FAILED, "提现申请并发登记冲突"));
+            WithdrawRequest committed = payments.findWithdrawByRequest(userId, key).orElseThrow(() -> raced);
+            return replay(committed, userId, amountCents);
         }
+        return toResult(request);
+    }
+
+    private static Result replay(WithdrawRequest request, long userId, long amountCents) {
+        PaymentWallets.requireSameRequest(request.userId(), request.amount().cents(), userId, amountCents);
         return toResult(request);
     }
 
